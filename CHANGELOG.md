@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.5 - Clearer crash reports, NVIDIA DLSS text fix
+
+- When the game stops without saying why, crashes.log now always says something. The core writes its reason before it stops on a missing texture or a failed readback (those lines could be lost before). A Rust panic now comes with its stack, and the launcher adds the exit code (such as 0xC0000409) when the game wrote nothing.
+- New PC Setup check for NVIDIA cards: if NVIDIA's DLSS debug text is turned on in Windows (version text over the game, such as "DLSS v310..." or "nvapp_override"), **Hide it** turns it off with one administrator prompt. Nothing changes unless you click it.
+- Diagnostics and Save report text says Fireball throughout, and the game log shows the build id without the old marker.
+
 ## 0.8.4 - New F9 and F10 layout, safe start after a GPU hang
 
 - New Fireball F9 card: a status chip (Smooth, hitches or Stutter), the frame rate in a bubble with the real rate under it, pills for frame generation ("FG 2x"), the upscaler with its mode ("DLSS Balanced") and RT, the frame-time graph in a rounded well with a dot on each hitch, GPU / CPU / 1% low, the VRAM bar, and the render size and version at the foot. The full card groups Frames, Load, Memory, Reflex Frame Warp and Pipelines under their own headings.

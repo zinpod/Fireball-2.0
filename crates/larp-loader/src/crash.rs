@@ -113,9 +113,11 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
         let print = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             larp_core::logging::flush();
+            // Fireball: with the stack, so a panic that ends in an abort still says where.
             append_to_log(&format!(
-                "larp: panic on thread {:?}: {info}\n{}",
+                "larp: panic on thread {:?}: {info}\nbacktrace:\n{}\n{}",
                 std::thread::current().name().unwrap_or("?"),
+                std::backtrace::Backtrace::force_capture(),
                 title_output()
             ));
             print(info);

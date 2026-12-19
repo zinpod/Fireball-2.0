@@ -77,12 +77,43 @@ pub(super) fn diagnose_exit(
     }
     let code = guest_code(&tail).or_else(|| report.exit.code());
     let diagnostics = &report.diagnostics;
+    if tail.is_empty() && kind == Kind::Play {
+        record_exit(report, code, data_dir);
+    }
     // Keep the original diagnosis in launcher.log even when the UI offers recovery.
     let message = diagnose_run(kind, code, diagnostics.panic.as_deref(), &tail);
     let startup = diagnostics.startup_error(kind, code, &tail);
     let crash = (kind == Kind::Play && !report.exit.success())
         .then(|| crash::classify(code, diagnostics, &tail, startup, vendor));
     (message, startup, crash)
+}
+
+/// Fireball: an exit the game left no record of (a fail-fast such as 0xC0000409 runs no
+/// handler) still gets one line in its crashes.log, so a report always shows the code.
+fn record_exit(report: &RunReport, code: Option<i32>, data_dir: &Path) {
+    let Some(code) = code.map(|c| c as u32).filter(|c| *c >= 0xC000_0000) else { return };
+    let Some(file) = exit_record_path(data_dir) else { return };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let text = exit_record(now, report.pid, code);
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
+}
+
+fn exit_record_path(data_dir: &Path) -> Option<std::path::PathBuf> {
+    let dir = data_dir.join("7952987A");
+    (!data_dir.as_os_str().is_empty() && dir.is_dir()).then(|| dir.join("crashes.log"))
+}
+
+pub(super) fn exit_record(now: u64, pid: u32, code: u32) -> String {
+    format!(
+        "unix time {now}, process {pid}\nlauncher: the game ended with {code:#010X} and wrote no crash record \
+         (a fail-fast ends a process before any handler runs); see launcher.log for its last lines\n"
+    )
 }
 
 /// VODKA stopped on an internal error of its own (a Rust panic). Those also

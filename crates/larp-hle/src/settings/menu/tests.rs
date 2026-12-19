@@ -666,7 +666,7 @@ fn mouse_uses_the_displayed_rows_and_drags_outside_until_release_or_focus_loss()
     s.menu.items = vec![Some(switch), Some(item)];
     let find = |x, target: fn(Target) -> bool| (0..640).map(|y| Point::new(x, y as f32))
         .find(|&p| v.target(p).is_some_and(target)).unwrap();
-    let above = find(80.0, |t| t == Target::Row(0));
+    let above = find(260.0, |t| t == Target::Row(0));
     let slider = find(560.0, |t| matches!(t, Target::Slider(1, _)));
     s.menu.shown = Some(v);
     let now = Instant::now();
@@ -710,7 +710,7 @@ fn settings_mouse_clicks_the_displayed_switch_and_scrolls_both_ways() {
     let view = s.menu.shown.as_ref().unwrap();
     let row = view.selected;
     let y = (0..larp_overlay::settings::SIZE.height as i32).step_by(4)
-        .find(|&y| view.target(Point::new(80.0, y as f32)) == Some(Target::Row(row))).unwrap();
+        .find(|&y| view.target(Point::new(260.0, y as f32)) == Some(Target::Row(row))).unwrap();
     let at = (0..larp_overlay::settings::SIZE.width as i32).step_by(8)
         .map(|x| Point::new(x as f32, y as f32 + 18.0))
         .find(|&p| view.target(p) == Some(Target::Switch(row))).unwrap();

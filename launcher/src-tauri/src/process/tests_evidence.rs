@@ -873,3 +873,10 @@ fn startup_errors_are_read_from_fireball_and_older_cores() {
     assert_eq!(d3d12_startup_error(&barriers), Some(StartupError::EnhancedBarriers));
     assert_eq!(d3d12_startup_error("Error: Someone could not initialize Direct3D 12 (0x80004005)."), None);
 }
+#[test]
+fn launcher_exit_record_reads_back_as_that_runs_crash_record() {
+    let text = super::diagnose::exit_record(1_700_000_100, 4242, 0xC000_0409);
+    let record = super::diagnose::latest_crash_record(&text, 4242, 1_700_000_000).unwrap();
+    assert!(record.contains("0xC0000409"), "{record}");
+    assert!(super::diagnose::latest_crash_record(&text, 7, 1_700_000_000).is_none());
+}

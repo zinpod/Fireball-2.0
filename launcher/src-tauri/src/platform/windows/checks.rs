@@ -404,6 +404,57 @@ fn query_hags(
     }
 }
 
+/// Fireball: NVIDIA's own on-screen DLSS text (version, preset, `nvapp_override`). The
+/// driver draws it when these values are set under NGXCore (NVIDIA App, a registry file
+/// or a debug tool). The runtime asks Streamline for no debug text; this is the driver's.
+const NGX_CORE: &str = r"SOFTWARE\NVIDIA Corporation\Global\NGXCore";
+const DLSS_TEXT_VALUES: [&str; 2] = ["ShowDlssIndicator", "DLSSG_IndicatorText"];
+
+fn ngx_dword(name: &str) -> Option<u32> {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::HSTRING;
+    let mut data = 0u32;
+    let mut size = std::mem::size_of_val(&data) as u32;
+    // SAFETY: the requested type and the buffer are both one DWORD.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            &HSTRING::from(NGX_CORE),
+            &HSTRING::from(name),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut data).cast()),
+            Some(&mut size),
+        )
+    };
+    (status.is_ok() && size == 4).then_some(data)
+}
+
+pub(crate) fn check_dlss_text(facts: &Facts) -> Option<Check> {
+    (facts.vendor == 0x10de).then(|| dlss_text_status(DLSS_TEXT_VALUES.map(ngx_dword)))?
+}
+
+/// Shown only while the text is on, with a fix (one administrator prompt).
+pub(crate) fn dlss_text_status(values: [Option<u32>; 2]) -> Option<Check> {
+    values.iter().any(|v| v.is_some_and(|v| v != 0)).then(|| {
+        Check::new(
+            "dlsstext",
+            "NVIDIA DLSS debug text",
+            Status::Warn,
+            "On in Windows: NVIDIA's driver draws DLSS version text over the game.",
+        )
+        .fix("Hide it", true, false)
+    })
+}
+
+fn dlss_text_fix_script() -> String {
+    let sets: Vec<String> = DLSS_TEXT_VALUES
+        .iter()
+        .map(|name| format!("Set-ItemProperty -Path $k -Name {name} -Type DWord -Value 0"))
+        .collect();
+    format!("$k = 'HKLM:\\{NGX_CORE}'; if (Test-Path $k) {{ {} }}", sets.join("; "))
+}
+
 pub(crate) fn check_hags(facts: &Facts) -> Option<Check> {
     (facts.vendor == 0x10de).then(|| hags_status(facts.hags, hw_sch_mode()))
 }
@@ -587,6 +638,7 @@ pub(crate) fn run_checks(config: &Config, root: &Path, console: &str, texture: &
         checks.extend(check_gpu_preference(&facts, exe));
     }
     checks.extend(check_hags(&facts));
+    checks.extend(check_dlss_text(&facts));
     checks.push(check_game_files(&config.paths.game_dir));
     checks.push(check_shader_replace(config, root));
     checks.push(check_controllers(&procs));
@@ -598,6 +650,7 @@ pub(crate) fn run_checks(config: &Config, root: &Path, console: &str, texture: &
 pub(crate) enum SetupFix<'a> {
     Pagefile,
     Hags,
+    DlssText,
     NvProfile(&'a Path),
     GpuPref(&'a Path),
     Shaders,
@@ -608,6 +661,7 @@ pub(crate) fn setup_fix<'a>(id: &str, exe: &'a Path) -> Result<SetupFix<'a>> {
     match id {
         "pagefile" => Ok(SetupFix::Pagefile),
         "hags" => Ok(SetupFix::Hags),
+        "dlsstext" => Ok(SetupFix::DlssText),
         "nvprofile" => Ok(SetupFix::NvProfile(setup_runner(exe)?)),
         "gpupref" => Ok(SetupFix::GpuPref(setup_runner(exe)?)),
         "shaders" => Ok(SetupFix::Shaders),
@@ -640,6 +694,10 @@ pub(crate) fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
                     .into(),
             )
         }
+        SetupFix::DlssText => {
+            elevated_powershell(&dlss_text_fix_script())?;
+            Ok("NVIDIA DLSS debug text hidden. Restart the game to apply it.".into())
+        }
         SetupFix::NvProfile(exe) => {
             if let Some(reason) = crate::cpu::incompatibility(exe) {
                 bail!(reason);
@@ -663,6 +721,21 @@ pub(crate) fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dlss_debug_text_check_appears_only_while_on_and_clears_both_values() {
+        assert!(dlss_text_status([None, None]).is_none());
+        assert!(dlss_text_status([Some(0), Some(0)]).is_none());
+        for on in [[Some(0x400), None], [None, Some(1)], [Some(0), Some(2)]] {
+            let check = dlss_text_status(on).unwrap();
+            assert_eq!(check.id, "dlsstext");
+        }
+        assert!(matches!(setup_fix("dlsstext", Path::new("")), Ok(SetupFix::DlssText)));
+        let script = dlss_text_fix_script();
+        assert!(script.starts_with(r"$k = 'HKLM:\SOFTWARE\NVIDIA Corporation\Global\NGXCore';"), "{script}");
+        assert!(script.contains("-Name ShowDlssIndicator -Type DWord -Value 0"), "{script}");
+        assert!(script.contains("-Name DLSSG_IndicatorText -Type DWord -Value 0"), "{script}");
+    }
 
     #[test]
     fn setup_queries_only_the_displayed_nvidia_card_even_without_a_driver_version() {

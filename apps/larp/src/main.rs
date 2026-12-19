@@ -318,7 +318,8 @@ fn main() -> Result<()> {
     // Logs the whole marker so link-time optimisation cannot drop its text.
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
-        build = std::hint::black_box(BUILD_ID),
+        // The whole marker stays in the program for the release script; the log shows the id.
+        build = std::hint::black_box(BUILD_ID).trim_start_matches("VODKA-BUILD-ID:").trim_end_matches(';'),
         "fireball build"
     );
     larp_tracy::thread_name("larp-main");

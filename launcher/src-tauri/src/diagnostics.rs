@@ -236,7 +236,7 @@ fn redacted_tail(path: &Path, max: u64, scrub: &Redactor) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     for line in text.lines() {
         let line: String = line.chars().take(MAX_LINE_BYTES).collect();
-        out.push_str(&scrub.line(&line));
+        out.push_str(&brand(&scrub.line(&line)));
         out.push('\n');
     }
     Some(out)
@@ -481,6 +481,29 @@ fn report(
         crash.map(|c| scrub.line(&c)).as_deref().unwrap_or("none")
     );
     history.append_logs(&mut text, &scrub, count);
+    let mut text = brand(&text);
     text.truncate(text.floor_char_boundary(REPORT_BYTES));
     text
+}
+
+/// Fireball: the report says Fireball where the shared core's text says VODKA, as the launcher's
+/// screens do. A folder named VODKA in a path (after a slash) and markers such as
+/// `VODKA-BUILD-ID:` or `VODKA_` stay as they are.
+fn brand(text: &str) -> String {
+    const WORD: &str = "VODKA";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(WORD) {
+        let (before, after) = (&rest[..i], &rest[i + WORD.len()..]);
+        let prev = out.chars().last().filter(|_| before.is_empty()).or_else(|| before.chars().last());
+        let next = after.chars().next();
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let keep = word(prev) || word(next) || matches!(prev, Some('\\' | '/'))
+            || matches!(next, Some('\\' | '/' | '-'));
+        out.push_str(before);
+        out.push_str(if keep { WORD } else { "Fireball" });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }

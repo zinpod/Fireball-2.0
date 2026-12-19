@@ -367,3 +367,13 @@ fn report_keeps_only_valid_pipeline_keys() {
     assert_eq!(drawn_pipeline_keys(&path), None);
     assert_eq!(drawn_pipeline_keys(&dir.path().join("missing.txt")), None);
 }
+
+#[test]
+fn report_text_says_fireball_but_keeps_paths_and_markers() {
+    assert_eq!(super::brand("Check for a VODKA update and try again."), "Check for a Fireball update and try again.");
+    assert_eq!(super::brand("VODKA stopped. VODKA's shaders"), "Fireball stopped. Fireball's shaders");
+    assert_eq!(super::brand(r"C:\Games\VODKA\fireball.exe"), r"C:\Games\VODKA\fireball.exe");
+    assert_eq!(super::brand("/home/me/VODKA/x"), "/home/me/VODKA/x");
+    assert_eq!(super::brand("VODKA-BUILD-ID:abc; VODKA_BUILD_ID VODKAS"), "VODKA-BUILD-ID:abc; VODKA_BUILD_ID VODKAS");
+    assert_eq!(super::brand("(VODKA)"), "(Fireball)");
+}
