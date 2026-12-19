@@ -1,6 +1,6 @@
 import { requiredSetupFailure, syncRunnerControls } from './runner-settings'
 import { actionbar, requestPlayAfterFocus, updateActionbar, updateTopbarLiveChip } from './actionbar'
-import { applyGraphicsPreset, applySafeSettings } from './graphics-presets'
+import { applyGraphicsPreset, applySafeSettings, useFsrFrameGeneration } from './graphics-presets'
 import { handleFitAction } from './vram-fit'
 import { setPlayWhenDone } from './preparation'
 import { checkForUpdates, dismissUpdate, drawUpdateUi, guardRepeat, showPreviousVersions, showUpdate, updateLocksClose, updateMenu } from './updates'
@@ -640,6 +640,9 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     case 'install-dlss-fg':
       await installRuntimeIds(dlssFgStackState().missingIds)
+      break
+    case 'use-fsr-fg':
+      await useFsrFrameGeneration()
       break
     case 'reload-settings':
       await refreshSettings(true)

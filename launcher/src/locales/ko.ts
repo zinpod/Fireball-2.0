@@ -1668,5 +1668,8 @@ export default {
   "Sharpening filter": "선명화 필터",
   "RCAS looks natural, CAS (DLSS) boosts detail, NIS sharpens edges.": "RCAS는 자연스럽게 표현하고 CAS(DLSS)는 디테일을, NIS는 윤곽을 선명하게 합니다.",
   "Start with safe settings": "안전한 설정으로 시작",
-  "Safe settings: frame generation off": "안전한 설정: 프레임 생성 끔"
+  "Safe settings: frame generation off": "안전한 설정: 프레임 생성 끔",
+  "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "RTX 20/30 시리즈 카드에서는 DLSS 프레임 생성이 언락커를 통해 실행되어 끊길 수 있습니다. 보통 FSR 프레임 생성이 더 부드럽습니다.",
+  "Use FSR": "FSR 사용",
+  "Frame generation: FSR": "프레임 생성: FSR"
 } satisfies Record<string, string>

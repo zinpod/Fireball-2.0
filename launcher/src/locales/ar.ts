@@ -1457,5 +1457,8 @@ export default {
   "Sharpening filter": "مرشح الحدة",
   "RCAS looks natural, CAS (DLSS) boosts detail, NIS sharpens edges.": "يمنح RCAS مظهرًا طبيعيًا، ويبرز CAS (DLSS) التفاصيل، ويزيد NIS وضوح الحواف.",
   "Start with safe settings": "ابدأ بإعدادات آمنة",
-  "Safe settings: frame generation off": "إعدادات آمنة: توليد الإطارات متوقف"
+  "Safe settings: frame generation off": "إعدادات آمنة: توليد الإطارات متوقف",
+  "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "على بطاقات RTX 20 و30، يعمل توليد الإطارات بتقنية DLSS عبر أداة الفتح وقد يتقطع. توليد الإطارات بتقنية FSR عادةً أكثر سلاسة.",
+  "Use FSR": "استخدام FSR",
+  "Frame generation: FSR": "توليد الإطارات: FSR"
 } satisfies Record<string, string>

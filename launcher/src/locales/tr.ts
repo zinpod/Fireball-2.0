@@ -1457,5 +1457,8 @@ export default {
   "Sharpening filter": "Keskinleştirme filtresi",
   "RCAS looks natural, CAS (DLSS) boosts detail, NIS sharpens edges.": "RCAS doğal görünür, CAS (DLSS) ayrıntıları belirginleştirir, NIS kenarları keskinleştirir.",
   "Start with safe settings": "Güvenli ayarlarla başlat",
-  "Safe settings: frame generation off": "Güvenli ayarlar: kare oluşturma kapalı"
+  "Safe settings: frame generation off": "Güvenli ayarlar: kare oluşturma kapalı",
+  "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "RTX 20 ve 30 serisi kartlarda DLSS kare oluşturma kilit açıcı üzerinden çalışır ve takılabilir. FSR kare oluşturma genellikle daha akıcıdır.",
+  "Use FSR": "FSR kullan",
+  "Frame generation: FSR": "Kare oluşturma: FSR"
 } satisfies Record<string, string>

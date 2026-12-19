@@ -136,6 +136,15 @@ async function applySafeSettings(): Promise<void> {
   views.refreshSettingsViewPreservingFocus()
 }
 
+/** Fireball: the RTX 20/30 frame generation note's button switches frame generation to FSR. */
+async function useFsrFrameGeneration(): Promise<void> {
+  if (state.config.linux?.pins) return
+  state.pendingSettingWrites.frame_generator = 'fsr'
+  state.values.frame_generator = 'fsr'
+  await flushSettingWrites(t('Frame generation: FSR'))
+  views.refreshSettingsViewPreservingFocus()
+}
+
 // The Settings shortcut changes only upscaling and frame generation.
 function applyBestPreset(): void {
   if (state.hardwarePending) return
@@ -144,4 +153,4 @@ function applyBestPreset(): void {
   views.refreshSettingsViewPreservingFocus()
 }
 
-export { applyBestPreset, applyGraphicsPreset, applyPreset, applySafeSettings, safeSettings, graphicsPresets, matchesPreset, presetOverrides, upscalingPresetLabel }
+export { applyBestPreset, applyGraphicsPreset, applyPreset, applySafeSettings, safeSettings, useFsrFrameGeneration, graphicsPresets, matchesPreset, presetOverrides, upscalingPresetLabel }

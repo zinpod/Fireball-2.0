@@ -26,6 +26,10 @@ SHA-256 supplied by that build, verified before and after packing.
 .PARAMETER BuildId
 Shared <commit12>-<yyyyMMddHHmmss> identity. Required for a fresh -WithLinux build.
 With -SkipBuild the staged Windows executables provide the identity.
+.PARAMETER PgoProfile
+Merged LLVM profile (.profdata) for profile-guided optimization of fireball.exe. The profile
+must come from an instrumented build of the same source (see CHANGELOG 0.8.6); rustc warns
+about functions whose counts no longer match.
 .PARAMETER AllowDirty
 Packages a checkout with uncommitted changes, including untracked files (test builds only).
 .EXAMPLE
@@ -40,6 +44,7 @@ param(
     [string]$LinuxLauncher,
     [string]$LinuxLauncherSha256,
     [string]$BuildId,
+    [string]$PgoProfile,
     [switch]$AllowDirty,
     [switch]$Help
 )
@@ -274,9 +279,16 @@ if ($SkipBuild) {
     Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs run build }
 
     # fireball.exe: fat LTO and one codegen unit, as the published builds are.
+    $coreFlags = '-C target-cpu=x86-64-v3'
+    if ($PgoProfile) {
+        $profile = (Resolve-Path -LiteralPath $PgoProfile).ProviderPath
+        if ($profile -match '\s') { throw "The PGO profile path must not contain spaces: $profile" }
+        $coreFlags += " -Cprofile-use=$profile"
+        Write-Host "PGO profile: $profile"
+    }
     Invoke-Build $repo @{
         DXC = $dxc
-        RUSTFLAGS = '-C target-cpu=x86-64-v3'
+        RUSTFLAGS = $coreFlags
         CARGO_ENCODED_RUSTFLAGS = $null
         CARGO_TARGET_DIR = $TargetDir
         CARGO_PROFILE_RELEASE_LTO = 'fat'

@@ -1619,5 +1619,8 @@ export default {
   "Sharpening filter": "シャープ化フィルター",
   "RCAS looks natural, CAS (DLSS) boosts detail, NIS sharpens edges.": "RCAS は自然な見た目に、CAS（DLSS）は細部を、NIS は輪郭を強調します。",
   "Start with safe settings": "安全な設定で起動",
-  "Safe settings: frame generation off": "安全な設定: フレーム生成オフ"
+  "Safe settings: frame generation off": "安全な設定: フレーム生成オフ",
+  "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "RTX 20/30 シリーズでは、DLSS フレーム生成はアンロッカー経由で動作するため、カクつくことがあります。通常は FSR フレーム生成の方が滑らかです。",
+  "Use FSR": "FSR を使う",
+  "Frame generation: FSR": "フレーム生成: FSR"
 } satisfies Record<string, string>

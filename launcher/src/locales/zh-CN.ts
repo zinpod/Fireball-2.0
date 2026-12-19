@@ -1652,5 +1652,8 @@ export default {
   "Sharpening filter": "锐化滤镜",
   "RCAS looks natural, CAS (DLSS) boosts detail, NIS sharpens edges.": "RCAS 效果自然，CAS（DLSS）突出细节，NIS 锐化边缘。",
   "Start with safe settings": "以安全设置启动",
-  "Safe settings: frame generation off": "安全设置：帧生成已关闭"
+  "Safe settings: frame generation off": "安全设置：帧生成已关闭",
+  "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "在 RTX 20 和 30 系列显卡上，DLSS 帧生成需通过解锁工具运行，可能会卡顿。FSR 帧生成通常更流畅。",
+  "Use FSR": "使用 FSR",
+  "Frame generation: FSR": "帧生成：FSR"
 } satisfies Record<string, string>

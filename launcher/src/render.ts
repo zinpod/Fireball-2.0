@@ -212,12 +212,26 @@ function runtimeNote(id: 'dlss' | 'xess'): string {
       <button class="btn sm" type="button" data-runtime="xess" data-unavailable="${!state.config.paths.larpExe}">${tx('Install XeSS')}</button>
     </div>`
   }
-  if (settingValue('frame_generator') !== 'dlss' || getFieldDimState('frame_generator').disabled) return ''
+  const gen = settingValue('frame_generator')
+  if (getFieldDimState('frame_generator').disabled) return ''
   const stack = dlssFgStackState()
-  if (!isNvidiaGpu() || !stack.checked || (stack.streamlineReady && stack.mfgReady)) return ''
-  return `<div class="quick-runtime" role="note">
+  if (!isNvidiaGpu() || !stack.checked) return ''
+  if (!stack.streamlineReady || !stack.mfgReady) {
+    if (gen !== 'dlss') return ''
+    return `<div class="quick-runtime" role="note">
     <span>${tx("RTX 20/30/40 needs Streamline and MFG-Unlocker for DLSS Frame Generation. Until they're installed, the game uses FSR.")}</span>
     <button class="btn sm" type="button" data-action="install-dlss-fg">${tx('Install')}</button>
+  </div>`
+  }
+  // Fireball: RTX 20 and 30 series run DLSS Frame Generation only through the unlocker, which
+  // testers found less smooth than FSR Frame Generation. Auto picks DLSS on NVIDIA, so it counts.
+  const fg = settingValue('frame_generation')
+  if (gen !== 'dlss' && gen !== 'default') return ''
+  if (fg === 'default' || fg === 'off') return ''
+  if (!/\bRTX\s*[23]0[5-9]0/i.test(state.hardware?.gpu ?? '')) return ''
+  return `<div class="quick-runtime" role="note">
+    <span>${tx('On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.')}</span>
+    <button class="btn sm" type="button" data-action="use-fsr-fg">${tx('Use FSR')}</button>
   </div>`
 }
 

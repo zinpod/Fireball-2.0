@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.7 - Speed-tuned core (PGO), frame generation tip for RTX 20/30
+
+- The core is now built with profile-guided optimization from real gameplay recorded with the 0.8.6 training build, so the code that runs most while you play is laid out and inlined for it. Same features and settings as 0.8.5; 0.8.6's slower training core is gone.
+- On RTX 20 and 30 series cards with DLSS Frame Generation on, Settings now says FSR Frame Generation is usually smoother there, with a **Use FSR** button. Nothing changes unless you click it. Translated into all 13 languages.
+
 ## 0.8.5 - Clearer crash reports, NVIDIA DLSS text fix
 
 - When the game stops without saying why, crashes.log now always says something. The core writes its reason before it stops on a missing texture or a failed readback (those lines could be lost before). A Rust panic now comes with its stack, and the launcher adds the exit code (such as 0xC0000409) when the game wrote nothing.

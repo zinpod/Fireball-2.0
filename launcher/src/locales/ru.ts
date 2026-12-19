@@ -1707,5 +1707,8 @@ export default {
   "Sharpening filter": "Фильтр резкости",
   "RCAS looks natural, CAS (DLSS) boosts detail, NIS sharpens edges.": "RCAS выглядит естественно, CAS (DLSS) подчёркивает детали, NIS повышает чёткость контуров.",
   "Start with safe settings": "Запустить с безопасными настройками",
-  "Safe settings: frame generation off": "Безопасные настройки: генерация кадров выключена"
+  "Safe settings: frame generation off": "Безопасные настройки: генерация кадров выключена",
+  "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "На видеокартах RTX 20 и 30 серии генерация кадров DLSS работает через анлокер и может подтормаживать. Генерация кадров FSR обычно плавнее.",
+  "Use FSR": "Использовать FSR",
+  "Frame generation: FSR": "Генерация кадров: FSR"
 } satisfies Record<string, string>
