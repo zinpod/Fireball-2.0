@@ -66,9 +66,10 @@ The sidebar has five places:
 ## In game
 
 - **F9** shows the performance card. Press it again for the full card, and once more to hide it.
-  - The compact card shows the frame rate, the render size, frame generation, the frame-time graph and the 1% low.
-  - The full card adds GPU, CPU and RAM use, and a video memory bar showing what uses it.
-- **F10** opens the settings menu: Graphics, Display, Controls, Key bindings and Advanced. Most settings apply at once, and each row says if it needs a restart. You can use the mouse.
+  - The compact card shows a status chip (Smooth, hitches or Stutter), the frame rate with the real rate under it, pills for frame generation, the upscaler and its mode, and RT, then the frame-time graph with a dot on each hitch, GPU / CPU / 1% low and video memory.
+  - The full card adds Frames (1% and 0.1% lows, longest frame), Load (GPU, CPU, busiest thread, RAM), Memory (what uses video memory) and Pipelines.
+- **F10** opens the settings menu, with its tabs down a side rail: Graphics, Display, Controls, Key bindings and Advanced. A live FPS and video memory card sits in the rail. Most settings apply at once, and each row says if it needs a restart. You can use the mouse.
+- If the game stops on a GPU crash, the launcher offers **Start with safe settings**: one click turns frame generation and Frame Warp off, resets the upscaler and starts again.
   - The overlays' opacity, F9's corner and F10's size are under Display.
 - **F11** dismisses a warning on the performance card.
 
