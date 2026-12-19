@@ -37,6 +37,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 mod inflate_cache;
+mod poll;
 mod scratch;
 mod stats;
 mod store;
@@ -394,10 +395,15 @@ extern "system" fn status_result(this: Array, index: u32) -> HRESULT {
         .map_or(E_INVALIDARG, |e| e.load(Ordering::Acquire))
 }
 
-/// The title polls this (entry 0, a `Sleep(1)` loop) and never
-/// reads the result itself.
+/// The title polls this (entry 0, mostly a bare spin with an occasional
+/// `Sleep(1)`) and never reads the result itself. A spinning thread waits
+/// for the next status write in [`poll`].
 extern "system" fn is_complete(this: Array, index: u32) -> bool {
-    status_result(this, index) != E_PENDING
+    // SAFETY: an array we created and the title still holds.
+    let entries = &unsafe { &*this }.state.entries;
+    entries
+        .get(index as usize)
+        .is_none_or(|entry| poll::poll(entry) != E_PENDING)
 }
 
 static STATUS_VTABLE: Methods<5> = Methods([
@@ -1254,9 +1260,7 @@ impl Lane {
             let first = std::mem::replace(&mut self.failures, later)
                 .into_values()
                 .next();
-            status
-                .entry()
-                .store(first.unwrap_or(S_OK), Ordering::Release);
+            poll::write(status.entry(), first.unwrap_or(S_OK));
             stats::status_written(status.submitted);
         }
     }
