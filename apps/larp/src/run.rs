@@ -11,6 +11,16 @@ mod gi_ultra;
 fn start_pgo_flusher() {
     unsafe extern "C" {
         fn __llvm_profile_write_file() -> i32;
+        fn __llvm_profile_set_filename(name: *const std::ffi::c_char);
+    }
+    // Fireball: the profile goes next to fireball.exe (one file per run, `%p` is the process
+    // id), not the build machine's folder baked in at compile time.
+    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+        let name = dir.join("fireball-pgo-%p.profraw");
+        if let Ok(name) = std::ffi::CString::new(name.to_string_lossy().into_owned()) {
+            // SAFETY: a terminated path kept for the whole run (the runtime keeps the pointer).
+            unsafe { __llvm_profile_set_filename(Box::leak(name.into_boxed_c_str()).as_ptr()) };
+        }
     }
     let _ = std::thread::Builder::new().name("pgo-flush".into()).spawn(|| {
         loop {
