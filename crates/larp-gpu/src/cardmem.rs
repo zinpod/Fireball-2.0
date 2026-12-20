@@ -510,12 +510,52 @@ pub(crate) fn pressure_tick(frame: u64) {
     if let Some(f) = card {
         window.world.sample(f, p.level);
     }
+    if crate::cardzones::times() {
+        each_second(frame, card, p.level, used, budget, refused);
+    }
     if let Some((f, interval)) = window.observe(frame, card, refused) {
         let level = p.level;
         drop(g);
         interval.world.publish();
         summary(level, used, budget, refused, f, interval);
     }
+}
+
+/// With Performance details on (`LARP_CARD_TIMES`): one line a second of
+/// what the streaming pressure is stepped by and where it stands, so a
+/// tester's report can replay it (the card's use, its budget and target,
+/// the pressure level, the title's pool and the refusals over the second).
+fn each_second(frame: u64, card: Option<Figures>, level: u32, pool: u64, pool_budget: u64, refused: u64) {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    static REFUSED: AtomicU64 = AtomicU64::new(0);
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    REFUSED.fetch_add(refused, Relaxed);
+    FRAMES.fetch_add(1, Relaxed);
+    let Ok(mut last) = LAST.try_lock() else { return };
+    let now = std::time::Instant::now();
+    match *last {
+        Some(at) if now.duration_since(at) < std::time::Duration::from_secs(1) => return,
+        None => {
+            *last = Some(now);
+            return;
+        }
+        _ => *last = Some(now),
+    }
+    let (card_mb, budget_mb, target_mb) = card.map_or((-1, -1, -1), |f| {
+        ((f.used >> 20) as i64, (f.budget >> 20) as i64, (f.target() >> 20) as i64)
+    });
+    tracing::info!(
+        frame,
+        frames = FRAMES.swap(0, Relaxed),
+        card_mb,
+        budget_mb,
+        target_mb,
+        level,
+        pool_mb = pool >> 20,
+        pool_budget_mb = pool_budget >> 20,
+        refused = REFUSED.swap(0, Relaxed),
+        "memory each second"
+    );
 }
 
 /// Free space in the texture heaps the pool's next textures are placed in,
