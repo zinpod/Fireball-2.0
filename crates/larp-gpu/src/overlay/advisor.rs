@@ -396,6 +396,7 @@ fn architecture(adapter: &str) -> &'static str {
         let model = suffix.trim_start().as_bytes();
         if model.iter().take_while(|b| b.is_ascii_digit()).count() == 4 {
             return match model[0] {
+                b'5' => "rdna1",
                 b'6' => "rdna2",
                 b'7' => "rdna3",
                 b'9' => "rdna4",
@@ -1137,6 +1138,7 @@ mod tests {
             ("NVIDIA RTX A4000", "ampere"),
             ("NVIDIA RTX 5000 Ada Generation", "ada"),
             ("NVIDIA RTX PRO 6000 Blackwell Workstation Edition", "blackwell"),
+            ("AMD Radeon RX 5700 XT", "rdna1"),
             ("AMD Radeon RX 6800 XT", "rdna2"),
             ("AMD Radeon RX 640", "unknown"),
             ("Radeon RX 640 4GB", "unknown"),

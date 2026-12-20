@@ -1935,7 +1935,7 @@ static TILED_MARKER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLo
 static TILED_BY_DEFAULT: AtomicBool = AtomicBool::new(false);
 
 /// Names the file (beside the crash log) that notes a card lost with the
-/// pool tiled by native RDNA's default, reading and removing a note left
+/// pool tiled by default on AMD or Intel, reading and removing a note left
 /// by the last run: that run's successor lays the pool out as placed
 /// resources, as before 0.9.0, and the one after tries tiles again.
 pub(crate) fn card_loss_marker(path: std::path::PathBuf) {
@@ -1950,7 +1950,7 @@ pub(crate) fn card_loss_marker(path: std::path::PathBuf) {
 }
 
 /// Notes for the next start that the card was lost (`why`, one line),
-/// only where a pool was tiled by native RDNA's default.
+/// only where a pool was tiled by that default.
 pub(crate) fn note_card_loss(why: &str) {
     if !TILED_BY_DEFAULT.load(Relaxed) {
         return;

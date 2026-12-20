@@ -50,6 +50,7 @@ fn adapter_family(adapter: &str) -> &'static str {
         let model = suffix.trim_start().as_bytes();
         if model.iter().take_while(|b| b.is_ascii_digit()).count() == 4 {
             return match model[0] {
+                b'5' => "rdna1",
                 b'6' => "rdna2",
                 b'7' => "rdna3",
                 b'9' => "rdna4",
@@ -108,6 +109,7 @@ mod tests {
             ("card0 NVIDIA GeForce RTX 3070 Laptop GPU", "ampere"),
             ("rtx4060ti", "ada"),
             ("NVIDIA GeForce RTX 5090 D", "blackwell"),
+            ("AMD Radeon RX 5700 XT", "rdna1"),
             ("AMD Radeon RX 6700 XT", "rdna2"),
             ("Radeon RX 7900XTX", "rdna3"),
             ("RX 9070 XT", "rdna4"),

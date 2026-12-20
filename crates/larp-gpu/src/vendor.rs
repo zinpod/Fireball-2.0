@@ -173,7 +173,7 @@ pub(crate) struct HostPolicy {
     pub cbv_stride_word: bool,
     pub tiles_after_copies: bool,
     pub tiled_alias_allowed: bool,
-    /// Whether [`Self::tiled_alias_allowed`] is native RDNA's default rather
+    /// Whether [`Self::tiled_alias_allowed`] is native AMD's or Intel's default rather
     /// than asked for (`LARP_ALIAS_TILED`): a run after a lost card falls
     /// back from the default only (`crate::poolheap::card_loss_marker`).
     pub tiled_alias_by_default: bool,
@@ -215,14 +215,17 @@ impl HostPolicy {
             (None, "n/a")
         };
         let setting = |key: &str| read(key).ok();
-        // Fireball 0.9.0: native RDNA 2-4 by default too. Upstream left AMD
+        // Fireball 0.9.0: native AMD by default too. Upstream left AMD
         // opt-in as "measured only on native NVIDIA" (no fault reported). On
         // an 8 GB RX 7600 the placed layout held 1,387 MB for the ~275 MB of
         // the title's pages that a GTX 1660 Super holds in 525-571 MB of
         // tiles, leaving that card over its budget with texture detail at
         // its lowest. Pool layout also checks both hardware tiers; a run
         // after a lost card falls back to the placed layout once.
-        let rdna = amd && matches!(family, GpuFamily::Rdna2 | GpuFamily::Rdna3 | GpuFamily::Rdna4);
+        // Fireball 0.9.0 (tester Mar, RX 5700 XT 8 GB): every native AMD card,
+        // RDNA 1 and older included; the layout itself still needs resource
+        // heap tier 2 and tiled resources tier 2 from the device.
+        let rdna = amd;
         let (tiled_alias_allowed, tiled_alias_by_default) =
             match setting("LARP_ALIAS_TILED").as_deref().map(str::trim) {
                 Some("0") => (false, false),
@@ -797,7 +800,7 @@ mod tests {
     #[test]
     fn tiled_alias_is_native_nvidia_and_rdna_by_default() {
         // Intel and others: tiled as before, now with the fallback after a lost card.
-        for (pci, id, rdna) in [(AMD, 0x73df, true), (AMD, 0x7480, true), (AMD, 0x7590, true), (AMD, 0xffff, false), (NVIDIA, 0x2684, false), (0x8086, 0x56a0, true)] {
+        for (pci, id, rdna) in [(AMD, 0x73df, true), (AMD, 0x7480, true), (AMD, 0x7590, true), (AMD, 0x731f, true), (AMD, 0xffff, true), (NVIDIA, 0x2684, false), (0x8086, 0x56a0, true)] {
             for wine in [false, true] {
                 let default = (pci != AMD || rdna) && !wine;
                 assert_eq!(defaults(pci, id, wine).tiled_alias_allowed, default);
@@ -834,7 +837,7 @@ mod tests {
                     amd && !wine && cfg!(all(windows, target_env = "msvc", target_arch = "x86_64"))
                 );
                 assert_eq!(p.probe_large_heap, !wine && !amd);
-                assert_eq!(p.tiled_alias_allowed, !wine && (!amd || id != 0xffff));
+                assert_eq!(p.tiled_alias_allowed, !wine);
                 assert_eq!(p.static_sampler_order_nvidia, nv && !wine);
                 assert_eq!(p.adaptive_driver_cache, nv && !wine);
                 assert!(!p.shadow_od);
