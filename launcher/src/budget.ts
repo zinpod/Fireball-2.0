@@ -43,6 +43,16 @@ function outputCost(output: string): number {
     : 50 + Math.round((pixels - 3_686_400) * 60 / 4_608_000)
 }
 
+/** FSR frame generation, measured at 1920x1080 on testers' cards: ~68 MB of
+ * our textures plus ~100 MB of the runtime's context, one generated frame at
+ * any multiplier, scaled by pixel count. Keep in sync with budget.rs. */
+function fsrFrameGenerationCost(output: string): number {
+  if (!/^\d+x\d+$/.test(output)) return 17
+  const [w, h] = output.split('x').map(Number)
+  if (w > 65535 || h > 65535) return 17
+  return Math.max(17, Math.floor((w * h * 17 + 1_036_800) / 2_073_600))
+}
+
 function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values, linux: boolean): ConfigFit {
   const arch = hw?.arch ?? 'unknown'
   const x = launch.console === 'series-x'
@@ -54,7 +64,12 @@ function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values
   const mode = values.upscaler_mode ?? 'default'
   const effective = mode === 'default' || mode === 'auto' ? defaultUpscalerMode(launch.console)
     : mode === 'native' && !allowsNative(launch.console, launch.resolution, up, nvidia) ? 'quality' : mode
-  const fg = values.frame_generation === '2x' ? 45 : values.frame_generation === '3x' ? 60 : values.frame_generation === '4x' ? 75 : 0
+  const generator = values.frame_generator ?? 'default'
+  const fsrFg = generator === 'fsr' || (!nvidia && generator === 'default')
+  const fgValue = values.frame_generation ?? 'default'
+  const fg = fgValue === 'off' || fgValue === 'default' ? 0
+    : fsrFg ? fsrFrameGenerationCost(output)
+      : fgValue === '2x' ? 45 : fgValue === '3x' ? 60 : fgValue === '4x' ? 75 : 0
   const segments: Segment[] = []
   let estimate = 0
   function add(id: string, labelKey: string, cost: number, kind: Segment['kind']) {

@@ -64,6 +64,22 @@ fn output_cost(output: &str) -> u64 {
     }
 }
 
+/// FSR frame generation, measured on testers' cards at 1920x1080 (0.8.7,
+/// RX 7600 and RTX 3060): 66-69 MB of our own textures (the FrameGen pool)
+/// and 92-103 MB the runtime's context reports. It generates one frame to
+/// each of the title's at any multiplier, and both parts follow the picture
+/// size, so 0.17 GB at 1080p scaled by pixel count.
+fn fsr_frame_generation_cost(output: &str) -> u64 {
+    let Some((w, h)) = output.split_once('x') else {
+        return 17;
+    };
+    let (Ok(w), Ok(h)) = (w.parse::<u16>(), h.parse::<u16>()) else {
+        return 17;
+    };
+    let pixels = u64::from(w) * u64::from(h);
+    ((pixels * 17 + 1_036_800) / 2_073_600).max(17)
+}
+
 fn measure(hw: &Hardware, config: &Config, values: &Values) -> ConfigFit {
     let opt = &config.launch;
     let value = |key: &str| values.get(key).map_or("default", String::as_str);
@@ -96,7 +112,10 @@ fn measure(hw: &Hardware, config: &Config, values: &Values) -> ConfigFit {
         }
         other => other,
     };
+    let fsr_fg = value("frame_generator") == "fsr" || (!nvidia && value("frame_generator") == "default");
     let fg = match value("frame_generation") {
+        "off" | "default" => 0,
+        _ if fsr_fg => fsr_frame_generation_cost(output),
         "2x" => 45,
         "3x" => 60,
         "4x" => 75,

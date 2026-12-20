@@ -92,7 +92,7 @@
     "gpu": "AMD Radeon RX 9070 XT", "arch": "rdna4", "gb": 16,
     "launch": {"console": "series-x", "resolution": "3440x1440", "dlssPreset": "M"},
     "settings": {"frame_generation": "2x", "upscaler_mode": "native", "ray_reconstruction": "on", "neural_rendering": "on", "frame_warp": "on"},
-    "estimate": 6.82, "budget": 14.08, "verdict": "fits",
+    "estimate": 6.78, "budget": 14.08, "verdict": "fits",
     "flagged": [], "trim": []
   },
   {
@@ -116,7 +116,7 @@
     "gpu": "Unknown adapter", "arch": "unknown", "gb": 0,
     "launch": {"console": "series-x"},
     "settings": {"frame_generation": "4x"},
-    "estimate": 7.55, "budget": 0, "verdict": "fits",
+    "estimate": 7.48, "budget": 0, "verdict": "fits",
     "flagged": [], "trim": []
   },
   {
