@@ -322,6 +322,8 @@ export default {
   "Connection failed.": "تعذّر الاتصال.",
   "Network request failed.": "فشل طلب الشبكة.",
   "GPU crash details": "تفاصيل تعطل بطاقة الرسومات",
+  "Stabilize indoor lighting": "Stabilize indoor lighting",
+  "Keeps ray-traced light indoors from pumping brighter and darker under lamps. Auto turns it on when Ray Reconstruction is off (Ray Reconstruction already steadies that light).": "Keeps ray-traced light indoors from pumping brighter and darker under lamps. Auto turns it on when Ray Reconstruction is off (Ray Reconstruction already steadies that light).",
   "Performance details": "Performance details",
   "Adds where each frame's time goes to launcher.log and the Save report, to find what slows the game. Small cost; leave off for normal play.": "Adds where each frame's time goes to launcher.log and the Save report, to find what slows the game. Small cost; leave off for normal play.",
   "Low-end mode": "Low-end mode",

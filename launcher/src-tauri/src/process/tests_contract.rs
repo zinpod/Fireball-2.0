@@ -63,6 +63,7 @@ fn play() -> Env {
     let mut env = shared();
     env.extend([
         ("LARP_DS_TRIGGER_STRENGTH", "strong"),
+        ("LARP_INDOOR_STABILIZE", "auto"),
         ("LARP_LAZY_PIPELINES", "0"),
         ("LARP_MNK_BINDINGS", "@/game $ 雪/bindings.ini"),
         ("LARP_OVERLAY_THEME", "ember"),
@@ -163,6 +164,7 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         ds_lightbar: "amber".into(),
         ds_haptics: false,
         dstorage_cache_gb: Some(0),
+        indoor_stabilize: "off".into(),
         ..Default::default()
     };
     config
@@ -226,6 +228,7 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         ("LARP_DS_TRIGGER_STRENGTH", "weak"),
         ("LARP_GAME_LANGUAGE", "pt-BR"),
         ("LARP_HIDE_PIPELINE_BANNER", "1"),
+        ("LARP_INDOOR_STABILIZE", "off"),
         ("LARP_KEPT_MIPS_MB", "512"),
         ("LARP_LAZY_PIPELINES", "1"),
         ("LARP_MNK_BINDINGS", "@/custom.ini"),
@@ -462,7 +465,7 @@ const MANAGED: &str = "
     DLSS_INT8 DLSS_INT8_DIR OWNED RT SUBRENDER_WORKERS LAZY_PIPELINES PERF_OVERLAY
     HIDE_PIPELINE_BANNER GAME_LANGUAGE ULTRAWIDE MODS_DIR NO_TEARING VSYNC ASYNC_COMPUTE
     WEATHER_FIX RAIN_FIX DS_TRIGGERS DS_HAPTICS DS_TRIGGER_STRENGTH DS_LIGHTBAR MIP_BIAS
-    KEPT_MIPS_MB DSTORAGE_CACHE_GB SOFT_RT SOFT_RT_MISS DYN_LOD RESOLUTION DISPLAY_MODE HDR HDR_PAPER_WHITE FRAME_RATE UPSCALER
+    KEPT_MIPS_MB DSTORAGE_CACHE_GB SOFT_RT SOFT_RT_MISS DYN_LOD INDOOR_STABILIZE RESOLUTION DISPLAY_MODE HDR HDR_PAPER_WHITE FRAME_RATE UPSCALER
     UPSCALER_SCALE SHARPENING SHARPENER RR FRAME_GENERATION FRAME_GENERATOR REFLEX
     FRAME_WARP_MAX_DEG TEXTURE_DETAIL DEPTH_OF_FIELD FIRST_PERSON VIGNETTE AIM_VIGNETTE DARK_EDGES
     HEAT_HAZE DRAW_SCALE CROWD_DENSITY TRAFFIC_DENSITY PANEL_SCALE";

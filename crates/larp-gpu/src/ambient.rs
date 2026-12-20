@@ -284,9 +284,59 @@ fn rt_band() -> Option<Band> {
     })
 }
 
-/// The band now (`LARP_AMBIENT_RT`).
+/// The band now: `LARP_AMBIENT_RT` where set, else the launcher's indoor
+/// lighting stabiliser ([`stabilizer`]).
 fn band_now() -> Option<Band> {
-    rt_band()
+    rt_band().or_else(|| stabilizer_band(stabilizer(), crate::rr::ready(), matches!(set(), Set::Estimate(_))))
+}
+
+/// The launcher's "Stabilize indoor lighting" (`LARP_INDOOR_STABILIZE`):
+/// the band at the contributor fork's 0.7,1.5 (above) where `LARP_AMBIENT_RT`
+/// is unset. Its rays' light under indoor lamps flickers bright and grey on
+/// a still view while the structures they walk are partly wrong (Louis's
+/// RTX 3060, 0.8.7, Ray Reconstruction off); the band keeps it between 0.7
+/// and 1.5 times the frame's own estimate.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stabilizer {
+    Off,
+    On,
+    /// On while Ray Reconstruction is not running: it denoises that light
+    /// itself, and was seen to settle it.
+    Auto,
+}
+
+const STABILIZER_BAND: Band = Band { least: 0.7, most: 1.5 };
+
+fn parse_stabilizer(set: Option<&str>) -> Stabilizer {
+    match set.map(str::trim) {
+        Some("on" | "1") => Stabilizer::On,
+        Some("auto") => Stabilizer::Auto,
+        _ => Stabilizer::Off,
+    }
+}
+
+fn stabilizer() -> Stabilizer {
+    static SET: OnceLock<Stabilizer> = OnceLock::new();
+    *SET.get_or_init(|| {
+        let mode = parse_stabilizer(std::env::var("LARP_INDOOR_STABILIZE").ok().as_deref());
+        if mode != Stabilizer::Off {
+            tracing::info!(?mode, least = STABILIZER_BAND.least, most = STABILIZER_BAND.most,
+                "indoor lighting stabiliser: the traced indirect light is kept in a band of the frame's estimate \
+                 (LARP_INDOOR_STABILIZE)");
+        }
+        mode
+    })
+}
+
+/// The stabiliser's band for `mode`, with Ray Reconstruction running or not
+/// and the estimate on or not (without one there is nothing to band by).
+fn stabilizer_band(mode: Stabilizer, rr: bool, estimate: bool) -> Option<Band> {
+    match mode {
+        _ if !estimate => None,
+        Stabilizer::On => Some(STABILIZER_BAND),
+        Stabilizer::Auto if !rr => Some(STABILIZER_BAND),
+        _ => None,
+    }
 }
 
 /// The multiples of the estimate the title's leftover light is kept
@@ -1529,6 +1579,25 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_indoor_stabilizer_bands_only_as_asked() {
+        use super::{STABILIZER_BAND, Stabilizer, parse_stabilizer, stabilizer_band};
+        assert_eq!(parse_stabilizer(None), Stabilizer::Off);
+        assert_eq!(parse_stabilizer(Some("off")), Stabilizer::Off);
+        assert_eq!(parse_stabilizer(Some("on")), Stabilizer::On);
+        assert_eq!(parse_stabilizer(Some(" auto ")), Stabilizer::Auto);
+        assert_eq!(parse_stabilizer(Some("nonsense")), Stabilizer::Off);
+        // Auto: on with Ray Reconstruction off, off with it on.
+        assert_eq!(stabilizer_band(Stabilizer::Auto, false, true), Some(STABILIZER_BAND));
+        assert_eq!(stabilizer_band(Stabilizer::Auto, true, true), None);
+        assert_eq!(stabilizer_band(Stabilizer::On, true, true), Some(STABILIZER_BAND));
+        assert_eq!(stabilizer_band(Stabilizer::Off, false, true), None);
+        // Without the estimate there is nothing to band by.
+        assert_eq!(stabilizer_band(Stabilizer::On, false, false), None);
+        // The fork's band, as LARP_AMBIENT_RT=0.7,1.5 would give it.
+        assert_eq!(super::parse_band("0.7,1.5"), Some(STABILIZER_BAND));
+    }
+
     use super::*;
 
     /// Every pass compiles: one that did not would take the stand-in away

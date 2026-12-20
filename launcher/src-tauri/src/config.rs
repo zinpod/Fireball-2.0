@@ -113,6 +113,9 @@ pub struct LaunchOptions {
     pub low_end: String,
     /// Fireball: timing details for reports (`LARP_CARD_TIMES`). Machine-local.
     pub perf_details: bool,
+    /// Fireball: steadies traced indirect light indoors (`LARP_INDOOR_STABILIZE`):
+    /// `auto` (on while Ray Reconstruction is off), `on` or `off`.
+    pub indoor_stabilize: String,
     #[serde(flatten, with = "ds_input")]
     pub ds_input: PlayStationInput,
     pub ds_triggers: bool,
@@ -195,6 +198,7 @@ impl Default for LaunchOptions {
             gpu_crash_diagnostics: false,
             low_end: "auto".into(),
             perf_details: false,
+            indoor_stabilize: "auto".into(),
             ds_input: PlayStationInput::Auto,
             ds_triggers: true,
             ds_trigger_strength: "strong".into(),

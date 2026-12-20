@@ -244,6 +244,13 @@ export const launchFields: LaunchFieldMeta[] = [
     choices: [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']],
   },
   {
+    key: 'indoorStabilize',
+    label: 'Stabilize indoor lighting',
+    description: 'Keeps ray-traced light indoors from pumping brighter and darker under lamps. Auto turns it on when Ray Reconstruction is off (Ray Reconstruction already steadies that light).',
+    control: 'select',
+    choices: [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']],
+  },
+  {
     key: 'gpuCrashDiagnostics',
     label: 'GPU crash details',
     description: 'Save extra details in launcher.log after a GPU crash. May reduce performance.',
@@ -483,6 +490,7 @@ export const keybindGroups: KeybindGroupMeta[] = [
 export const graphicsTabFields: string[] = [
   'console',
   'lowEnd',
+  'indoorStabilize',
   'display_mode',
   'hdr',
   'hdr_peak_brightness',

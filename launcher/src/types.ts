@@ -65,6 +65,7 @@ export interface LaunchOptions {
   gpuCrashDiagnostics: boolean
   lowEnd: string
   perfDetails: boolean
+  indoorStabilize: string
   dsInput: 'auto' | 'native' | 'sdl'
   dsTriggers: boolean
   dsTriggerStrength: string

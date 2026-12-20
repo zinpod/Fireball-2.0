@@ -102,6 +102,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_SOFT_RT",
     "LARP_SOFT_RT_MISS",
     "LARP_DYN_LOD",
+    "LARP_INDOOR_STABILIZE",
 ];
 
 /// Whether low-end mode runs: `on`, `off`, or for `auto` a card whose name says it has no
@@ -424,6 +425,17 @@ pub(super) fn build(
     // frame waits, summed with each frame line. Set only when on, as above.
     if launch.perf_details {
         child.env("LARP_CARD_TIMES", "1");
+    }
+    // Fireball: the indoor lighting stabiliser, for Play (it changes no shader); the
+    // runtime decides `auto` by Ray Reconstruction as the game runs.
+    if kind == Kind::Play {
+        child.env(
+            "LARP_INDOOR_STABILIZE",
+            match launch.indoor_stabilize.as_str() {
+                "on" | "off" => launch.indoor_stabilize.as_str(),
+                _ => "auto",
+            },
+        );
     }
     // Auto inherits both overrides, including a disabled HID reader. Native
     // wins over SDL in the runtime, so reset that preference when requesting
