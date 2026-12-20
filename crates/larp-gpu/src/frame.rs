@@ -26,34 +26,80 @@ const ORIGIN: u32 = 0;
 /// frame early).
 const TOKEN_ON_TIMEOUT: u32 = 2;
 const SIXTIETH: Duration = Duration::from_micros(16_667);
-/// Final spin-wait margin before a frame-wait deadline (`1.5 ms`), absorbing
+/// Widest spin-wait tail before a frame-wait deadline (`1.5 ms`), absorbing
 /// Windows `sleep()` timer overshoot (~0.5-1.5 ms) for smooth 30/40/60/120 FPS
-/// cap frame pacing.
+/// cap frame pacing. The tail starts here and narrows to what this machine's
+/// sleeps actually overshoot ([`Tail`]).
 const SPIN_MARGIN: Duration = Duration::from_micros(1500);
+/// Narrowest spin tail.
+const MIN_TAIL: Duration = Duration::from_micros(250);
+/// Headroom over the overshoot seen lately.
+const TAIL_HEADROOM: Duration = Duration::from_micros(150);
+
+/// The spin tail. 0.8.7 spun a fixed 1.5 ms before every paced wait: the
+/// training profile counted ~29,000 clock reads per wait, most of a core at
+/// high frame rates. The tail now follows the sleep overshoot seen lately
+/// (an average that rises fast and falls slowly, [`Tail::learn`]), plus a
+/// quarter and [`TAIL_HEADROOM`], between [`MIN_TAIL`] and
+/// [`SPIN_MARGIN`]. The final approach is still a spin, so a deadline the
+/// sleep did not overshoot is met as exactly as before.
+struct Tail {
+    overshoot_ns: AtomicU64,
+}
+
+impl Tail {
+    const fn new() -> Self {
+        Self { overshoot_ns: AtomicU64::new(SPIN_MARGIN.as_nanos() as u64) }
+    }
+
+    fn margin(&self) -> Duration {
+        let seen = self.overshoot_ns.load(Ordering::Relaxed);
+        Duration::from_nanos(seen + seen / 4)
+            .saturating_add(TAIL_HEADROOM)
+            .clamp(MIN_TAIL, SPIN_MARGIN)
+    }
+
+    fn learn(&self, overshoot: Duration) {
+        let seen = self.overshoot_ns.load(Ordering::Relaxed);
+        let now = u64::try_from(overshoot.as_nanos()).unwrap_or(u64::MAX).min(1 << 40);
+        // Rises a quarter of the way to a longer overshoot, falls 1/64 of
+        // the way to a shorter one: it sits near the long end of recent
+        // sleeps without one preempted sleep pinning the tail wide.
+        let next = if now > seen { seen + (now - seen) / 4 } else { seen - (seen - now) / 64 };
+        self.overshoot_ns.store(next, Ordering::Relaxed);
+    }
+}
+
+static TAIL: Tail = Tail::new();
 
 /// Splits a wait duration into `(coarse_sleep, spin_tail)`: sleeps up to
-/// [`SPIN_MARGIN`] before the deadline and spins the remaining tail.
-fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
+/// `margin` before the deadline and spins the remaining tail.
+fn sleep_spin_split(wait: Duration, margin: Duration) -> (Duration, Duration) {
     if wait.is_zero() {
         return (Duration::ZERO, Duration::ZERO);
     }
-    if wait > SPIN_MARGIN {
-        (wait - SPIN_MARGIN, SPIN_MARGIN)
+    if wait > margin {
+        (wait - margin, margin)
     } else {
         (Duration::ZERO, wait)
     }
 }
 
 /// Measure actual blocking against the original target, including coarse overshoot.
-fn wait_until(deadline: Instant, mut now: impl FnMut() -> Instant, sleep: impl FnOnce(Duration)) -> (Duration, Duration) {
+fn wait_until(
+    deadline: Instant, tail: &Tail, mut now: impl FnMut() -> Instant, sleep: impl FnOnce(Duration),
+) -> (Duration, Duration) {
     let began = now();
-    let (coarse, _) = sleep_spin_split(deadline.saturating_duration_since(began));
+    let (coarse, _) = sleep_spin_split(deadline.saturating_duration_since(began), tail.margin());
     if !coarse.is_zero() {
         sleep(coarse);
     }
     let mut end = began;
     if end < deadline {
         end = now();
+        if !coarse.is_zero() {
+            tail.learn(end.saturating_duration_since(began + coarse));
+        }
         while end < deadline {
             std::hint::spin_loop();
             end = now();
@@ -380,7 +426,7 @@ pub(crate) extern "system" fn wait(
         if kind != ORIGIN && !poll {
             crate::reflex::submit_end_before_pace();
         }
-        wait_until(deadline, Instant::now, std::thread::sleep)
+        wait_until(deadline, &TAIL, Instant::now, std::thread::sleep)
     } else {
         hr = TIMEOUT;
         (Duration::ZERO, Duration::ZERO)
@@ -462,7 +508,7 @@ mod tests {
             let p = plan(us(8000), us(16000), 0, 0, us(limit), PACED).unwrap();
             assert_eq!(p.hr, hr);
             let now = std::cell::Cell::new(epoch + us(8000 + delay));
-            let (actual, late) = wait_until(epoch + p.target, || {
+            let (actual, late) = wait_until(epoch + p.target, &Tail::new(), || {
                 let t = now.get();
                 now.set(t + us(1));
                 t
@@ -471,7 +517,7 @@ mod tests {
             assert_eq!(late, us(delay).saturating_sub(p.planned));
         }
         let time = std::cell::Cell::new(epoch);
-        assert_eq!(wait_until(epoch + us(8000), || time.get(), |d| time.set(epoch + d + us(2000))),
+        assert_eq!(wait_until(epoch + us(8000), &Tail::new(), || time.get(), |d| time.set(epoch + d + us(2000))),
             (us(8500), us(500)));
     }
 
@@ -641,22 +687,104 @@ mod tests {
     }
 
     #[test]
+    fn spin_tail_follows_the_sleep_overshoot() {
+        let us = Duration::from_micros;
+        let tail = Tail::new();
+        assert_eq!(tail.margin(), SPIN_MARGIN);
+        // Sleeps that overshoot 200 us narrow the tail to 200 * 1.25 + 150.
+        let epoch = Instant::now();
+        for i in 0..5000u64 {
+            let start = epoch + us(10_000 * i);
+            let now = std::cell::Cell::new(start);
+            wait_until(start + us(8000), &tail, || {
+                let t = now.get();
+                now.set(t + us(1));
+                t
+            }, |d| now.set(now.get() + d + us(199)));
+        }
+        let m = tail.margin();
+        assert!(m >= us(399) && m <= us(401), "{m:?}");
+        // One long overshoot widens it part way; a run of them, fully.
+        tail.learn(us(1200));
+        let m = tail.margin();
+        assert!(m > us(650) && m < us(800), "{m:?}");
+        for _ in 0..20 {
+            tail.learn(us(1200));
+        }
+        assert_eq!(tail.margin(), SPIN_MARGIN);
+        // Tiny overshoots stop at the floor.
+        for _ in 0..10_000 {
+            tail.learn(Duration::ZERO);
+        }
+        assert_eq!(tail.margin(), MIN_TAIL);
+        // Whatever the tail, a sleep that does not pass the deadline ends on it.
+        let start = epoch;
+        let now = std::cell::Cell::new(start);
+        let (_, late) = wait_until(start + us(8000), &tail, || {
+            let t = now.get();
+            now.set(t + us(1));
+            t
+        }, |d| now.set(now.get() + d + us(100)));
+        assert_eq!(late, Duration::ZERO);
+    }
+
+    /// Real sleeps: the fixed 1.5 ms tail of 0.8.7 against the learned tail.
+    /// `cargo test -p larp-gpu --lib frame::tests::pacing_jitter -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing measurement; run by hand"]
+    fn pacing_jitter_fixed_against_learned_tail() {
+        fn run(label: &str, fresh: bool) -> (Duration, Duration) {
+            let learned = Tail::new();
+            let mut late = Vec::new();
+            let mut spin = Duration::ZERO;
+            // Warm the learned tail first, as a game does in its first seconds.
+            for round in 0..1200 {
+                let fixed = Tail::new();
+                let tail = if fresh { &fixed } else { &learned };
+                let deadline = Instant::now() + Duration::from_micros(4000);
+                let woke = std::cell::Cell::new(None);
+                let (_, l) = wait_until(deadline, tail, Instant::now, |d| {
+                    std::thread::sleep(d);
+                    woke.set(Some(Instant::now()));
+                });
+                if round >= 200 {
+                    late.push(l);
+                    spin += woke.get().map_or(Duration::ZERO, |w| Instant::now().saturating_duration_since(w));
+                }
+            }
+            late.sort();
+            let n = late.len();
+            let mean = late.iter().sum::<Duration>() / n as u32;
+            let p99 = late[n * 99 / 100];
+            eprintln!(
+                "{label}: late mean {mean:?} p50 {:?} p99 {p99:?} max {:?}; spin per wait {:?}; tail {:?}",
+                late[n / 2], late[n - 1], spin / n as u32, learned.margin()
+            );
+            (p99, spin / n as u32)
+        }
+        let (old_p99, old_spin) = run("0.8.7 fixed 1.5 ms tail", true);
+        let (new_p99, new_spin) = run("0.9.0 learned tail", false);
+        assert!(new_spin < old_spin, "spin {new_spin:?} vs {old_spin:?}");
+        assert!(new_p99 <= old_p99 + Duration::from_micros(250), "p99 {new_p99:?} vs {old_p99:?}");
+    }
+
+    #[test]
     fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_1500us() {
-        assert_eq!(sleep_spin_split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
+        assert_eq!(sleep_spin_split(Duration::ZERO, SPIN_MARGIN), (Duration::ZERO, Duration::ZERO));
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(500)),
+            sleep_spin_split(Duration::from_micros(500), SPIN_MARGIN),
             (Duration::ZERO, Duration::from_micros(500))
         );
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(1500)),
+            sleep_spin_split(Duration::from_micros(1500), SPIN_MARGIN),
             (Duration::ZERO, Duration::from_micros(1500))
         );
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(1501)),
+            sleep_spin_split(Duration::from_micros(1501), SPIN_MARGIN),
             (Duration::from_micros(1), Duration::from_micros(1500))
         );
         assert_eq!(
-            sleep_spin_split(SIXTIETH),
+            sleep_spin_split(SIXTIETH, SPIN_MARGIN),
             (Duration::from_micros(16_667 - 1500), Duration::from_micros(1500))
         );
 
