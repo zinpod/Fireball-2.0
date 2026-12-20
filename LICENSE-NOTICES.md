@@ -53,6 +53,7 @@ Fireball's low-end mode, for cards without full ray tracing, is ported from **AU
 - AURA's software ray tracing walks (`LARP_SOFT_RT`, `LARP_SOFT_RT_MISS`, `LARP_SOFT_RT_VOXELS`), the voxel grid of the scene (`rtproxy`), the neutral primary gather stub (nogueiraaaabb/aura#55) and dynamic object detail distance (`LARP_DYN_LOD`).
 - The lighting stand-ins for cards without ray tracing (`ambient`, `mirror`, `draw/lighting`, `program_text`) from **Darner**, by TrustNo1 and contributors (https://git.gtahub.st/TrustNo1/Darner), adapted by AURA.
 - The stall-break crash fix from Darner (`ab62c47`), by way of AURA.
+- From AURA's `ambient_rdna1` (itself from Larp-Fall, GPL-3.0, and Victory's `ambient.rs`): the light mean summed by 64 lanes in group memory, and the cap on a far cell's share of a room's light (a cell 10 m away), in Fireball's 0.9.0 stand-in.
 - The world LOD scale global found by **ToLIManl** / **VIctory-Hydra**.
 
 Fireball keeps each piece behind its own switch, so starts without low-end mode run as before.

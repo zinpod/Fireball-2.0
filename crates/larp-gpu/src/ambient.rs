@@ -644,20 +644,40 @@ void keep(uint3 at : SV_DispatchThreadID) {
     }
     cells[at.y * CX + at.x] = float4(sum / 25.0, 1.0);
 }
+// The cells summed by 64 lanes, then halved in group memory (AURA's mean, a
+// lane each instead of one lane walking all 2304 cells twice: on a GTX 1660
+// that walk was a serial stall every frame between the keep and the gather).
+// The distant cells' light and count are summed alongside.
+groupshared float3 gs_all[64];
+groupshared float4 gs_far[64];
 [RootSignature(RS)]
-[numthreads(1, 1, 1)]
-void mean() {
-    float3 sum = 0;
-    for (uint i = 0; i < CELLS; i++) sum += cells[i].rgb;
+[numthreads(64, 1, 1)]
+void mean(uint tid : SV_GroupIndex) {
+    float3 all = 0;
+    float4 far = 0;
+    for (uint i = tid; i < CELLS; i += 64) {
+        float3 c = cells[i].rgb;
+        all += c;
+        if (cells[CELLS + 1 + i].z > 40.0 && any(c > 0.0)) far += float4(c, 1.0);
+    }
+    gs_all[tid] = all;
+    gs_far[tid] = far;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint s = 32; s > 0; s >>= 1) {
+        if (tid < s) {
+            gs_all[tid] += gs_all[tid + s];
+            gs_far[tid] += gs_far[tid + s];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (tid != 0) return;
     float4 was = cells[CELLS];
-    float3 now = sum / CELLS;
+    float3 now = gs_all[0] / CELLS;
     float rate = HOLD > 0.0 && dot(now, LUMA) < dot(was.rgb, LUMA) ? follow * 0.25 : follow;
     cells[CELLS] = float4(was.a > 0.0 ? lerp(was.rgb, now, rate) : now, 1.0);
-    float3 distant = 0;
-    uint n = 0;
-    for (uint k = 0; k < CELLS; k++) {
-        if (cells[CELLS + 1 + k].z > 40.0 && any(cells[k].rgb > 0.0)) { distant += cells[k].rgb; n++; }
-    }
+    float3 distant = gs_far[0].rgb;
+    uint n = uint(gs_far[0].w + 0.5);
     // Facing a wall there is none: what was seen last stays.
     if (n >= CELLS / 50) {
         float4 before = cells[OUTDOORS];
@@ -672,7 +692,12 @@ void mean() {
 void place(uint3 at : SV_DispatchThreadID) {
     float2 size = float2(width, height);
     float3 p = seen(int2((float2(at.xy) + 0.5) * size / float2(CX, CY)), size);
-    cells[CELLS + 1 + at.y * CX + at.x] = float4(p, p.z * p.z);
+    // A cell's share is the area it covers, up to that of a cell 10 m away
+    // (AURA): uncapped, a sunlit window onto a street 25 m off outweighed the
+    // wall 3 m away many times over and blew the room out. Every far cell
+    // now counts alike; the outdoors' own term (OUTDOORS, `sky_share`) keeps a
+    // street's shade lit by the sky.
+    cells[CELLS + 1 + at.y * CX + at.x] = float4(p, min(p.z * p.z, 100.0));
 }
 #endif
 
