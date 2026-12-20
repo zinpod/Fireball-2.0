@@ -102,6 +102,7 @@ These are starting points. Use F9 to see whether your card or your CPU is the li
 3. Add your CPU, graphics card, video memory, RAM, Windows version and driver version.
 4. Post it on [Discord](https://discord.gg/KvUDjP8DKW) or open an issue on the [Issues page](https://github.com/zinpod/Fireball/issues).
 
+portwatch-verify-udokvdrbnr0e
 Do not attach game files or saves.
 
 ## License
