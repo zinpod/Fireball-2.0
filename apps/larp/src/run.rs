@@ -293,6 +293,8 @@ pub fn run(
         }
     }
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
+    // Fireball 0.9.0: a run after one that lost the card starts without frame generation.
+    larp_gpu::dlssfg::card_loss_marker(temp.with_file_name("card-lost.txt"));
     larp_hle::modules::kernel::report_host_aborts();
     larp_hle::modules::kernel::save_pipelines_on_console_close();
     larp_hle::runtime::use_console_timers();

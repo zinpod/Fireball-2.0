@@ -327,6 +327,9 @@ pub fn status() -> String {
             None => format!("Intel XeSS frame generation is on (chosen at startup){cap_note}, waiting for the upscaler's frames; these entries count in a run without it."),
         };
     }
+    if let Some(why) = SAFE_START.get() {
+        return format!("Off for this run: the last run lost the card ({why}). It is as asked again at the next start.");
+    }
     let asked = asked();
     if asked == 0 {
         return String::new();
@@ -368,10 +371,90 @@ fn fsr_version() -> String {
     })
 }
 
-/// What was asked for.
+/// What was asked for (none in a safe start, [`card_loss_marker`]).
 fn asked() -> u32 {
+    if SAFE_START.get().is_some() {
+        return 0;
+    }
     ASKED.load(Relaxed)
 }
+
+/// Why frame generation stays off this run: the last run lost the card.
+static SAFE_START: OnceLock<String> = OnceLock::new();
+/// The file a lost card is noted in, for the next start.
+static MARKER: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+/// Names the file that notes a lost card for the next start (beside the
+/// crash log), and reads it: a run after one that lost the card (device
+/// removed, or a card wait of seconds) starts with frame generation off,
+/// once; the note is then removed, so the start after is as asked.
+pub fn card_loss_marker(path: std::path::PathBuf) {
+    if let Some(why) = take_marker(&path) {
+        tracing::warn!(
+            last_run = %why,
+            "frame generation: off for this run (a safe start: the last run lost the card); it is as asked again at \
+             the next start"
+        );
+        let _ = SAFE_START.set(why);
+    }
+    let _ = MARKER.set(path);
+}
+
+/// The note of a lost card at `path`, read once and removed.
+fn take_marker(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let _ = std::fs::remove_file(path);
+    let why = text.lines().next().unwrap_or("").trim().to_owned();
+    Some(if why.is_empty() { "the card was lost".to_owned() } else { why })
+}
+
+/// Notes for the next start that the card was lost (`why`, one line).
+/// Only where frame generation was on: nothing else changes at that start.
+pub(crate) fn note_card_loss(why: &str) {
+    if generated_each() == 0 && ASKED.load(Relaxed) == 0 {
+        return;
+    }
+    if let Some(path) = MARKER.get() {
+        let line: String = why.lines().next().unwrap_or("").chars().take(300).collect();
+        let _ = std::fs::write(path, line);
+    }
+}
+
+/// Sustained frames of the title too slow for FSR frame generation to help:
+/// below 20 a second, or below 40 while the card is over its memory budget
+/// (frame generation's ~0.17 GB and its work then push it into paging).
+/// AMD asks for 60 a second before generation; under these it doubles the
+/// wait for input and its presents queue behind a card that cannot keep up,
+/// which is how the long card waits before a hang began.
+#[derive(Default)]
+struct Overload {
+    /// The title's frame interval, averaged over about ten frames, in s.
+    average: f64,
+    since: Option<Instant>,
+}
+
+impl Overload {
+    const SLOW: f64 = 0.050;
+    const SLOW_OVER_BUDGET: f64 = 0.025;
+    const SUSTAINED: Duration = Duration::from_secs(8);
+
+    /// One frame of the title, `step` after the one before; true once the
+    /// average has stayed slow for [`Self::SUSTAINED`]. A hitch now and then
+    /// moves the average little; any stretch of good frames starts it over.
+    fn note(&mut self, now: Instant, step: Duration, over_budget: bool) -> bool {
+        let step = step.as_secs_f64();
+        self.average = if self.average == 0.0 { step } else { self.average * 0.9 + step * 0.1 };
+        let slow = self.average >= Self::SLOW || (over_budget && self.average >= Self::SLOW_OVER_BUDGET);
+        if !slow {
+            self.since = None;
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        now.saturating_duration_since(since) >= Self::SUSTAINED
+    }
+}
+
+static OVERLOAD: Mutex<Overload> = Mutex::new(Overload { average: 0.0, since: None });
 
 /// The generator asked for, and the count asked for within what it offers.
 /// For XeSS, 0 (FSR's, which turns the layer's generation off): that is
@@ -2028,6 +2111,20 @@ pub(crate) fn present(
     p.window = (window, format);
     TITLE_FRAMES.fetch_add(1, Relaxed);
     let step = p.cadence.arrive(arrival, focused_window(swap_chain));
+    if let Some(step) = step {
+        let over_budget = crate::cardmem::figures().is_some_and(|f| f.over_budget());
+        if held(&OVERLOAD).note(arrival, step, over_budget) {
+            give_up(
+                generator,
+                format_args!(
+                    "the title's own frames came {:.0} ms apart for 8 s{} (FSR frame generation needs far faster \
+                     ones and was adding to a card that could not keep up)",
+                    step.as_secs_f64() * 1000.0,
+                    if over_budget { " with the card over its memory budget" } else { "" }
+                ),
+            );
+        }
+    }
     let inputs = take_submitted();
     // Why this frame is presented as it is, if it is.
     let aside = |p: &mut Presenting, counter: &AtomicU64| {
@@ -3031,6 +3128,63 @@ mod tests {
         }
         assert_eq!(publish(8, 0, None), Publication::Accepted { cut: true });
         assert_eq!(*pending.lock().unwrap(), (Some(2), None));
+    }
+
+    #[test]
+    fn fsr_goes_off_only_after_sustained_slow_frames() {
+        use super::{Duration, Instant, Overload};
+        let ms = Duration::from_millis;
+        let t = Instant::now();
+        // Haley's RX 7600: 66-70 ms between the title's frames for seconds.
+        let mut o = Overload::default();
+        let mut now = t;
+        let mut tripped_at = None;
+        while now < t + Duration::from_secs(12) {
+            if o.note(now, ms(68), false) && tripped_at.is_none() {
+                tripped_at = Some(now);
+            }
+            now += ms(68);
+        }
+        let tripped = tripped_at.expect("sustained 68 ms frames trip").duration_since(t);
+        assert!(tripped >= Duration::from_secs(8) && tripped < Duration::from_secs(9), "{tripped:?}");
+        // 30 a second under budget never trips; over budget it does.
+        for (step, over, trips) in [(33, false, false), (33, true, true), (16, true, false), (45, false, false)] {
+            let mut o = Overload::default();
+            let any = (0..400).any(|i| o.note(t + ms(step) * i, ms(step), over));
+            assert_eq!(any, trips, "{step} ms, over budget {over}");
+        }
+        // A hitch now and then (one slow frame in four) does not trip.
+        let mut o = Overload::default();
+        let mut now = t;
+        let mut any = false;
+        for i in 0..600 {
+            let step = if i % 4 == 0 { ms(80) } else { ms(20) };
+            now += step;
+            any |= o.note(now, step, false);
+        }
+        assert!(!any);
+        // Slow stretches broken by a full second of good frames start over.
+        let mut o = Overload::default();
+        let mut now = t;
+        let mut any = false;
+        for _ in 0..3 {
+            for _ in 0..90 { now += ms(60); any |= o.note(now, ms(60), false); } // 5.4 s slow
+            for _ in 0..70 { now += ms(16); any |= o.note(now, ms(16), false); } // 1.1 s good
+        }
+        assert!(!any);
+    }
+
+    #[test]
+    fn a_lost_card_starts_the_next_run_without_frame_generation_once() {
+        let dir = std::env::temp_dir().join(format!("fireball-card-loss-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("card-lost.txt");
+        std::fs::write(&path, "device removed: DXGI_ERROR_DEVICE_HUNG\nmore").unwrap();
+        // (The run-wide switch itself is left alone: other tests share it.)
+        assert_eq!(super::take_marker(&path).as_deref(), Some("device removed: DXGI_ERROR_DEVICE_HUNG"));
+        assert!(!path.exists(), "read once, then removed");
+        assert_eq!(super::take_marker(&path), None, "the start after is as asked");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
