@@ -15,7 +15,7 @@
 - Streaming no longer keeps a game thread spinning. The game checks whether its file reads are done millions of times a second; when it keeps finding them still running, Fireball now waits for the next read to finish instead (and wakes the moment one does), so that core is free for the game.
 - Frame pacing spins less. Before each paced frame Fireball used to busy-wait a fixed 1.5 ms to hit the deadline exactly; it now learns how precise your PC's timer is and spins only as long as it needs to (about a third as long on the test PC), with the same pacing.
 - Shader translation is faster: the translator's internal lookup tables use a much quicker hash. The translated shaders are the same as 0.8.7's, but the first start after updating prepares shaders once more.
-- PGO-tuned from two testers' gameplay now (a GTX 1660 Super and an RTX 3060) instead of one.
+- PGO-tuned from three testers' gameplay now (a GTX 1660 Super, an RTX 3060 and an RX 7600) instead of one.
 
 ## 0.8.7 - Speed-tuned core (PGO), frame generation tip for RTX 20/30
 
