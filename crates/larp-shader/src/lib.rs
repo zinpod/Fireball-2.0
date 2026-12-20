@@ -10,6 +10,7 @@ pub mod bvh;
 pub mod dxbc;
 pub mod dxil;
 pub mod emit;
+pub mod fx;
 pub mod gfx10;
 pub mod io;
 pub mod ir;
@@ -71,6 +72,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("bvh.rs"),
         include_str!("dxbc.rs"),
         include_str!("dxil.rs"),
+        include_str!("fx.rs"),
         include_str!("emit/abi.rs"),
         include_str!("emit/alike.rs"),
         include_str!("emit/bitcode.rs"),

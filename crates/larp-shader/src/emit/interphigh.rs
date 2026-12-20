@@ -18,7 +18,8 @@
 //!   the instruction says: the output modifier, then clamp, then one rounding
 //!   to 16 bits, written into the op_sel[3] half with the other kept.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap};
+use crate::fx::{HashSet};
 use std::sync::Mutex;
 
 use crate::gfx10::Fields;
@@ -105,7 +106,7 @@ pub(super) fn scan(hash: u64, stage: HwStage, p: &Program) {
         return;
     }
     let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
-    let t = t.get_or_insert_with(|| Tally { by_stage: BTreeMap::new(), seen: HashSet::new() });
+    let t = t.get_or_insert_with(|| Tally { by_stage: BTreeMap::new(), seen: HashSet::default() });
     if !t.seen.insert(hash) {
         return;
     }

@@ -5,7 +5,7 @@
 //! it is written: functions, then constants (all at module level), then the
 //! instructions of `main` in block order.
 
-use std::collections::{HashMap, HashSet};
+use crate::fx::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 pub mod loops;
@@ -82,7 +82,7 @@ impl Hasher for FxHasher {
     }
 }
 
-pub(super) type FxHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
+pub(super) type FxHashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Ty(u32);
@@ -1706,7 +1706,7 @@ impl Module {
         if max_pairs < 2 || sites.len() < 2 {
             return;
         }
-        let mut by_block: HashMap<usize, Vec<ExchangeSite>> = HashMap::new();
+        let mut by_block: HashMap<usize, Vec<ExchangeSite>> = HashMap::default();
         for &site in sites {
             by_block.entry(site.block).or_default().push(site);
         }
@@ -1784,7 +1784,7 @@ impl Module {
                     used_pairs = cand.pairs;
                     continue;
                 }
-                let mut pos_in_post: HashMap<u32, usize> = HashMap::with_capacity(post.len());
+                let mut pos_in_post: HashMap<u32, usize> = HashMap::with_capacity_and_hasher(post.len(), Default::default());
                 for (i, &id) in post.iter().enumerate() {
                     pos_in_post.insert(id, i);
                 }
@@ -2604,8 +2604,8 @@ mod tests {
         let value = s.m.extract(b, load, 0);
         let candidate = exchange(&mut s, value);
         let sites = [anchor, candidate];
-        let mut banks = HashSet::from(sites.map(|site| site.bank_add));
-        let mut trailing = HashSet::from(sites.map(|site| site.trailing_sync));
+        let mut banks = HashSet::from_iter(sites.map(|site| site.bank_add));
+        let mut trailing = HashSet::from_iter(sites.map(|site| site.trailing_sync));
         let before = s.m.blocks[b].body.clone();
 
         s.m.coalesce_exchanges(2, &sites, &mut banks, &mut trailing);

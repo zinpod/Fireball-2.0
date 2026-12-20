@@ -24,7 +24,7 @@
 //! lane's condition for leaving is that no lane of its quad is live
 //! ([`Atom::QuadLive`]), not that its own bit is clear.
 
-use std::collections::{HashMap, HashSet};
+use crate::fx::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::ShaderError;
@@ -101,8 +101,8 @@ pub struct Bools {
 }
 
 /// The tables below have small integer keys; SipHash dominated run time.
-type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
-type Set<K> = HashSet<K, BuildHasherDefault<Fx>>;
+type Map<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<Fx>>;
+type Set<K> = std::collections::HashSet<K, BuildHasherDefault<Fx>>;
 
 /// FxHash's multiply-rotate step.
 #[derive(Default)]
@@ -724,7 +724,7 @@ impl Structured {
 /// live lane. The quad reads (`ds_swizzle` and DPP quad permutations, derivatives) after
 /// it take those lanes' values.
 pub fn live_quad_sources(program: &Program) -> HashSet<Value> {
-    let mut sources = HashSet::new();
+    let mut sources = HashSet::default();
     for inst in program.blocks.iter().flat_map(|b| &b.insts) {
         if inst.name().starts_with("s_wqm_b") {
             sources.extend(inst.reads.iter().filter(|r| matches!(r.0, Reg::S(_))).map(|r| r.1));
@@ -747,7 +747,7 @@ pub fn without_live_quads<T>(f: impl FnOnce() -> T) -> T {
 
 /// Builds the per-lane form of `program`.
 pub fn structure(program: &Program) -> Result<Structured, ShaderError> {
-    structure_wide(program, &HashSet::new())
+    structure_wide(program, &HashSet::default())
 }
 
 /// [`structure`], with the branches that close the blocks of `wide` kept as the console has
@@ -905,8 +905,8 @@ impl<'a> Lanes<'a> {
             incoming,
             defs,
             phis,
-            unresolved: HashSet::new(),
-            derived_phis: HashSet::new(),
+            unresolved: HashSet::default(),
+            derived_phis: HashSet::default(),
             b: Bools::new(),
             masks: Map::default(),
             other: Map::default(),
@@ -914,16 +914,16 @@ impl<'a> Lanes<'a> {
             scc_lane: Map::default(),
             joins: Vec::new(),
             phi_joins: Vec::new(),
-            phi_join_ids: HashSet::new(),
+            phi_join_ids: HashSet::default(),
             first: vec![Bool::FALSE; blocks.len()],
             when: vec![None; blocks.len()],
-            active: HashSet::new(),
-            wide: HashSet::new(),
+            active: HashSet::default(),
+            wide: HashSet::default(),
             wide_bits: vec![false; blocks.len()],
-            scc_every: HashSet::new(),
+            scc_every: HashSet::default(),
             wave_any: vec![None; blocks.len()],
             left: vec![None; blocks.len()],
-            quad_sources: if LIVE_QUADS.get() { live_quad_sources(p) } else { HashSet::new() },
+            quad_sources: if LIVE_QUADS.get() { live_quad_sources(p) } else { HashSet::default() },
             scc_quad: Map::default(),
         })
     }
@@ -1031,7 +1031,7 @@ impl<'a> Lanes<'a> {
     fn check_joins(&mut self, cond: &[Bool]) -> (Vec<Value>, Vec<Value>) {
         let mut wrong = Vec::new();
         let mut new_derived = Vec::new();
-        let mut seen_derived = HashSet::new();
+        let mut seen_derived = HashSet::default();
         let mut j = 0;
         let mut p = 0;
         // Checking an argument can resolve another join; it is checked too.
@@ -1089,7 +1089,7 @@ impl<'a> Lanes<'a> {
         cond: &[Bool],
     ) -> Result<Structured, ShaderError> {
         let phi_joins = std::mem::take(&mut self.phi_joins);
-        let mut phi_masks = HashMap::with_capacity(phi_joins.len());
+        let mut phi_masks = HashMap::with_capacity_and_hasher(phi_joins.len(), Default::default());
         // (per joined mask: its block, and what each edge brings where the edge is taken;
         // only where a stripped form left a branch out)
         let sites = crate::ir::left(self.p);
@@ -1171,7 +1171,7 @@ impl<'a> Lanes<'a> {
         // lowering refuses what reads it instead of taking the other
         // pair's lanes 32-63. Not where the low dword holds a number: see
         // the shortcut in `mask`.
-        let (mut high, mut split) = (Map::default(), HashSet::new());
+        let (mut high, mut split) = (Map::default(), HashSet::default());
         let keys = self.masks.keys().chain(self.other.keys());
         for &(lo, hi) in keys.chain(&self.seen) {
             if *high.entry(lo).or_insert(hi) != hi {
@@ -1180,9 +1180,9 @@ impl<'a> Lanes<'a> {
         }
         self.masks.retain(|k, _| !split.contains(&k.0));
         self.active.retain(|lo| !split.contains(lo));
-        let mut left = HashMap::new();
-        let mut revived = HashSet::new();
-        let mut leaks = HashSet::new();
+        let mut left = HashMap::default();
+        let mut revived = HashSet::default();
+        let mut leaks = HashSet::default();
         for site in &sites {
             let Some(gone) = self.left[site.block] else { continue };
             let stayed = self.b.not(gone);

@@ -57,7 +57,8 @@
 //! The table holds offsets in the program's code and small constants read from it, as
 //! [`crate::emit`]'s rules by hash do; the comments say in words what the code does.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
+use crate::fx::{HashMap, HashSet};
 
 use crate::gfx10::{Encoding, Fields, Instruction, Operand};
 use crate::ir::{Block, EXEC, Exit, Inst, Program, Reg, Value};
@@ -1226,7 +1227,7 @@ fn range_insts<'a>(p: &'a Program, range: &'a Range) -> impl Iterator<Item = &'a
 /// the phis, which join what the body left with what came into E (a
 /// register only the body writes holds what the body left).
 fn walk_defs(p: &Program, w: &[bool], body: Option<&Range>, vcc_kept: bool) -> HashSet<Reg> {
-    let mut defined = HashSet::new();
+    let mut defined = HashSet::default();
     for (b, block) in p.blocks.iter().enumerate().filter(|(b, _)| w[*b]) {
         if body.is_none() {
             defined.extend(block.phis.iter().map(|ph| ph.reg));
@@ -1622,7 +1623,7 @@ impl<'a> Lanes<'a> {
     fn new(p: &'a Program, st: &Structured, res: Option<&crate::resource::Resources>) -> Result<Self, String> {
         let mut b = st.bools.clone();
         let mut proven = Vec::new();
-        let mut own = HashSet::new();
+        let mut own = HashSet::default();
         if let Some(res) = res {
             own.extend(res.waterfall.reads.iter().copied());
             for &(blk, i) in &res.waterfall.compares {
@@ -1654,7 +1655,7 @@ impl<'a> Lanes<'a> {
             })
             .collect();
         let n = p.blocks.len();
-        let mut defs = HashMap::new();
+        let mut defs = HashMap::default();
         for (blk, block) in p.blocks.iter().enumerate() {
             defs.extend(block.phis.iter().map(|ph| (ph.value, blk)));
             defs.extend(block.insts.iter().flat_map(|i| i.writes.iter()).map(|w| (w.1, blk)));
@@ -1682,7 +1683,7 @@ impl<'a> Lanes<'a> {
         }
         // Natural loops: each back edge's header with the blocks that reach the edge's
         // source without passing the header (the graph is reducible: `structure`).
-        let mut loops: HashMap<usize, Vec<bool>> = HashMap::new();
+        let mut loops: HashMap<usize, Vec<bool>> = HashMap::default();
         for &q in &order {
             for s in p.blocks[q].exit.successors() {
                 if index[s] > index[q] {
@@ -2446,7 +2447,7 @@ fn body_value_at_j(p: &Program, range: &Range, r: Reg) -> Option<Value> {
 
 /// The values the part of a walk outside its body writes to the registers `regs`.
 fn walk_values(p: &Program, w: &[bool], body: Option<&Range>, regs: &[u8]) -> HashSet<Value> {
-    let mut out = HashSet::new();
+    let mut out = HashSet::default();
     let ours = |r: Reg| matches!(r, Reg::V(v) if regs.contains(&v));
     for (b, block) in p.blocks.iter().enumerate().filter(|(b, _)| w[*b]) {
         if body.is_none_or(|r| !r.phis(b)) {
@@ -2524,7 +2525,7 @@ fn memory_check(
         views.push(words);
     }
     // The listed loads, each where and what it must be.
-    let mut at: HashMap<usize, (usize, Listed, usize, usize)> = HashMap::new();
+    let mut at: HashMap<usize, (usize, Listed, usize, usize)> = HashMap::default();
     for (o, k, what) in listed_loads(sites) {
         let (b, i) = unique_inst(p, o).ok_or_else(|| format!("no single instruction at the listed load {o:#x}"))?;
         let load = &p.blocks[b].insts[i];
@@ -2656,7 +2657,7 @@ fn pointer_uses(
     let mut made: HashMap<Value, Bool> =
         committed.iter().chain(candidate).flatten().chain(bases).map(|&v| (v, Bool::TRUE)).collect();
     let mut inexact: HashMap<Value, Bool> = bases.iter().map(|&v| (v, Bool::TRUE)).collect();
-    let mut chooser: HashMap<Value, Bool> = HashMap::new();
+    let mut chooser: HashMap<Value, Bool> = HashMap::default();
     let compare = |inst: &Inst| inst.name().starts_with("v_cmp") || inst.name().starts_with("s_cmp") || inst.name().starts_with("s_bitcmp");
     let select_condition = |inst: &Inst, r: Reg| {
         inst.name() == "v_cndmask_b32" && data_sources(inst).is_some_and(|d| !d.contains(&r))
@@ -2793,7 +2794,7 @@ fn unknown_bits(
             continue;
         }
         // (the load's own value holds the field where it runs; elsewhere its old value)
-        let mut holds: HashMap<Value, Bool> = HashMap::new();
+        let mut holds: HashMap<Value, Bool> = HashMap::default();
         let mut changed = true;
         while changed && !lanes.b.overflowed() {
             changed = false;

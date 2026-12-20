@@ -450,7 +450,7 @@ fn a_group_is_a_tile_and_four_passes() {
 /// them, and the few instructions of the rules and of the title's code after them.
 #[derive(Default)]
 struct Lane {
-    r: std::collections::HashMap<String, u32>,
+    r: crate::fx::HashMap<String, u32>,
     scc: bool,
 }
 
@@ -694,7 +694,7 @@ fn water_writes_each_pixel_once_at_both_resolutions() {
 
     for scale in [1u32, 2] {
         let groups = scale * scale;
-        let mut pixels = std::collections::HashSet::new();
+        let mut pixels = crate::fx::HashSet::default();
         for group in 0..groups * 2 {
             for thread in 0..64 {
                 let mut lane = Lane::default();

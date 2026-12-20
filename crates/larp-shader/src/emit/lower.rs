@@ -6,7 +6,8 @@
 //! emitter cannot express is `Missing` with a reason, and only fails the
 //! program when something with an effect (an export, a branch) needs it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap};
+use crate::fx::{HashMap, HashSet};
 
 use super::UserData;
 use super::bitcode::{Attr, Bin, Cast, Module, Rmw, Term, V, pred};
@@ -632,7 +633,7 @@ struct Shared {
 impl Shared {
     fn of(x: &Parts) -> Self {
         let p = x.p;
-        let mut phi_at = HashMap::new();
+        let mut phi_at = HashMap::default();
         for (b, block) in p.blocks.iter().enumerate() {
             for (i, phi) in block.phis.iter().enumerate() {
                 phi_at.insert(phi.value, (b, i));
@@ -720,7 +721,7 @@ impl UniformJoins {
                 && !is_mask(v)
                 && !st.scc_some.contains_key(&v)
         };
-        let mut wave_uniform = HashSet::new();
+        let mut wave_uniform = HashSet::default();
         for &(reg, v) in &p.inputs {
             if is_scalar_val(reg, v) {
                 wave_uniform.insert(v);
@@ -924,7 +925,7 @@ impl UniformJoins {
         if dom == join || dom == usize::MAX {
             return false;
         }
-        let mut masks: HashMap<usize, u64> = HashMap::new();
+        let mut masks: HashMap<usize, u64> = HashMap::default();
         let mut stack = Vec::new();
         for (k, &q) in preds.iter().enumerate() {
             let bit = 1u64 << k;
@@ -962,7 +963,7 @@ impl UniformJoins {
                 if rpo[u] == usize::MAX || rpo[join] >= rpo[u] {
                     return false;
                 }
-                let mut between = HashSet::from([u]);
+                let mut between = HashSet::from_iter([u]);
                 let mut back = vec![u];
                 while let Some(b) = back.pop() {
                     if b == join {
@@ -1034,8 +1035,8 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
 fn lower_with_limits(parts: &Parts, limit: u32, report: bool) -> Result<Lowered, ShaderError> {
     let _zone = larp_tracy::zone!("shader: lower");
     let shared = Shared::of(parts);
-    let mut bad = HashMap::new();
-    let (mut ask, mut together, mut wavewise) = (HashSet::new(), HashSet::new(), HashSet::new());
+    let mut bad = HashMap::default();
+    let (mut ask, mut together, mut wavewise) = (HashSet::default(), HashSet::default(), HashSet::default());
     struct Budget(u32, bool);
     impl Drop for Budget {
         fn drop(&mut self) {
@@ -1181,9 +1182,9 @@ pub(super) struct Readers {
 impl Readers {
     fn of(p: &Program, res: &Resources) -> Self {
         let mut r = Readers {
-            phis: HashMap::new(),
-            insts: HashMap::new(),
-            taken: HashMap::new(),
+            phis: HashMap::default(),
+            insts: HashMap::default(),
+            taken: HashMap::default(),
         };
         for (b, block) in p.blocks.iter().enumerate() {
             for phi in &block.phis {
@@ -1210,9 +1211,9 @@ impl Readers {
     #[cfg(test)]
     pub(super) fn from_program(p: &Program) -> Self {
         let mut r = Readers {
-            phis: HashMap::new(),
-            insts: HashMap::new(),
-            taken: HashMap::new(),
+            phis: HashMap::default(),
+            insts: HashMap::default(),
+            taken: HashMap::default(),
         };
         for (b, block) in p.blocks.iter().enumerate() {
             for phi in &block.phis {
@@ -1279,7 +1280,7 @@ struct FoldedLatch {
 /// header. Reaching entry without crossing the header proves a bypass:
 /// its counter does not dominate the entire loop. Never fold that loop.
 fn natural_loop_nodes(p: &Program, rpo: &[usize], header: usize) -> Option<HashSet<usize>> {
-    let mut nodes = HashSet::from([header]);
+    let mut nodes = HashSet::from_iter([header]);
     let mut work = vec![header];
     while let Some(b) = work.pop() {
         for &q in &p.blocks[b].preds {
@@ -1305,8 +1306,8 @@ fn plan_latches(
     rpo: &[usize],
     counted: impl Fn(usize) -> bool,
 ) -> HashMap<usize, FoldedLatch> {
-    let mut loops = HashMap::new();
-    let mut guards = HashMap::new();
+    let mut loops = HashMap::default();
+    let mut guards = HashMap::default();
     for (latch, block) in p.blocks.iter().enumerate() {
         let LaneExit::Jump(header) = exits[latch] else { continue };
         if rpo[latch] == usize::MAX || rpo[header] >= rpo[latch] || !counted(header) {
@@ -2054,7 +2055,7 @@ pub(super) fn scalar_escapes(p: &Program, st: &Structured) -> Option<Vec<(usize,
         Reg::Scc => !st.scc_some.contains_key(&v),
         _ => false,
     };
-    let mut def: HashMap<Value, usize> = HashMap::new();
+    let mut def: HashMap<Value, usize> = HashMap::default();
     for (b, block) in p.blocks.iter().enumerate() {
         for phi in &block.phis {
             if scalar(phi.reg, phi.value) {
@@ -2182,7 +2183,7 @@ fn need(block: usize) {
 /// run (no lane branch can have split the arriving lanes); loop-carried values never do.
 pub(super) fn lane_uniform(p: &Program, st: &Structured, all: &[bool]) -> HashSet<Value> {
     let is_mask = |v: Value| st.masks.contains_key(&v) || st.highs.contains_key(&v);
-    let mut same: HashSet<Value> = HashSet::new();
+    let mut same: HashSet<Value> = HashSet::default();
     for b in crate::ir::reverse_postorder(&p.blocks) {
         let block = &p.blocks[b];
         let whole = block.preds.iter().all(|&q| all.get(q).copied().unwrap_or(false));
@@ -2277,7 +2278,7 @@ fn scalar_made(p: &Program, st: &Structured, all: &[bool], per_lane: &[Value]) -
     // VGPR or a lane mask gives back to a scalar is a first lane, a lane or a ballot)
     let scalar = |r: Reg| matches!(r, Reg::Scc) || matches!(r, Reg::S(c) if c != EXEC && c != EXEC + 1);
     let mut tainted: HashSet<Value> = per_lane.iter().copied().collect();
-    let mut def: HashMap<Value, usize> = HashMap::new();
+    let mut def: HashMap<Value, usize> = HashMap::default();
     for (b, block) in p.blocks.iter().enumerate() {
         def.extend(block.phis.iter().map(|phi| (phi.value, b)));
         def.extend(block.insts.iter().flat_map(|i| i.writes.iter().map(move |w| (w.1, b))));
@@ -2347,7 +2348,7 @@ fn scalar_made(p: &Program, st: &Structured, all: &[bool], per_lane: &[Value]) -
         })
     };
     let sections: Vec<_> = (0..n).map(|b| super::wave::sections(p, b)).collect();
-    let mut sites: HashMap<Value, Vec<(usize, usize)>> = HashMap::new();
+    let mut sites: HashMap<Value, Vec<(usize, usize)>> = HashMap::default();
     let mut out = Made::default();
     let order = crate::ir::reverse_postorder(&p.blocks);
     let mut changed = true;
@@ -2661,7 +2662,7 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
     let pass = |kind: &mut HashMap<Value, Wave>, firsts: &mut HashSet<Value>, check: bool| -> Result<(), (usize, Why)> {
         // Values a guarded write made plain in its own lanes only, with the block and the
         // guard: the lanes outside the guard keep a wave-dependent old value.
-        let mut own: HashMap<Value, (usize, Bool)> = HashMap::new();
+        let mut own: HashMap<Value, (usize, Bool)> = HashMap::default();
         for &b in &order {
             let block = &p.blocks[b];
             for phi in &block.phis {
@@ -2794,8 +2795,8 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
         }
         Ok(())
     };
-    let mut kind: HashMap<Value, Wave> = HashMap::new();
-    let mut firsts: HashSet<Value> = HashSet::new();
+    let mut kind: HashMap<Value, Wave> = HashMap::default();
+    let mut firsts: HashSet<Value> = HashSet::default();
     // to a fixpoint (values carried around loops), then once more to say what is wrong
     let mut settled = false;
     for _ in 0..16 {
@@ -2890,7 +2891,7 @@ fn lds_meetings(
         }
     }
     let halves = lane.map(|v| half_atoms(p, v));
-    let mut memo: HashMap<(Bool, Atom), bool> = HashMap::new();
+    let mut memo: HashMap<(Bool, Atom), bool> = HashMap::default();
     for r in (0..n).filter(|&r| reads[r] && writes[r]) {
         // the region's one block, between a branch of an all-lane block and that branch's
         // other way
@@ -3056,7 +3057,7 @@ fn lds_left_out(p: &Program, st: &Structured, all: &[bool], meet: Option<&[Meeti
             break;
         }
     }
-    let mut left = LdsLeft { reads: HashSet::new(), start: vec![false; n], exit: vec![false; n] };
+    let mut left = LdsLeft { reads: HashSet::default(), start: vec![false; n], exit: vec![false; n] };
     for b in 0..n {
         walk(b, dirty_in[b], Some(&mut left));
     }
@@ -3152,7 +3153,7 @@ fn lane_constant_masks(st: &Structured) -> bool {
     // the lane's own bit of it.
     // shortcut: masks only selects read (`v_cndmask_b32`, carries in) are not followed; such
     // a program still stops with "a constant lane mask" or "an opaque lane mask".
-    let (mut seen, mut joins) = (HashSet::new(), HashSet::new());
+    let (mut seen, mut joins) = (HashSet::default(), HashSet::default());
     while let Some(g) = work.pop() {
         if !seen.insert(g) {
             continue;
@@ -3683,7 +3684,7 @@ fn half_outputs(io: &StageIo, outputs: &[SigElement]) -> HashMap<u8, (bool, Opti
     let entries = match io {
         StageIo::Vs { outputs, .. } => outputs,
         StageIo::Ms(ms) => &ms.outputs,
-        _ => return HashMap::new(),
+        _ => return HashMap::default(),
     };
     let per_vertex = || entries.iter().filter(|o| o.param & 0x80 == 0);
     let mut free: Vec<u8> = outputs
@@ -3718,7 +3719,7 @@ fn half_input_partners(io: &StageIo, inputs: &[SigElement]) -> HashMap<u8, u8> {
         inputs: entries, ..
     } = io
     else {
-        return HashMap::new();
+        return HashMap::default();
     };
     let packed = || entries.iter().filter(|i| i.fp16 && i.pack2);
     let mut free: Vec<u8> = inputs
@@ -3732,7 +3733,7 @@ fn half_input_partners(io: &StageIo, inputs: &[SigElement]) -> HashMap<u8, u8> {
     free.dedup();
     let mut missing: Vec<_> = packed().filter(|i| i.row2 == i.row).collect();
     missing.sort_by_key(|i| i.row);
-    let mut partners = HashMap::new();
+    let mut partners = HashMap::default();
     for i in missing {
         if let Some(k) = free.iter().position(|&r| r > i.row) {
             partners.insert(i.row, free.remove(k));
@@ -4050,7 +4051,7 @@ impl<'a> Lower<'a> {
                 s.wave_size = Some(wave);
             }
         }
-        let mut no_barrier = HashSet::new();
+        let mut no_barrier = HashSet::default();
         let (mut mesh_mode, mut mesh_plan, mut mesh_class) = (MeshExact::Off, None, None);
         if let StageIo::Ms(ms) = &x.native.io {
             mesh_mode = super::mesh_exact();
@@ -4148,21 +4149,21 @@ impl<'a> Lower<'a> {
             x,
             shared,
             bad,
-            lane_fail: HashMap::new(),
-            vals: HashMap::new(),
-            floats: HashMap::new(),
+            lane_fail: HashMap::default(),
+            vals: HashMap::default(),
+            floats: HashMap::default(),
             block: vec![None; p.blocks.len()],
             cur: 0,
-            bools: HashMap::new(),
+            bools: HashMap::default(),
             reordered: Reordered::new(&x.st.bools),
-            lane_bits: HashMap::new(),
+            lane_bits: HashMap::default(),
             phi_at: &shared.phi_at,
             readers: &shared.readers,
-            mask_phis: HashMap::new(),
+            mask_phis: HashMap::default(),
             pending_masks: Vec::new(),
             data_phis: Vec::new(),
-            read_phis: HashSet::new(),
-            stale: HashSet::new(),
+            read_phis: HashSet::default(),
+            stale: HashSet::default(),
             params: x.res.params.iter().map(|&(v, p, d)| (v, (p, d))).collect(),
             user_data: None,
             user_reads: BTreeMap::new(),
@@ -4205,11 +4206,11 @@ impl<'a> Lower<'a> {
                 }
                 m
             },
-            handles: HashMap::new(),
-            strides: HashMap::new(),
-            shifts: HashMap::new(),
-            constants: HashMap::new(),
-            edges: HashMap::new(),
+            handles: HashMap::default(),
+            strides: HashMap::default(),
+            shifts: HashMap::default(),
+            constants: HashMap::default(),
+            edges: HashMap::default(),
             exported: vec![false; p.blocks.len()],
             rpo: vec![usize::MAX; p.blocks.len()],
             tail: vec![None; p.blocks.len()],
@@ -4227,24 +4228,24 @@ impl<'a> Lower<'a> {
             local_any: LOCAL_ANY.get(),
             uniform: match &exchange {
                 Some((_, false, all)) if !LOCAL_WAVES.get() => lane_uniform(p, x.st, all),
-                _ => HashSet::new(),
+                _ => HashSet::default(),
             },
-            joined_alike_memo: std::cell::RefCell::new(HashMap::new()),
+            joined_alike_memo: std::cell::RefCell::new(HashMap::default()),
             split_join_needed: false,
             alike: if exchange.as_ref().is_none_or(|e| !e.1) && !LOCAL_WAVES.get() { alike } else { None },
             batch_slots: if LOCAL_WAVES.get() { None } else { batch_slots },
             batch_bank_stride: if LOCAL_WAVES.get() { None } else { batch_bank_stride },
-            batch_bank_adds: HashSet::new(),
-            batch_trailing_syncs: HashSet::new(),
-            lane_batch: HashMap::new(),
+            batch_bank_adds: HashSet::default(),
+            batch_trailing_syncs: HashSet::default(),
+            lane_batch: HashMap::default(),
             own_bits,
             exchange,
             clane: None,
             pair: None,
             exchange_bank_stride,
             exchange_bank_pairs,
-            exchange_bank_adds: HashSet::new(),
-            exchange_trailing_syncs: HashSet::new(),
+            exchange_bank_adds: HashSet::default(),
+            exchange_trailing_syncs: HashSet::default(),
             exchange_sites: Vec::new(),
             halves,
             wave_base: None,
@@ -4257,27 +4258,27 @@ impl<'a> Lower<'a> {
                 _ => MaskData::None,
             },
             mask_ok: false,
-            ballots: HashMap::new(),
-            balloting: HashSet::new(),
+            ballots: HashMap::default(),
+            balloting: HashSet::default(),
             def_block: &shared.def_block,
             cur_ir: 0,
             cur_site: (0, 0),
             made_of,
-            made: HashMap::new(),
+            made: HashMap::default(),
             made_phis: Vec::new(),
             unguarded: false,
             cur_inst: 0,
             scalars,
-            free: HashMap::new(),
+            free: HashMap::default(),
             free_on: false,
             free_phis: Vec::new(),
-            free_bits: HashSet::new(),
-            sections: HashMap::new(),
-            section_out: HashSet::new(),
+            free_bits: HashSet::default(),
+            sections: HashMap::default(),
+            section_out: HashSet::default(),
             code_table: None,
-            counters: HashMap::new(),
-            latch_guards: HashMap::new(),
-            latch_next: HashMap::new(),
+            counters: HashMap::default(),
+            latch_guards: HashMap::default(),
+            latch_next: HashMap::default(),
             report_loop: false,
             loop_limit: LOOP_LIMIT,
             uniform_first_lane: super::translator_facts().uniform_first_lane,
@@ -4285,28 +4286,28 @@ impl<'a> Lower<'a> {
             rules: super::by_hash::current(),
             meets: Vec::new(),
             every: if crate::ir::left(p).is_empty() { None } else { all_lane_blocks(x.st) },
-            quad_live: HashMap::new(),
-            quad_live_on: HashSet::new(),
+            quad_live: HashMap::default(),
+            quad_live_on: HashSet::default(),
             quad_whole: None,
             quad_pos: None,
             quad_every: None,
             left: if crate::ir::gone_on() { crate::ir::left(p) } else { Vec::new() },
             inner: vec![None; p.blocks.len()],
             ways: Vec::new(),
-            gone: HashMap::new(),
+            gone: HashMap::default(),
             ask,
             together,
             wavewise,
             gone_slot,
             gone_wave: None,
             gone_bank_stride,
-            gone_bank_adds: HashSet::new(),
-            gone_trailing_syncs: HashSet::new(),
+            gone_bank_adds: HashSet::default(),
+            gone_trailing_syncs: HashSet::default(),
             span: None,
-            live_guards: HashMap::new(),
+            live_guards: HashMap::default(),
             round16: &shared.round16,
             mode16: Some(0),
-            ray_queries: HashMap::new(),
+            ray_queries: HashMap::default(),
             user_zero: None,
             user_zero_loading: false,
             mesh_mode,
@@ -4505,7 +4506,7 @@ impl<'a> Lower<'a> {
     /// Finds the whole-wave sections and the values they leave.
     fn find_sections(&mut self) {
         let p = self.x.p;
-        let mut inside: HashMap<Value, (usize, usize, usize)> = HashMap::new();
+        let mut inside: HashMap<Value, (usize, usize, usize)> = HashMap::default();
         for b in 0..p.blocks.len() {
             let found = super::wave::sections(p, b);
             for (&start, sec) in &found {
@@ -6788,7 +6789,7 @@ impl<'a> Lower<'a> {
     fn rcp_quantized(&self, inst: &Inst) -> bool {
         let p = self.x.p;
         let r = &self.readers;
-        let mut best: HashMap<Value, u32> = HashMap::new();
+        let mut best: HashMap<Value, u32> = HashMap::default();
         let mut work: Vec<(Value, u32)> = inst
             .writes
             .iter()
@@ -10413,7 +10414,7 @@ impl<'a> Lower<'a> {
             self.s.root_cbv_handle(b_reg)
         } else if let Some((h, at)) = self.table_constants(src)? {
             self.note_constants(src, constant.map(|base| base.saturating_add(4 * count)));
-            let mut rows: HashMap<u32, V> = HashMap::new();
+            let mut rows: HashMap<u32, V> = HashMap::default();
             for k in 0..count {
                 let x = match constant {
                     Some(base) => {
@@ -10441,7 +10442,7 @@ impl<'a> Lower<'a> {
         } else {
             self.handle(site, src, false, (13, 0x1_0000))?
         };
-        let mut rows: HashMap<u32, V> = HashMap::new();
+        let mut rows: HashMap<u32, V> = HashMap::default();
         for k in 0..count {
             let x = match constant {
                 Some(base) => {
@@ -11271,7 +11272,7 @@ impl<'a> Lower<'a> {
             return Some(true);
         }
         let mut preds = Vec::new();
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::default();
         self.collect_split_preds(src, self.cur_ir, &mut visited, &mut preds);
         preds.into_iter().for_each(need);
         self.split_join_needed = true;
@@ -11401,7 +11402,7 @@ impl<'a> Lower<'a> {
                 }
             }
         }
-        let none = HashSet::new();
+        let none = HashSet::default();
         let takes = r.taken.get(&site).unwrap_or(&none);
         values.iter().flat_map(|v| r.insts.get(v).into_iter().flatten()).any(|&(b, i)| {
             let at = &p.blocks[b].insts[i];
@@ -11754,7 +11755,7 @@ impl<'a> Lower<'a> {
     /// read as numbers, not a place with another use. In place order.
     fn table_uav_candidates(&self, depth: Option<&[u32]>, allow_raw: bool) -> Vec<((u8, u32), (u64, (u8, u32)))> {
         let mut stats: BTreeMap<(u8, u32), (u64, (u8, u32))> = BTreeMap::new();
-        let mut banned: HashSet<(u8, u32)> = HashSet::new();
+        let mut banned: HashSet<(u8, u32)> = HashSet::default();
         for &(slot, dword) in &self.halves_only {
             if dword % 8 == 0 {
                 banned.insert((slot, dword / 8));
@@ -11959,7 +11960,7 @@ impl<'a> Lower<'a> {
             }
         }
         if allow_raw || allow_tex {
-            for (place, (weight, (shape, props1))) in self.table_srv_candidates(HashSet::new(), depth) {
+            for (place, (weight, (shape, props1))) in self.table_srv_candidates(HashSet::default(), depth) {
                 if taken.contains(&place) {
                     continue;
                 }
@@ -12834,7 +12835,7 @@ impl<'a> Lower<'a> {
     /// In place order.
     fn cbv_candidates(&self, depth: Option<&[u32]>) -> Vec<((u8, u32), u64)> {
         let mut counts: BTreeMap<(u8, u32), u64> = BTreeMap::new();
-        let mut banned: HashSet<(u8, u32)> = HashSet::new();
+        let mut banned: HashSet<(u8, u32)> = HashSet::default();
         let ban_leaves = |src: &Source, banned: &mut HashSet<(u8, u32)>| {
             for leaf in src.leaves() {
                 if let Some((slot, dword)) = self.table_place(leaf)
@@ -17233,7 +17234,7 @@ impl<'a> Lower<'a> {
         }
         let p = self.x.p;
         let r = &self.readers;
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut work = Vec::new();
         for k in 0..count {
             if let Some(v) = inst.write(Reg::V(reg + k))
@@ -18604,8 +18605,8 @@ impl<'a> Lower<'a> {
         roots.sort_unstable_by_key(|v| v.0);
         let mut work: std::collections::VecDeque<(Value, Vec<(Bool, bool)>)> =
             roots.into_iter().map(|v| (v, Vec::new())).collect();
-        let mut live = HashSet::new();
-        let mut seen = HashMap::<Value, Vec<Vec<(Bool, bool)>>>::new();
+        let mut live = HashSet::default();
+        let mut seen = HashMap::<Value, Vec<Vec<(Bool, bool)>>>::default();
         let mut meets = crate::structure::Meets::default();
         while let Some((v, known)) = work.pop_front() {
             let Some(&(b, i)) = self.phi_at.get(&v) else {
@@ -19644,7 +19645,7 @@ pub(super) mod int_image_load_tests {
         use super::*;
         use crate::emit::{TranslatorFacts, with_facts, bitcode::{Bin, pred}};
         use crate::structure::{Bool, LaneExit};
-        use std::collections::HashMap;
+        use crate::fx::HashMap;
 
         #[test]
         fn only_a_dominated_natural_exit_can_fold() {
@@ -20226,7 +20227,7 @@ mod worker_unwind {
 
 #[cfg(test)]
 mod s_buffer_load_tests {
-    use std::collections::HashMap;
+    use crate::fx::HashMap;
 
     use crate::native::{
         ComputeIo, HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource,
@@ -20352,12 +20353,12 @@ mod s_buffer_load_tests {
         let mut stack: Vec<(u64, usize)> = Vec::new();
         let mut void_ty: Option<u64> = None;
         let mut type_count = 0u64;
-        let mut func_ret_ty: HashMap<u64, u64> = HashMap::new();
+        let mut func_ret_ty: HashMap<u64, u64> = HashMap::default();
         let mut val_count = 0u32;
-        let mut func_void: HashMap<u32, bool> = HashMap::new();
-        let mut const_int: HashMap<u32, i64> = HashMap::new();
-        let mut symtab: HashMap<u32, String> = HashMap::new();
-        let mut defs: HashMap<u32, Def> = HashMap::new();
+        let mut func_void: HashMap<u32, bool> = HashMap::default();
+        let mut const_int: HashMap<u32, i64> = HashMap::default();
+        let mut symtab: HashMap<u32, String> = HashMap::default();
+        let mut defs: HashMap<u32, Def> = HashMap::default();
         let mut raw_loads: Vec<(u32, u32)> = Vec::new();
         let mut inst_id = 0u32;
 

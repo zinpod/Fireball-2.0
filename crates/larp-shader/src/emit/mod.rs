@@ -1092,7 +1092,7 @@ pub fn live_quad_kills(container: &[u8]) -> usize {
     }
     let Ok(p) = crate::spill::build(&native) else { return 0 };
     let sources = structure::live_quad_sources(&p);
-    let read: std::collections::HashSet<_> = p
+    let read: crate::fx::HashSet<_> = p
         .blocks
         .iter()
         .flat_map(|b| &b.insts)
@@ -1610,7 +1610,7 @@ const BARRIER_IN_WIDE: ShaderError = ShaderError::Unsupported {
 fn barrier_in_wide(
     p: &ir::Program,
     st: &structure::Structured,
-    wide: &std::collections::HashSet<usize>,
+    wide: &crate::fx::HashSet<usize>,
 ) -> bool {
     let barrier = |blk: &ir::Block| blk.insts.iter().any(|i| i.name() == "s_barrier");
     if wide.is_empty() || !p.blocks.iter().any(barrier) {
@@ -1685,7 +1685,7 @@ fn widen_seeded(
         }
         return initial;
     }
-    let wide: std::collections::HashSet<usize> =
+    let wide: crate::fx::HashSet<usize> =
         lower::branches_around_of(p, st, res, initial_needs)
             .unwrap_or_default()
             .into_iter()
@@ -1721,7 +1721,7 @@ fn widen(
         p,
         &io,
         per_lane.as_ref(),
-        std::collections::HashSet::new(),
+        crate::fx::HashSet::default(),
     )
 }
 
@@ -1731,7 +1731,7 @@ fn widen_loop(
     p: &ir::Program,
     io: &io::Io,
     per_lane: Option<&resource::Resources>,
-    mut wide: std::collections::HashSet<usize>,
+    mut wide: crate::fx::HashSet<usize>,
 ) -> Result<(Form, Option<u32>), ShaderError> {
     // (a thread group of several console waves: see above)
     let several_waves = match native.io {
@@ -1838,7 +1838,7 @@ fn corner_index_mask() -> u32 {
 /// of each pair access it in console instruction order within one host wave.
 fn lane_pairs(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<(HostShader, Option<u32>), ShaderError> {
     let per_lane = structure::structure(p)?;
-    let wide: std::collections::HashSet<usize> =
+    let wide: crate::fx::HashSet<usize> =
         (0..p.blocks.len()).filter(|&b| per_lane.wave_any.get(b).copied().flatten().is_some()).collect();
     let st = structure::structure_wide(p, &wide)?;
     let io = io::raise(p, native)?;
@@ -1992,7 +1992,7 @@ fn emit_program(
 fn psv_interps(
     d: &[u8],
     inputs: bool,
-) -> Option<std::collections::HashMap<(bool, u32, u8, u8), u8>> {
+) -> Option<crate::fx::HashMap<(bool, u32, u8, u8), u8>> {
     use crate::dxbc::u32_at;
     let info_sz = u32_at(d, 0).ok()? as usize;
     if info_sz < 36 || 4 + info_sz > d.len() {
@@ -2012,7 +2012,7 @@ fn psv_interps(
     let idx_cnt = u32_at(d, pos).ok()? as usize;
     pos = pos.checked_add(4)?.checked_add(idx_cnt.checked_mul(4)?)?;
     if pos >= d.len() {
-        return Some(std::collections::HashMap::new());
+        return Some(crate::fx::HashMap::default());
     }
     let el_sz = u32_at(d, pos).ok()? as usize;
     pos += 4;
@@ -2024,7 +2024,7 @@ fn psv_interps(
     if pos.checked_add(end.checked_mul(el_sz)?)? > d.len() {
         return None;
     }
-    let mut out = std::collections::HashMap::with_capacity(count);
+    let mut out = crate::fx::HashMap::with_capacity_and_hasher(count, Default::default());
     for k in start..end {
         let e = &d[pos + k * el_sz..pos + (k + 1) * el_sz];
         let alloc = e[10] >> 6 & 1 != 0;

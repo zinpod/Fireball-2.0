@@ -20,7 +20,8 @@
 //!   narrowing; the same counts.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap};
+use crate::fx::{HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 
