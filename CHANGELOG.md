@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 - FSR frame generation crash fixes, less CPU burned while you play, faster shader preparation
+## 0.9.0 - AMD 8 GB cards get 0.8 GB of video memory back, FSR frame generation crash fixes, less CPU burned while you play
 
 - FSR Frame Generation can no longer take the game down with it. On an RX 7600 a crash came from inside AMD's frame generation library at the moment the card hung; Fireball now catches that fault, turns FSR Frame Generation off for the rest of the session and keeps the game running.
 - FSR Frame Generation steps aside when it can't help. If the game's own frame rate stays below about 20 (or below about 40 while the card is out of video memory) for 8 seconds, Fireball turns it off for the session and says why in the menu. On the tester's RX 7600 those were the minutes before a long card freeze and a hang.
