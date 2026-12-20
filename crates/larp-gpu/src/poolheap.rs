@@ -1156,6 +1156,25 @@ impl AliasPolicy {
     }
 }
 
+/// Whether the automatic R11G11B10 isolation waits for the card's budget to
+/// confirm streaming headroom before it is laid out (else the layout is
+/// retried without it).
+///
+/// Only the placed packer asks. In tiles an isolated member costs just the
+/// tiles it no longer shares (on a 6 GB GTX 1660 Super: 533 MB of tiles
+/// isolated, 466 MB shared, a pool of 1.8 GB placed whole), and dropping it
+/// there is what cards over their budget paid for in picture: the half-size
+/// R11G11B10 reflection light and its history shared tiles with other
+/// targets, whose writes landed in 256-byte blocks of its swizzle (8x8
+/// texels, 16x16 pixels on screen) and decoded as rows of red squares on car
+/// paint, an RV's sides and glossy shop floors (a 1660 Super at 5.0 of
+/// 4.9 GB: the 0.8.7 run they were reported from fell back to the shared
+/// layout fifteen times in five minutes). A tiled heap that cannot be made
+/// still falls back.
+fn budget_gates_isolation(tiled: bool, protected_bytes: u64, automatic: bool) -> bool {
+    !tiled && protected_bytes != 0 && automatic
+}
+
 /// Which heap a resource of `desc` goes in on a host whose heaps hold one
 /// kind: targets, other textures, buffers.
 fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
@@ -1485,7 +1504,7 @@ fn try_layout(
         [D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS]
     };
     let protected_bytes = policy.protected_bytes(ones.iter().map(|o| (o.desc.Format.0, o.size)));
-    if protected_bytes != 0 && policy.automatic {
+    if budget_gates_isolation(tiled, protected_bytes, policy.automatic) {
         let memory = crate::cardmem::fresh_figures();
         if !policy.fits(memory, protected_bytes) {
             tracing::info!(protected_bytes, ?memory, "alias pool: isolated layout cannot confirm streaming headroom");
@@ -2179,6 +2198,16 @@ mod alias_policy_tests {
         assert!(!auto.fits(None, 1));
         let forced = AliasPolicy::new(Some("26"), None, None);
         assert!(forced.fits(None, 1));
+    }
+
+    #[test]
+    fn tiled_layouts_keep_r11g11b10_isolation_over_budget() {
+        // In tiles the isolation is never traded for the budget's headroom
+        // (red squares on glossy surfaces when it was); placed layouts still ask.
+        assert!(!budget_gates_isolation(true, 134 << 20, true));
+        assert!(budget_gates_isolation(false, 134 << 20, true));
+        assert!(!budget_gates_isolation(false, 0, true));
+        assert!(!budget_gates_isolation(false, 134 << 20, false));
     }
 }
 
