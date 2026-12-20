@@ -10266,6 +10266,38 @@ impl Host {
         DEVICE.get_or_init(|| self.device.cast().ok()).as_ref()
     }
 
+    /// Whether the host GPU reports `D3D12_OPTIONS3.BarycentricsSupported`:
+    /// what a pixel shader needs to read `SV_Barycentrics` or an attribute
+    /// at one vertex (`SFI0` bit 17). Fireball 0.9.0: tester Mar's RX 5700
+    /// XT refused every pipeline whose pixel shader needs them. Logged once.
+    pub(crate) fn barycentrics(&self) -> bool {
+        static BARYCENTRICS: OnceLock<bool> = OnceLock::new();
+        *BARYCENTRICS.get_or_init(|| {
+            let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS3::default();
+            // SAFETY: writes `options` of the given size.
+            let ok = unsafe {
+                self.device
+                    .CheckFeatureSupport(
+                        D3D12_FEATURE_D3D12_OPTIONS3,
+                        (&raw mut options).cast(),
+                        size_of_val(&options) as u32,
+                    )
+                    .is_ok()
+            };
+            let supported = ok && options.BarycentricsSupported.as_bool();
+            if supported {
+                tracing::info!(supported, "host device: barycentrics");
+            } else {
+                tracing::warn!(
+                    supported,
+                    "host device: barycentrics: this GPU or driver has none; pipelines whose pixel shader reads \
+                     SV_Barycentrics or an attribute at one vertex cannot be made (their draws are dropped)"
+                );
+            }
+            supported
+        })
+    }
+
     /// Whether the host GPU supports the depth bounds test; logged once.
     pub(crate) fn depth_bounds(&self) -> bool {
         static BOUNDS: OnceLock<bool> = OnceLock::new();

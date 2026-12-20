@@ -501,6 +501,16 @@ fn parse_dxbc_sig(part: &[u8]) -> Option<Vec<DxbcSigElem<'_>>> {
 /// - the pixel shader (if present) does not require `SV_PrimitiveID`,
 ///   `SV_Barycentrics`, or `AttributeAtVertex` (`SFI0` bit 17 = `0x2_0000`),
 ///   and every non-system-value input it reads is exported by the VS.
+/// Whether the shader `dxil` declares `D3D_SHADER_REQUIRES_BARYCENTRICS`
+/// (`SFI0` bit 17: `SV_Barycentrics` or `GetAttributeAtVertex`).
+fn requires_barycentrics(dxil: &[u8]) -> bool {
+    const D3D_SHADER_REQUIRES_BARYCENTRICS: u32 = 0x2_0000;
+    larp_shader::Container::parse(dxil).ok().and_then(|c| {
+        let sfi = c.part(larp_shader::FourCC::SFI0)?;
+        sfi.data.get(0..4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes)
+    }).is_some_and(|flags| flags & D3D_SHADER_REQUIRES_BARYCENTRICS != 0)
+}
+
 fn zero_gs_rect_eligible(vs_hash: &str, vs_replaced: bool, vs_dxil: &[u8], ps_dxil: Option<&[u8]>) -> bool {
     if !vs_replaced || ZERO_GS_RECT_VS.binary_search(&vs_hash).is_err() {
         return false;
@@ -1698,6 +1708,8 @@ impl HostPipeline {
             });
         let has_inputs =
             compute.is_none() && mesh.is_none() && !zero_gs_rect && g.is_some_and(|g| !g.inputs.is_empty());
+        // Asked (and said) once, with the first pipeline: the reports name it.
+        let _ = host.barycentrics();
         let flags = root_flags(compute.is_some(), mesh.is_some(), has_pixel, has_inputs, host.mesh_shaders());
         let root_dwords = root_param_dwords(&params);
         let can_reduce = bound.iter().any(|stage| !stage.lean && stage.translated().host.has_promotions());
@@ -1771,7 +1783,16 @@ impl HostPipeline {
                 tracing::warn!(%error, ?shaders, kind, root_dwords, quad, "host pipeline: retrying without promotions");
                 Self::build(shaders, g, quad, fallback, LeanStages::All)
             } else {
-                tracing::warn!(%error, ?shaders, kind, "host pipeline: refused");
+                // Name what the card lacks where it is known (Fireball 0.9.0).
+                let needs = if kind == "graphics"
+                    && !host.barycentrics()
+                    && dxils.iter().flatten().any(|d| requires_barycentrics(d))
+                {
+                    "barycentrics (the card reports none)"
+                } else {
+                    "unknown"
+                };
+                tracing::warn!(%error, ?shaders, kind, needs, "host pipeline: refused");
                 None
             }
         };
@@ -3052,6 +3073,11 @@ mod tests {
         assert!(!zero_gs_rect_eligible("e732a8b4bea4c0dd", true, &vs_tile, Some(&ps_prim_id)));
         assert!(!zero_gs_rect_eligible("e732a8b4bea4c0dd", true, &vs_tile, Some(&ps_bary)));
         assert!(!zero_gs_rect_eligible("e732a8b4bea4c0dd", true, &vs_tile, Some(&ps_attr_at_vert)));
+        // Fireball 0.9.0: what RDNA 1 refuses (tester Mar's 454 pixel shaders).
+        assert!(requires_barycentrics(&ps_attr_at_vert));
+        assert!(!requires_barycentrics(&ps_missing_attr));
+        assert!(!requires_barycentrics(&vs_tile));
+        assert!(!requires_barycentrics(b"not a container"));
         assert!(!zero_gs_rect_eligible("e732a8b4bea4c0dd", true, &vs_tile, Some(&ps_missing_attr)));
     }
 
