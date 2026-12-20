@@ -276,6 +276,10 @@ unsafe impl Sync for Context {}
 impl Drop for Context {
     fn drop(&mut self) {
         let Some(api) = ffx::api() else { return };
+        // A context whose call faulted is left as it is: its state is unknown.
+        if ffx::FAULT.load(Relaxed) {
+            return;
+        }
         // Every list of ours that named the context has run (as for NGX's
         // feature, `crate::dlssfg`). The SDK's shutdown configures the
         // context off first to flush its replacement swap chain's work,
@@ -324,6 +328,9 @@ impl Context {
     /// `render` at most, with creation `flags` ([`flags`]).
     pub(crate) fn make(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2], flags: u32) -> Result<Context, String> {
         let api = ffx::api().ok_or("no FidelityFX runtime")?;
+        if ffx::FAULT.load(Relaxed) {
+            return Err("a FidelityFX call faulted earlier in this run".to_owned());
+        }
         if ffx::device_removed() {
             return Err("the host device is removed".to_owned());
         }
@@ -359,6 +366,9 @@ impl Context {
     /// Err: the call that failed and its code.
     pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<(), String> {
         let api = ffx::api().ok_or("no FidelityFX runtime")?;
+        if ffx::FAULT.load(Relaxed) {
+            return Err("a FidelityFX call faulted earlier in this run".to_owned());
+        }
         if ffx::device_removed() {
             return Err("the host device is removed".to_owned());
         }
@@ -395,7 +405,7 @@ impl Context {
         };
         // SAFETY: a context the runtime made and a description that lives
         // until the call returns.
-        let result = unsafe { (api.configure)(&mut handle, &configure.header) };
+        let result = unsafe { ffx::guarded(api.configure, &mut handle, &configure.header) };
         if result != OK {
             return Err(format!("configuring returned FidelityFX {result}"));
         }
@@ -422,7 +432,7 @@ impl Context {
             forward: f.forward,
         };
         // SAFETY: as above; an open list of ours and live textures.
-        let result = unsafe { (api.dispatch)(&mut handle, &prepare.header) };
+        let result = unsafe { ffx::guarded(api.dispatch, &mut handle, &prepare.header) };
         if result != OK {
             return Err(format!("the preparation returned FidelityFX {result}"));
         }
@@ -442,7 +452,7 @@ impl Context {
             frame,
         };
         // SAFETY: as above.
-        let result = unsafe { (api.dispatch)(&mut handle, &generate.header) };
+        let result = unsafe { ffx::guarded(api.dispatch, &mut handle, &generate.header) };
         if result != OK {
             return Err(format!("the generation returned FidelityFX {result}"));
         }

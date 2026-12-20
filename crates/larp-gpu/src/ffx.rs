@@ -251,7 +251,7 @@ type Create = unsafe extern "C" fn(*mut Context, *mut Header, *const c_void) -> 
 type Destroy = unsafe extern "C" fn(*mut Context, *const c_void) -> u32;
 type Configure = unsafe extern "C" fn(*mut Context, *const Header) -> u32;
 type Query = unsafe extern "C" fn(*mut Context, *mut Header) -> u32;
-type Dispatch = unsafe extern "C" fn(*mut Context, *const Header) -> u32;
+pub type Dispatch = unsafe extern "C" fn(*mut Context, *const Header) -> u32;
 
 /// The runtime's five calls. A context is not thread-safe
 /// (`frame-interpolation-api.md`, "Thread safety"): each is used under a
@@ -265,6 +265,59 @@ pub struct Api {
 }
 
 static API: OnceLock<Api> = OnceLock::new();
+/// What [`guarded`] returns when the call faulted inside AMD's libraries
+/// (`LARP_FFX_FAULTED` in `d3d12ma/seh_guard.c`); no FidelityFX code.
+pub const FAULTED: u32 = 0xFA17_0000;
+
+/// Set once a FidelityFX call faulted: no context is called or destroyed
+/// again in this run (its state is unknown).
+pub static FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[repr(C)]
+#[derive(Default, Debug)]
+pub struct Fault {
+    pub instruction: usize,
+    pub module_base: usize,
+    pub read_address: usize,
+}
+
+#[cfg(all(windows, target_env = "msvc", target_arch = "x86_64"))]
+unsafe extern "C" {
+    fn larp_guard_ffx(call: Dispatch, context: *mut Context, desc: *const Header, fault: *mut Fault) -> u32;
+}
+
+/// `call` (the runtime's configure or dispatch) with a near-null read
+/// inside AMD's FidelityFX libraries caught: [`FAULTED`] then, logged once,
+/// and [`FAULT`] set.
+///
+/// # Safety
+/// As `call` itself.
+pub unsafe fn guarded(call: Dispatch, context: *mut Context, desc: *const Header) -> u32 {
+    #[cfg(all(windows, target_env = "msvc", target_arch = "x86_64"))]
+    {
+        let mut fault = Fault::default();
+        // SAFETY: the C shim makes this one call, never into Rust.
+        let result = unsafe { larp_guard_ffx(call, context, desc, &mut fault) };
+        if result == FAULTED {
+            if !FAULT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                tracing::error!(
+                    offset = format_args!("{:#x}", fault.instruction.wrapping_sub(fault.module_base)),
+                    read = format_args!("{:#x}", fault.read_address),
+                    device_removed = ?device_removed(),
+                    "FidelityFX: the runtime read a null address inside its frame generation; caught, and FSR \
+                     frame generation is off for the rest of the run"
+                );
+            }
+        }
+        result
+    }
+    #[cfg(not(all(windows, target_env = "msvc", target_arch = "x86_64")))]
+    // SAFETY: as the caller's.
+    unsafe {
+        call(context, desc)
+    }
+}
+
 
 /// The runtime, once [`prepare`] loaded it.
 pub fn api() -> Option<&'static Api> {
@@ -402,4 +455,25 @@ fn load() -> Result<String, String> {
     let upscaler = names(CREATE_UPSCALE);
     let framegeneration = names(CREATE_FRAMEGENERATION);
     Ok(format!("FidelityFX loader {path}; upscaler versions {upscaler}; frame generation versions {framegeneration}"))
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::{Context, FAULT, FAULTED, Header, guarded};
+
+    unsafe extern "C" fn answers(context: *mut Context, desc: *const Header) -> u32 {
+        assert!(!context.is_null() && !desc.is_null());
+        7
+    }
+
+    #[test]
+    fn a_call_that_does_not_fault_passes_through() {
+        let mut context: Context = std::ptr::null_mut();
+        let header = Header::new(0);
+        // SAFETY: a function of the runtime's signature that only reads its arguments.
+        let result = unsafe { guarded(answers, &mut context, &header) };
+        assert_eq!(result, 7);
+        assert_ne!(result, FAULTED);
+        assert!(!FAULT.load(std::sync::atomic::Ordering::Relaxed));
+    }
 }

@@ -2099,7 +2099,9 @@ pub(crate) fn present(
     let mut failure: Option<String> = None;
     let swap_chain = p.swap_chain.as_raw();
     let frame_ms = step.as_secs_f32() * 1000.0;
-    let ran = p.run(host, |list| {
+    // A faulted FidelityFX call may have left our list half recorded: it is
+    // not submitted (`crate::ffx::guarded`).
+    let ran = p.run_if(host, |list| {
         if feature.is_none() {
             made = Some(make_feature(wanted).map(Arc::new));
             feature = made.clone().flatten();
@@ -2167,7 +2169,10 @@ pub(crate) fn present(
             }
             list.ResourceBarrier(&[transition(&pictures.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, PICTURE_REST)]);
         }
-    });
+    }, |_| !crate::ffx::FAULT.load(Relaxed));
+    if crate::ffx::FAULT.load(Relaxed) {
+        give_up(generator, format_args!("a FidelityFX call faulted inside AMD's runtime"));
+    }
     // What the list names, until it has run.
     p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone())));
     // NR can release its output on the very next present. Its own fence

@@ -57,3 +57,37 @@ GUARDED_CREATE(larp_guard_graphics, ID3D12Device, D3D12_GRAPHICS_PIPELINE_STATE_
                ID3D12Device_CreateGraphicsPipelineState)
 GUARDED_CREATE(larp_guard_stream, ID3D12Device2, D3D12_PIPELINE_STATE_STREAM_DESC,
                ID3D12Device2_CreatePipelineState)
+
+// FidelityFX frame generation guard (Fireball 0.9.0). A tester's RX 7600
+// crashed reading 0 inside amd_fidelityfx_framegeneration_dx12.dll+0x2995,
+// called through the loader's ffxDispatch, at the moment the device was
+// removed. Only a near-null read inside AMD's FidelityFX libraries is
+// caught; the caller then never calls that context again and leaves the
+// list it was recording unsubmitted. Writes, execution and faults anywhere
+// else go to Windows as before.
+typedef uint32_t (*LarpFfxCall)(void **context, const void *desc);
+
+static int ffx_filter(EXCEPTION_POINTERS *ep, LarpCompilerFault *fault) {
+    static const wchar_t *const names[] = {
+        L"amd_fidelityfx_framegeneration_dx12.dll",
+        L"amd_fidelityfx_loader_dx12.dll",
+    };
+    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
+        return EXCEPTION_CONTINUE_SEARCH;
+    for (int i = 0; i < 2; i++) {
+        HMODULE module = GetModuleHandleW(names[i]);
+        if (larp_compiler_filter(ep->ExceptionRecord, module, fault) == EXCEPTION_EXECUTE_HANDLER)
+            return EXCEPTION_EXECUTE_HANDLER;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+#define LARP_FFX_FAULTED 0xFA170000u
+
+uint32_t larp_guard_ffx(LarpFfxCall call, void **context, const void *desc, LarpCompilerFault *fault) {
+    __try {
+        return call(context, desc);
+    } __except (ffx_filter(GetExceptionInformation(), fault)) {
+        return LARP_FFX_FAULTED;
+    }
+}
