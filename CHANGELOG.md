@@ -1,11 +1,16 @@
 # Changelog
 
-## 0.9.0 - Less CPU burned while you play, faster shader preparation
+## 0.9.0 - FSR frame generation crash fixes, less CPU burned while you play, faster shader preparation
 
+- FSR Frame Generation can no longer take the game down with it. On an RX 7600 a crash came from inside AMD's frame generation library at the moment the card hung; Fireball now catches that fault, turns FSR Frame Generation off for the rest of the session and keeps the game running.
+- FSR Frame Generation steps aside when it can't help. If the game's own frame rate stays below about 20 (or below about 40 while the card is out of video memory) for 8 seconds, Fireball turns it off for the session and says why in the menu. On the tester's RX 7600 those were the minutes before a long card freeze and a hang.
+- After a run that lost the card (a GPU hang or a freeze of 5+ seconds) with frame generation on, the next start runs once without frame generation and says why. The start after that is as you set it.
+- The launcher's video memory estimate for FSR Frame Generation now uses what testers' cards measured: about 0.17 GB at 1080p, not 0.45 GB.
+- Faster draws on busy scenes: a buffer that was refilled with zeros on many draws is now reused (the top cost in an RTX 3060 tester's profile).
 - Streaming no longer keeps a game thread spinning. The game checks whether its file reads are done millions of times a second; when it keeps finding them still running, Fireball now waits for the next read to finish instead (and wakes the moment one does), so that core is free for the game.
 - Frame pacing spins less. Before each paced frame Fireball used to busy-wait a fixed 1.5 ms to hit the deadline exactly; it now learns how precise your PC's timer is and spins only as long as it needs to (about a third as long on the test PC), with the same pacing.
 - Shader translation is faster: the translator's internal lookup tables use a much quicker hash. The translated shaders are the same as 0.8.7's, but the first start after updating prepares shaders once more.
-- Still PGO-tuned from the 0.8.6 training profile.
+- PGO-tuned from two testers' gameplay now (a GTX 1660 Super and an RTX 3060) instead of one.
 
 ## 0.8.7 - Speed-tuned core (PGO), frame generation tip for RTX 20/30
 
