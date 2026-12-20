@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0 - Less CPU burned while you play, faster shader preparation
+
+- Streaming no longer keeps a game thread spinning. The game checks whether its file reads are done millions of times a second; when it keeps finding them still running, Fireball now waits for the next read to finish instead (and wakes the moment one does), so that core is free for the game.
+- Frame pacing spins less. Before each paced frame Fireball used to busy-wait a fixed 1.5 ms to hit the deadline exactly; it now learns how precise your PC's timer is and spins only as long as it needs to (about a third as long on the test PC), with the same pacing.
+- Shader translation is faster: the translator's internal lookup tables use a much quicker hash. The translated shaders are the same as 0.8.7's, but the first start after updating prepares shaders once more.
+- Still PGO-tuned from the 0.8.6 training profile.
+
 ## 0.8.7 - Speed-tuned core (PGO), frame generation tip for RTX 20/30
 
 - The core is now built with profile-guided optimization from real gameplay recorded with the 0.8.6 training build, so the code that runs most while you play is laid out and inlined for it. Same features and settings as 0.8.5; 0.8.6's slower training core is gone.
