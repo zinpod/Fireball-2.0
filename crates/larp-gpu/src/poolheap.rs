@@ -1224,7 +1224,12 @@ fn try_layout(
     // Tiles (module comment, "Tiled"): one heap of any resource, every tile
     // of a reserved texture mapped (3D textures need the third tier).
     let tier = options.TiledResourcesTier.0;
-    let tiled = alias_tiled(crate::vendor::policy().tiled_alias_allowed, one_heap, tier);
+    let policy_host = crate::vendor::policy();
+    let fall_back = policy_host.tiled_alias_by_default && TILED_OFF.get().is_some();
+    let tiled = alias_tiled(policy_host.tiled_alias_allowed && !fall_back, one_heap, tier);
+    if tiled && policy_host.tiled_alias_by_default {
+        TILED_BY_DEFAULT.store(true, Relaxed);
+    }
     let mut ones: Vec<One> = Vec::new();
     let mut by_page: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
     // Each member's pages, in address order, each once.
@@ -1921,6 +1926,41 @@ pub(crate) fn report() {
 }
 
 /// Even an explicit opt-in needs a mixed heap and Tier 2 tiled resources.
+/// Set where the last run lost the card with the pool tiled by native
+/// RDNA's default: this run lays it out as placed resources (why).
+static TILED_OFF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// The file a lost card is noted in for that, for the next start.
+static TILED_MARKER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+/// Whether a pool was tiled by that default in this run.
+static TILED_BY_DEFAULT: AtomicBool = AtomicBool::new(false);
+
+/// Names the file (beside the crash log) that notes a card lost with the
+/// pool tiled by native RDNA's default, reading and removing a note left
+/// by the last run: that run's successor lays the pool out as placed
+/// resources, as before 0.9.0, and the one after tries tiles again.
+pub(crate) fn card_loss_marker(path: std::path::PathBuf) {
+    if let Some(why) = crate::dlssfg::take_marker(&path) {
+        tracing::warn!(
+            why = %why,
+            "alias pool: the last run lost the card with the pool in tiles; placed resources for this run"
+        );
+        let _ = TILED_OFF.set(why);
+    }
+    let _ = TILED_MARKER.set(path);
+}
+
+/// Notes for the next start that the card was lost (`why`, one line),
+/// only where a pool was tiled by native RDNA's default.
+pub(crate) fn note_card_loss(why: &str) {
+    if !TILED_BY_DEFAULT.load(Relaxed) {
+        return;
+    }
+    if let Some(path) = TILED_MARKER.get() {
+        let line: String = why.lines().next().unwrap_or("").chars().take(300).collect();
+        let _ = std::fs::write(path, line);
+    }
+}
+
 fn alias_tiled(allowed: bool, one_heap: bool, tier: i32) -> bool {
     allowed && one_heap && tier >= D3D12_TILED_RESOURCES_TIER_2.0
 }

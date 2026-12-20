@@ -389,6 +389,7 @@ static MARKER: OnceLock<std::path::PathBuf> = OnceLock::new();
 /// removed, or a card wait of seconds) starts with frame generation off,
 /// once; the note is then removed, so the start after is as asked.
 pub fn card_loss_marker(path: std::path::PathBuf) {
+    crate::poolheap::card_loss_marker(path.with_file_name("card-lost-tiles.txt"));
     if let Some(why) = take_marker(&path) {
         tracing::warn!(
             last_run = %why,
@@ -401,7 +402,7 @@ pub fn card_loss_marker(path: std::path::PathBuf) {
 }
 
 /// The note of a lost card at `path`, read once and removed.
-fn take_marker(path: &std::path::Path) -> Option<String> {
+pub(crate) fn take_marker(path: &std::path::Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let _ = std::fs::remove_file(path);
     let why = text.lines().next().unwrap_or("").trim().to_owned();
@@ -411,6 +412,7 @@ fn take_marker(path: &std::path::Path) -> Option<String> {
 /// Notes for the next start that the card was lost (`why`, one line).
 /// Only where frame generation was on: nothing else changes at that start.
 pub(crate) fn note_card_loss(why: &str) {
+    crate::poolheap::note_card_loss(why);
     if generated_each() == 0 && ASKED.load(Relaxed) == 0 {
         return;
     }
