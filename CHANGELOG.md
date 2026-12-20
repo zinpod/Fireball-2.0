@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.9.0 - AMD 8 GB cards get 0.8 GB of video memory back, FSR frame generation crash fixes, less CPU burned while you play
+## 0.9.0 - RX 5000 cards load the world, AMD 8 GB cards get 0.8 GB of video memory back, FSR frame generation crash fixes, less CPU burned while you play
 
+- **RX 5000 cards (RX 5500 / 5600 / 5700) now load the world.** Those cards can't hand a pixel shader the weights of the triangle it lies in ("barycentrics"), so their drivers refused every effect that reads them. On a tester's RX 5700 XT that was 454 effects, and the streets had no props. Fireball now works those values out in a small extra GPU stage on these cards, and nothing changes on other cards. If an effect is ever still refused, the log says why.
 - FSR Frame Generation can no longer take the game down with it. On an RX 7600 a crash came from inside AMD's frame generation library at the moment the card hung; Fireball now catches that fault, turns FSR Frame Generation off for the rest of the session and keeps the game running.
 - FSR Frame Generation steps aside when it can't help. If the game's own frame rate stays below about 20 (or below about 40 while the card is out of video memory) for 8 seconds, Fireball turns it off for the session and says why in the menu. On the tester's RX 7600 those were the minutes before a long card freeze and a hang.
 - After a run that lost the card (a GPU hang or a freeze of 5+ seconds) with frame generation on, the next start runs once without frame generation and says why. The start after that is as you set it.
