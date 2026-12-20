@@ -1322,6 +1322,14 @@ struct TableScratch {
 #[derive(Default)]
 struct TableSnapshot {
     entries: Vec<[u64; 4]>,
+    /// `entries[..init]` of the allocation at `init_at` have been written
+    /// (a shorter `len` only hides them). Growing a sparse capture back over
+    /// them needs no zeroing: 0.8.7 re-zeroed up to the largest named slot
+    /// whenever a smaller table had truncated the scratch, the hottest loop
+    /// of a training run on an RTX 3060. Unvisited entries are scratch
+    /// either way (they already kept stale records below the old length).
+    init: usize,
+    init_at: usize,
     halves: Vec<[u64; 4]>,
     handles: Vec<u64>,
     indices: Vec<usize>,
@@ -1329,6 +1337,38 @@ struct TableSnapshot {
 }
 
 impl TableSnapshot {
+    /// Record what `entries` holds after any change to its length or allocation.
+    fn note_entries(&mut self) {
+        let at = self.entries.as_ptr() as usize;
+        if at == self.init_at {
+            self.init = self.init.max(self.entries.len());
+        } else {
+            self.init_at = at;
+            self.init = self.entries.len();
+        }
+    }
+
+    /// Lengthens `entries` to `n`, zeroing only slots never written in this allocation.
+    fn grow_entries(&mut self, n: usize) {
+        if self.entries.len() >= n {
+            return;
+        }
+        if self.entries.as_ptr() as usize == self.init_at && n <= self.init && n <= self.entries.capacity() {
+            // SAFETY: within capacity, and every element below `init` of this
+            // allocation was written (plain `u64`s, never dropped).
+            unsafe { self.entries.set_len(n) };
+        } else {
+            self.entries.resize(n, [0; 4]);
+        }
+        self.note_entries();
+    }
+
+    fn reuse_entries(&mut self) {
+        use crate::host::Reuse;
+        self.entries.reuse();
+        self.note_entries();
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn capture(
         &mut self,
@@ -1349,6 +1389,7 @@ impl TableSnapshot {
         if all && let Some(table) = full_table {
             if len <= self.entries.len() {
                 self.entries.truncate(len);
+                self.note_entries();
                 read_records_table_batch(table, &built.entries, INDEX, &mut self.entries);
             } else {
                 self.entries.clear();
@@ -1357,11 +1398,13 @@ impl TableSnapshot {
                 // SAFETY: the batch initializes every requested record on normal
                 // return, including nulls and retries. Unwinding leaves length zero.
                 unsafe { self.entries.set_len(len) };
+                self.note_entries();
             }
         } else if all {
             self.handles.extend(built.entries.iter().map(|&e| handle(e & INDEX)));
             if len <= self.entries.len() {
                 self.entries.truncate(len);
+                self.note_entries();
                 read_records_handles(&self.handles, &mut self.entries);
             } else {
                 self.entries.clear();
@@ -1369,6 +1412,7 @@ impl TableSnapshot {
                 read_records_handles_uninit(&self.handles, &mut self.entries.spare_capacity_mut()[..len]);
                 // SAFETY: `read_records_handles_uninit` initializes every element in `..len`.
                 unsafe { self.entries.set_len(len) };
+                self.note_entries();
             }
         } else {
             // A standing list only visits named or selected slots. Keep the
@@ -1415,9 +1459,7 @@ impl TableSnapshot {
             }
             let sparse_len = self.handles.len();
             if sparse_len > 0 {
-                if self.entries.len() < max_idx {
-                    self.entries.resize(max_idx, [0; 4]);
-                }
+                self.grow_entries(max_idx);
                 if sparse_len <= self.sparse.len() {
                     self.sparse.truncate(sparse_len);
                     read_records_handles(&self.handles, &mut self.sparse);
@@ -2711,7 +2753,7 @@ impl Scratch {
             tables.twins.reuse();
             tables.viewed.reuse();
             tables.kinds.reuse();
-            tables.snapshot.entries.reuse();
+            tables.snapshot.reuse_entries();
             tables.snapshot.halves.reuse();
             tables.snapshot.handles.reuse();
             tables.snapshot.indices.reuse();
@@ -11550,9 +11592,7 @@ impl State {
                     // SAFETY: `read_records_handles_uninit` initializes every element in `..n`.
                     unsafe { snapshot.sparse.set_len(n) };
                 }
-                if snapshot.entries.len() < built.entries.len() {
-                    snapshot.entries.resize(built.entries.len(), [0; 4]);
-                }
+                snapshot.grow_entries(built.entries.len());
                 for (&(_, _, i), &record) in viewed.iter().zip(&snapshot.sparse) {
                     snapshot.entries[i] = record;
                 }
@@ -18448,5 +18488,81 @@ mod promoted_stage_cache_tests {
         sent.begin(false, (2, 0, 0, 0));
         assert_eq!(sent.valid[0], 0);
         assert_eq!(sent.slot_kind(false, 5), None);
+    }
+}
+
+#[cfg(test)]
+mod snapshot_growth_tests {
+    use super::TableSnapshot;
+
+    #[test]
+    fn regrowth_reuses_written_slots_and_zeroes_only_new_memory() {
+        let mut s = TableSnapshot::default();
+        s.grow_entries(8);
+        assert_eq!(s.entries, vec![[0; 4]; 8]);
+        for (i, e) in s.entries.iter_mut().enumerate() {
+            *e = [i as u64; 4];
+        }
+        // A smaller table's full capture truncates; a sparse one grows back.
+        s.entries.truncate(2);
+        s.note_entries();
+        s.grow_entries(6);
+        assert_eq!(s.entries.len(), 6);
+        assert_eq!(s.entries[5], [5; 4], "kept the written slot, no zeroing");
+        // A new allocation keeps the visible slots and zeroes the rest.
+        s.grow_entries(s.entries.capacity() + 100);
+        assert_eq!(s.entries[5], [5; 4]);
+        assert!(s.entries[6..].iter().all(|e| *e == [0; 4]));
+    }
+
+    #[test]
+    fn a_dropped_allocation_is_zeroed_again() {
+        let mut s = TableSnapshot::default();
+        let big = (crate::host::KEEP_BYTES / 32) + 10;
+        s.grow_entries(big);
+        s.entries.iter_mut().for_each(|e| *e = [9; 4]);
+        s.reuse_entries();
+        assert_eq!(s.entries.capacity(), 0);
+        s.grow_entries(big);
+        assert!(s.entries.iter().all(|e| *e == [0; 4]));
+        // A cleared (kept) allocation reuses its slots.
+        let mut k = TableSnapshot::default();
+        k.grow_entries(64);
+        k.entries.iter_mut().for_each(|e| *e = [3; 4]);
+        k.reuse_entries();
+        assert_eq!(k.entries.len(), 0);
+        k.grow_entries(64);
+        assert!(k.entries.iter().all(|e| *e == [3; 4]));
+    }
+
+    /// `cargo test -p larp-gpu --release --lib snapshot_growth_tests -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing measurement; run by hand"]
+    fn alternating_small_full_and_large_sparse_captures() {
+        const ROUNDS: usize = 20_000;
+        const LARGE: usize = 4096;
+        let at = std::time::Instant::now();
+        let mut old: Vec<[u64; 4]> = Vec::new();
+        for r in 0..ROUNDS {
+            old.truncate(16);
+            if old.len() < LARGE {
+                old.resize(LARGE, [0; 4]);
+            }
+            old[r % LARGE] = [r as u64; 4];
+            std::hint::black_box(&old);
+        }
+        let before = at.elapsed();
+        let at = std::time::Instant::now();
+        let mut s = TableSnapshot::default();
+        for r in 0..ROUNDS {
+            s.entries.truncate(16);
+            s.note_entries();
+            s.grow_entries(LARGE);
+            s.entries[r % LARGE] = [r as u64; 4];
+            std::hint::black_box(&s.entries);
+        }
+        let after = at.elapsed();
+        eprintln!("{ROUNDS} small-full/large-sparse captures: 0.8.7 {before:?}, now {after:?}");
+        assert!(after < before);
     }
 }
