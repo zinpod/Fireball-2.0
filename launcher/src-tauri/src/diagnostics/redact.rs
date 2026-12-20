@@ -190,6 +190,15 @@ mod tests {
     }
 
     #[test]
+    fn the_alias_pool_layout_line_survives() {
+        // Fireball 0.9.0: worded "laid out on the host: ..." it matched the
+        // host-name rule and every Save report dropped it.
+        let line = "INFO larp_gpu::poolheap: alias pool: 0x1269e10000+0x70890000 laid out for the card, 644 members \
+                    of 644 with pages under them, 1915 MB with memory of its own each, 564 MB in 1 heap(s) of tiles";
+        assert_eq!(scrubber().line(line), line);
+    }
+
+    #[test]
     fn remove_unknown_roots_names_network_addresses_and_secrets() {
         let s = scrubber();
         for input in [

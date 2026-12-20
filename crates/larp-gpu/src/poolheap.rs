@@ -1359,6 +1359,10 @@ fn try_layout(
         Vec::new()
     };
     let heaps_n = if one_heap { 1 } else { 3 };
+    // What the heap holds beyond the title's pages, for the layout line: a
+    // tiled member's tiles past its pages (or all of a detached one's), and
+    // the members placed whole.
+    let mut beyond = [0u64; 3];
     let mut tile_maps: Vec<Option<Arc<[u32]>>> = vec![None; ones.len()];
     let (offsets, placed) = if tiled {
         // Tiles (module comment, "Tiled"): what cannot be reserved (depth
@@ -1373,6 +1377,15 @@ fn try_layout(
             })
             .collect();
         let sizes: Vec<(u64, u64)> = ones.iter().map(|o| (o.size, o.alignment)).collect();
+        for (i, one) in ones.iter().enumerate() {
+            let tiles = one.size.div_ceil(PAGE as u64);
+            if whole[i] {
+                beyond[1] += one.size;
+            } else {
+                beyond[0] += tiles.saturating_sub(pages_of[i].len() as u64) * PAGE as u64;
+                beyond[2] += u64::from(pages_of[i].is_empty());
+            }
+        }
         let (offsets, maps, top) = tile_layout(&sizes, &whole, &pages_of, &shares);
         let mut placed: Vec<(u64, u64, usize)> =
             (0..ones.len()).filter(|&i| whole[i]).map(|i| (offsets[i], offsets[i] + ones[i].size, i)).collect();
@@ -1527,7 +1540,8 @@ fn try_layout(
     // Once a layout (a few a run): at info, as the card memory summary.
     tracing::info!(
         own_formats = ?policy.own, whole_formats = ?policy.whole, minimum = policy.min, protected_bytes,
-        "alias pool: {:#x}+{:#x} laid out on the host: {} members of {} with pages under them, {} MB with memory of its \
+        tiles_past_pages_mb = beyond[0] >> 20, placed_whole_mb = beyond[1] >> 20, detached = beyond[2],
+        "alias pool: {:#x}+{:#x} laid out for the card, {} members of {} with pages under them, {} MB with memory of its \
          own each, {} MB in {} heap(s) of {} (the title's pages: {} MB), members overlapping only where the title has \
          them share a page",
         range.0,
