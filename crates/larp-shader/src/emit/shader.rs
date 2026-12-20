@@ -1053,6 +1053,18 @@ impl Shader {
             self.flags |= flags::UAVS_64;
         }
         if self.pixel {
+            // Fireball 0.9.0: inputs of the program's own (no host
+            // barycentrics) take the rows after every other input's.
+            let mut next = self
+                .inputs
+                .iter()
+                .filter_map(|e| e.row.filter(|&r| r != super::lower::LATE_ROW))
+                .max()
+                .map_or(0, |r| r + 1);
+            for e in self.inputs.iter_mut().filter(|e| e.row == Some(super::lower::LATE_ROW)) {
+                e.row = Some(next);
+                next += 1;
+            }
             for i in 0..self.inputs.len() {
                 let e = &self.inputs[i];
                 if e.usage == 0 && e.kind == 0 && e.row.is_some() {

@@ -3072,7 +3072,16 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
                 Err(_) => (None, "dxgi-failed"),
             }
         };
-        let policy = crate::vendor::init(desc.VendorId, desc.DeviceId, name, wave, || umd);
+        // Fireball 0.9.0: before any cache key. Without host barycentrics
+        // (RDNA 1) pixel shaders read them from a geometry stage's outputs;
+        // `LARP_BARYCENTRICS=0` takes that path on any card.
+        let mut o3 = D3D12_FEATURE_DATA_D3D12_OPTIONS3::default();
+        let barycentrics = device
+            .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, (&raw mut o3).cast(), size_of_val(&o3) as u32)
+            .is_ok()
+            && o3.BarycentricsSupported.as_bool()
+            && std::env::var("LARP_BARYCENTRICS").map_or(true, |v| v.trim() != "0");
+        let policy = crate::vendor::init(desc.VendorId, desc.DeviceId, name, wave, barycentrics, || umd);
         let (driver_umd, release) = driver_labels(desc.VendorId, umd);
         if usage == HostUse::Gameplay && umd.is_some_and(|v| v != 0) {
             let version = release.as_ref().map_or_else(|| driver_umd.clone(), |v| format!("{driver_umd} (NVIDIA {v})"));
@@ -10285,7 +10294,14 @@ impl Host {
                     .is_ok()
             };
             let supported = ok && options.BarycentricsSupported.as_bool();
-            if supported {
+            let stand_in = larp_shader::emit::host_no_barycentrics();
+            if stand_in {
+                tracing::info!(
+                    supported,
+                    "host device: barycentrics: pixel shaders read them, and inputs at one vertex, from a geometry \
+                     stage of the layer's (LARP_BARYCENTRICS=0 asks for it on any card)"
+                );
+            } else if supported {
                 tracing::info!(supported, "host device: barycentrics");
             } else {
                 tracing::warn!(

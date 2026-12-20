@@ -452,6 +452,7 @@ pub(crate) fn init(
     device_id: u32,
     name: &str,
     wave: Option<u32>,
+    barycentrics: bool,
     umd: impl FnOnce() -> Option<u64>,
 ) -> &'static HostPolicy {
     let _guard = PUBLICATION.lock().unwrap();
@@ -461,6 +462,9 @@ pub(crate) fn init(
         let mut policy = HostPolicy::detect(vendor, device_id, name, crate::host::on_wine(), umd, |key| {
             std::env::var(key)
         });
+        // Fireball 0.9.0: without host barycentrics (RDNA 1) pixel shaders
+        // read them from a geometry stage of the layer's.
+        emit::set_host_barycentrics(barycentrics);
         publish_translator_facts(&policy, wave, None);
         policy.bvh_fences = emit::bvh_fences_enabled();
         policy.log();
@@ -927,9 +931,9 @@ mod tests {
             [(AMD, 0x73df), (AMD, 0x7550), (NVIDIA, 0x2684), (0x8086, 0x7550)][index.parse::<usize>().unwrap()];
         assert_eq!(policy().vendor, Vendor::Other(0));
         assert!(!policy().journal_startup_psos);
-        let selected = init(vendor, device, "", Some(32), || None);
+        let selected = init(vendor, device, "", Some(32), true, || None);
         assert!(std::ptr::eq(selected, policy()));
-        assert!(std::ptr::eq(selected, init(0, 0, "", Some(64), || panic!())));
+        assert!(std::ptr::eq(selected, init(0, 0, "", Some(64), true, || panic!())));
         assert_eq!(selected.vendor, Vendor::from(vendor));
         assert_eq!(selected.journal_startup_psos, vendor == AMD && crate::host::on_wine());
         assert_eq!(emit::host_nvidia(), vendor == NVIDIA);
@@ -1367,6 +1371,11 @@ mod tests {
                 "resolve_host_float_bits(bits, HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed))",
             ),
             ("shader/emit/lower.rs", "pub fn set_host_max_wave(lanes: u32) {"),
+            ("shader/emit/lower.rs", "pub fn set_host_barycentrics(supported: bool) {"),
+            (
+                "shader/emit/mod.rs",
+                "pub use lower::{BARY_NAME, VERTEX_PREFIX, host_no_barycentrics, set_host_barycentrics};",
+            ),
             (
                 "shader/emit/lower.rs",
                 "let (is_buffer, cbv) = heap_load_kind(&mut self.s, self.cur, stride, host_is_amd());",

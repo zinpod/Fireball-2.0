@@ -288,6 +288,7 @@ fn every_setter_moves_settings_and_generation() {
     change!(emit::set_host_amd(true));
     change!(emit::set_host_rdna2(true));
     change!(emit::set_host_rx_9000(0x1002, 0x7550));
+    change!(emit::set_host_barycentrics(false));
     change!(emit::set_host_nvidia(true));
     change!(emit::set_view_heap_limit(999999));
     change!(emit::set_view_title_limit(606782));
@@ -624,6 +625,7 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
     ("emit/lower.rs", "tls", "SPLIT_JOINS", ThreadScope),
     ("emit/lower.rs", "tls", "LIVE_QUADS", ThreadScope),
     ("emit/lower.rs", "module", "HOST_MAX_WAVE", Setting("max_wave")),
+    ("emit/lower.rs", "module", "HOST_NO_BARYCENTRICS", Setting("no_barycentrics")),
     ("emit/lower.rs", "module", "HOST_NVIDIA", Setting("nvidia")),
     ("emit/lower.rs", "module", "HOST_IS_AMD", Setting("amd")),
     ("emit/lower.rs", "module", "HOST_RDNA2", Setting("rdna2")),
@@ -847,6 +849,7 @@ fn globals_are_registered() {
         "set_host_rdna2",
         "set_host_max_wave",
         "set_host_rx_9000",
+        "set_host_barycentrics",
         "set_view_heap_limit",
         "set_view_title_limit",
         "set_translator_facts",

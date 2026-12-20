@@ -126,6 +126,7 @@ mod meshexact;
 mod own_bits;
 mod postfx;
 pub use postfx::{Strips, postfx_strips_for, with_postfx_strips};
+mod bary;
 mod rect;
 mod sampler;
 mod shader;
@@ -144,6 +145,8 @@ pub use lower::{
 };
 pub use lower::{bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, set_host_amd};
 pub use lower::{host_is_rdna2, set_host_rdna2};
+pub use lower::{BARY_NAME, VERTEX_PREFIX, host_no_barycentrics, set_host_barycentrics};
+pub use bary::{barycentric_gs, needs_barycentric_gs};
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES,

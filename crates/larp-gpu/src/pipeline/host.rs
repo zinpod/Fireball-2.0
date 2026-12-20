@@ -1954,12 +1954,31 @@ impl HostPipeline {
         } else if zero_gs_rect {
             tracing::debug!(?shaders, "host pipeline: zero-GS TOPO(19) rectangle expansion active");
         }
+        // Fireball 0.9.0: a pixel shader translated for a host without
+        // barycentrics reads them from a geometry stage of its own
+        // (`larp_shader::emit::barycentric_gs`). Triangles only.
+        let mut bary_gs = None;
+        let triangles = matches!(g.topology.0, QUADS) || g.topology == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        if let (Some(vs), Some(ps)) = (dxils[0].as_deref(), dxils.get(1).and_then(|o| o.as_deref()))
+            && rect_gs.is_none()
+            && !zero_gs_rect
+            && larp_shader::emit::needs_barycentric_gs(ps)
+        {
+            if !triangles {
+                tracing::warn!(?shaders, topology = g.topology.0, "barycentrics geometry stage: not for this topology");
+            } else {
+                match larp_shader::emit::barycentric_gs(vs, ps) {
+                    Ok(gs) => bary_gs = Some(gs),
+                    Err(e) => tracing::warn!(error = %e, ?shaders, "barycentrics geometry stage: not made"),
+                }
+            }
+        }
         let mut desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
             // SAFETY: a borrowed pointer the description never releases.
             pRootSignature: unsafe { std::mem::transmute_copy(&root) },
             VS: code(0),
             PS: code(1),
-            GS: rect_gs.as_ref().map_or(D3D12_SHADER_BYTECODE::default(), |gs| {
+            GS: rect_gs.as_ref().or(bary_gs.as_ref()).map_or(D3D12_SHADER_BYTECODE::default(), |gs| {
                 D3D12_SHADER_BYTECODE {
                     pShaderBytecode: gs.as_ptr().cast(),
                     BytecodeLength: gs.len(),
@@ -1992,9 +2011,10 @@ impl HostPipeline {
         };
         // A pipeline with the geometry stage or zero-GS rectangle expansion
         // has a name of its own on disk; the others keep theirs.
+        let gs_kind = if bary_gs.is_some() { "graphics barycentrics" } else { "graphics rectangles" };
         let name = |gs: Option<&Vec<u8>>| match gs {
             Some(gs) => super::blobs::name(
-                "graphics rectangles",
+                gs_kind,
                 &root_blob,
                 &[code_bytes(&code(0)), code_bytes(&code(1)), &gs[..]],
                 &state,
@@ -2030,7 +2050,7 @@ impl HostPipeline {
         // Before the host compiles it: a crash in the driver's compiler
         // leaves this line without the "made" line after it.
         tracing::trace!(?shaders, "host pipeline: creating");
-        let mut blob = name(rect_gs.as_ref());
+        let mut blob = name(rect_gs.as_ref().or(bary_gs.as_ref()));
         let mut made = make(&desc, &blob);
         if made.is_err() && super::blobs::passed_over() {
             // Its blob is on disk: not made now (`super::blobs::unless_on_disk`).

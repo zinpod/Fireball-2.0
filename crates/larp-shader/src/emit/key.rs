@@ -112,6 +112,7 @@ pub struct EffectiveSettings {
     pub promote_bindings: bool,
     pub root_budget_guard: bool,
     pub no_live_quads: bool,
+    pub no_barycentrics: bool,
     pub kills: Option<String>,
     pub switches: Vec<(&'static str, Option<OsString>)>,
     pub later: Vec<(&'static str, OsString)>,
@@ -145,6 +146,7 @@ pub fn effective_settings() -> EffectiveSettings {
             promote_bindings: lower::global_promote_bindings_enabled(),
             root_budget_guard: root_budget_guard(),
             no_live_quads: no_live_quads(),
+            no_barycentrics: lower::host_no_barycentrics(),
             kills: kills_go_on_key(),
             switches: crate::SWITCHES
                 .iter()
@@ -197,6 +199,7 @@ impl EffectiveSettings {
             promote_bindings,
             root_budget_guard,
             no_live_quads,
+            no_barycentrics,
             kills,
             switches,
             later,
@@ -262,6 +265,11 @@ impl EffectiveSettings {
         out.push(u8::from(profile_file.is_some()));
         if let Some(hash) = profile_file {
             out.extend(hash)
+        }
+        // Fireball 0.9.0: keyed only when set, so the key stays as it was
+        // on hosts with barycentrics.
+        if *no_barycentrics {
+            out.extend(b"no-barycentrics");
         }
         out
     }

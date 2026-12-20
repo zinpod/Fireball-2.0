@@ -3327,6 +3327,33 @@ thread_local! {
     pub(super) static TEST_HOST_WAVE32: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
+static HOST_NO_BARYCENTRICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Fireball 0.9.0: whether the host device has barycentrics
+/// (`D3D12_OPTIONS3.BarycentricsSupported`; RDNA 1 has none). Without them a
+/// pixel shader reads its barycentrics and its inputs at one vertex from
+/// inputs of its own ([`BARY_NAME`], [`VERTEX_PREFIX`]) that a geometry stage
+/// writes ([`super::barycentric_gs`]).
+pub fn set_host_barycentrics(supported: bool) {
+    HOST_NO_BARYCENTRICS.store(!supported, std::sync::atomic::Ordering::Relaxed);
+    super::key::settings_changed();
+}
+
+/// Whether pixel shaders are translated for a host without barycentrics.
+pub fn host_no_barycentrics() -> bool {
+    HOST_NO_BARYCENTRICS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The pixel shader input that stands in for `SV_Barycentrics` without host
+/// barycentrics (index: the element's place among them, one per mode).
+pub const BARY_NAME: &str = "LARPBARY";
+/// The prefix of the pixel shader inputs that hold an input element at
+/// vertex 1 or 2 (`LARPV1`, `LARPV2`, then the element's own name).
+pub const VERTEX_PREFIX: &str = "LARPV";
+/// The row of an input whose register is given when the program is finished
+/// (`Shader::finish`): after every other input's.
+pub(crate) const LATE_ROW: u32 = u32::MAX;
+
 /// The host GPU's `WaveLaneCountMax`: 32 lets console wave64 compute programs whose cross-lane
 /// code stays inside 32-lane halves run in waves of 32 instead of being refused.
 pub fn set_host_max_wave(lanes: u32) {
@@ -5543,6 +5570,33 @@ impl<'a> Lower<'a> {
         };
         if index > 1 {
             return Val::Missing("pull-model barycentrics");
+        }
+        if host_no_barycentrics() {
+            // Fireball 0.9.0: an input of the program's own, the weights of
+            // vertices 0, 1 and 2 that the geometry stage gives the
+            // vertices (1, 0, 0), (0, 1, 0), (0, 0, 1) and the host
+            // interpolates in the same mode.
+            let mine = |e: &SigElement| e.name == BARY_NAME && e.interp == mode;
+            let id = match self.s.inputs.iter().position(mine) {
+                Some(id) => id,
+                None => {
+                    let index = self.s.inputs.iter().filter(|e| e.name == BARY_NAME).count() as u32;
+                    self.s.inputs.push(SigElement {
+                        name: BARY_NAME.into(),
+                        index,
+                        kind: 0,
+                        comp: 9,
+                        interp: mode,
+                        row: Some(LATE_ROW),
+                        col: 0,
+                        cols: 3,
+                        usage: 0,
+                        half: false,
+                    });
+                    self.s.inputs.len() - 1
+                }
+            };
+            return self.load_any_input(id, index + 1);
         }
         // One element per interpolation mode (the console's own, if its
         // signature declares one): DXIL allows two.
@@ -16208,6 +16262,35 @@ impl<'a> Lower<'a> {
     /// Vertex `k` (0 the provoking vertex, as `barycentric` orders them)
     /// of a constant input element's channel, as a float.
     fn vertex_input(&mut self, id: usize, col: u8, k: u8) -> V {
+        if host_no_barycentrics() {
+            // Fireball 0.9.0: vertex 0 is the provoking vertex, whose value
+            // a constant input holds; vertices 1 and 2 from constant inputs
+            // of the program's own, which the geometry stage writes.
+            let id = if k == 0 {
+                id
+            } else {
+                let (name, index) = (format!("{VERTEX_PREFIX}{k}{}", self.s.inputs[id].name), self.s.inputs[id].index);
+                match self.s.inputs.iter().position(|e| e.name == name && e.index == index) {
+                    Some(copy) => copy,
+                    None => {
+                        let copy = SigElement {
+                            name,
+                            interp: 1,
+                            row: Some(LATE_ROW),
+                            usage: 0,
+                            ..self.s.inputs[id].clone()
+                        };
+                        self.s.inputs.push(copy);
+                        self.s.inputs.len() - 1
+                    }
+                }
+            };
+            let entry = self.s.entry;
+            return match self.load_any_input(id, col) {
+                Val::I32(bits) => self.s.m.cast(entry, Cast::Bitcast, bits, self.s.t.f32),
+                _ => self.s.m.f32(0),
+            };
+        }
         let e = &mut self.s.inputs[id];
         e.usage |= 1 << col;
         let int = e.comp != 9;

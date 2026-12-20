@@ -366,6 +366,11 @@ fn main() -> Result<()> {
             list,
             jobs,
         } => {
+            // Fireball 0.9.0: `LARP_BARYCENTRICS=0` translates as for a host
+            // without barycentrics (RDNA 1), as the layer does there.
+            if std::env::var("LARP_BARYCENTRICS").is_ok_and(|v| v.trim() == "0") {
+                larp_shader::emit::set_host_barycentrics(false);
+            }
             if let (Some(out), Some(profile)) = (digests, profile) {
                 let options = translate::digests::CollectOptions {
                     validated_cache: None,
