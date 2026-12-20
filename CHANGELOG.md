@@ -5,6 +5,8 @@
 - FSR Frame Generation can no longer take the game down with it. On an RX 7600 a crash came from inside AMD's frame generation library at the moment the card hung; Fireball now catches that fault, turns FSR Frame Generation off for the rest of the session and keeps the game running.
 - FSR Frame Generation steps aside when it can't help. If the game's own frame rate stays below about 20 (or below about 40 while the card is out of video memory) for 8 seconds, Fireball turns it off for the session and says why in the menu. On the tester's RX 7600 those were the minutes before a long card freeze and a hang.
 - After a run that lost the card (a GPU hang or a freeze of 5+ seconds) with frame generation on, the next start runs once without frame generation and says why. The start after that is as you set it.
+- The launcher no longer crashes when a game mod DLL (winmm.dll, dxgi.dll, d3d12.dll, version.dll) is left in its folder; the game and its mods still load them as before. (From VODKA 0.8.1.)
+- Save reports now keep the log line that shows how the game's render memory is laid out on the card.
 - New Graphics setting **Stabilize indoor lighting** (Auto by default): keeps ray-traced light indoors from pumping brighter and darker under lamps on a still view. Auto turns it on while Ray Reconstruction is off, since Ray Reconstruction already steadies that light.
 - With **Performance details** on, the log now also records the card's memory once a second, so a Save report shows exactly when and why texture detail drops.
 - The launcher's video memory estimate for FSR Frame Generation now uses what testers' cards measured: about 0.17 GB at 1080p, not 0.45 GB.
