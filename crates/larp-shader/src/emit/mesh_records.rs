@@ -1,0 +1,642 @@
+//! Fireball 0.9.1: mesh programs on a host without mesh shaders (D3D12 mesh
+//! shader tier 0: AMD RDNA 1, such as the RX 5700 XT, and NVIDIA before
+//! Turing).
+//!
+//! Adapted from gabztoo/LumeGX-RDNA1 (6a6555b and later, GPL-3.0-or-later),
+//! "mesh records". With [`super::set_host_mesh_records`] on, a mesh program
+//! is lowered as a compute program with the console's thread group whose
+//! outputs go to memory instead of to the rasterizer. Each group writes one
+//! record of [`MeshRecordLayout::record_bytes`] at `group * record_bytes` of
+//! the root UAV `u<`[`SLOT_MESH_RECORDS`]`>` (the host offsets that root
+//! view to the place of the dispatch's records):
+//!
+//! - dwords 0 and 1: the vertex and primitive counts the program declared
+//!   (`SetMeshOutputCounts`), 2 and 3 unused;
+//! - one dword per primitive: its three vertex indices, 10 bits each (a
+//!   culled primitive has all three 0, no area);
+//! - per-primitive outputs (`PSG1`), then per-vertex outputs (`OSG1`), both
+//!   component-major ([`MeshRecordLayout::plane`]) so that neighbouring
+//!   threads write neighbouring dwords.
+//!
+//! The host then draws `DrawInstanced(max_primitives * 3, groups, 0, 0)` with
+//! the vertex shader [`mesh_records_vs`], which reads the records through the
+//! same root UAV: the instance is the group, the vertex number names the
+//! primitive and its corner. A corner of a primitive past the declared
+//! count, of a culled one, or of one that names a vertex past the count gets
+//! a NaN position before any of its values are read, and the rasterizer drops
+//! the triangle. Its outputs are the pixel shader's inputs register for
+//! register, so the two link; per-primitive values go out as flat ones. The
+//! triangles come in the order a mesh shader emits them: group by group,
+//! primitive by primitive.
+
+use super::HostShader;
+use super::bitcode::{Attr, Bin, Cast, Term, V, pred};
+use super::container::SigElement;
+use super::shader::{Shader, flags};
+use crate::ShaderError;
+use crate::dxbc::{Container, FourCC};
+use crate::native::{HwStage, StageIo};
+
+/// The records' root UAV of the compute program and of the vertex shader:
+/// `u` of this number in [`super::ROOT_CBV_SPACE`] (the title's root
+/// parameters are 0 to 63; 247 on are the translator's own).
+pub const SLOT_MESH_RECORDS: u8 = 246;
+
+/// Dwords of a record before the primitives' indices: the two counts and two unused.
+const HEADER_DWORDS: u32 = 4;
+
+/// Bits of a vertex index in a primitive's dword.
+const INDEX_BITS: u32 = 10;
+
+/// A quiet NaN: the position of a corner whose triangle is dropped.
+const QNAN: u32 = 0x7FC0_0000;
+
+/// The most rows of a vertex's or primitive's outputs.
+const ROWS: u32 = 32;
+
+/// Where a mesh program's group writes what it outputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeshRecordLayout {
+    pub max_vertices: u32,
+    pub max_primitives: u32,
+    /// Dwords of one vertex and of one primitive's outputs: four per row.
+    vertex_dwords: u32,
+    prim_dwords: u32,
+    /// The dwords in the record where the primitives' indices, their
+    /// outputs and the vertices start.
+    indices_at: u32,
+    prims_at: u32,
+    vertices_at: u32,
+    /// The whole record, a multiple of four.
+    record_dwords: u32,
+    /// The console's per-vertex and per-primitive output signatures (the
+    /// latter without the primitive id and cull rows, as the lowering has it).
+    pub(crate) outputs: Vec<SigElement>,
+    pub(crate) prims: Vec<SigElement>,
+}
+
+impl MeshRecordLayout {
+    /// The layout for these output signatures (rows as the console's
+    /// container has them) and declared maxima.
+    pub(crate) fn new(
+        outputs: &[SigElement],
+        prims: &[SigElement],
+        max_vertices: u32,
+        max_primitives: u32,
+    ) -> Result<Self, &'static str> {
+        if outputs.iter().chain(prims).any(|e| e.row.is_none()) {
+            return Err("mesh records: an output without a register");
+        }
+        if !(1..=256).contains(&max_vertices) || !(1..=256).contains(&max_primitives) {
+            return Err("mesh records: vertex or primitive maxima past 256");
+        }
+        let rows = |els: &[SigElement]| els.iter().filter_map(|e| e.row).map(|r| r + 1).max().unwrap_or(0);
+        let (vertex_rows, prim_rows) = (rows(outputs), rows(prims));
+        if vertex_rows > ROWS || prim_rows > ROWS {
+            return Err("mesh records: outputs past row 32");
+        }
+        let vertex_dwords = vertex_rows.max(1) * 4;
+        let prim_dwords = prim_rows * 4;
+        let indices_at = HEADER_DWORDS;
+        let prims_at = indices_at + max_primitives;
+        let vertices_at = prims_at + max_primitives * prim_dwords;
+        let record_dwords = (vertices_at + max_vertices * vertex_dwords).next_multiple_of(4);
+        Ok(Self {
+            max_vertices,
+            max_primitives,
+            vertex_dwords,
+            prim_dwords,
+            indices_at,
+            prims_at,
+            vertices_at,
+            record_dwords,
+            outputs: outputs.to_vec(),
+            prims: prims.to_vec(),
+        })
+    }
+
+    /// Bytes of one group's record (a multiple of 16).
+    pub fn record_bytes(&self) -> u32 {
+        self.record_dwords * 4
+    }
+
+    /// Vertices the vertex shader runs for one group (one instance): three
+    /// per primitive.
+    pub fn corners(&self) -> u32 {
+        self.max_primitives * 3
+    }
+
+    /// The dword of primitive 0's indices.
+    pub(crate) fn indices_at(&self) -> u32 {
+        self.indices_at
+    }
+
+    /// Dwords between two vertices' (or primitives') outputs' rows: what a
+    /// component index must stay below.
+    pub(crate) fn stride(&self, primitive: bool) -> u32 {
+        if primitive { self.prim_dwords } else { self.vertex_dwords }
+    }
+
+    /// Start and plane size of the per-vertex or per-primitive outputs:
+    /// component `c` of item `i` is at `first + c * count + i`.
+    pub(crate) fn plane(&self, primitive: bool) -> (u32, u32) {
+        if primitive { (self.prims_at, self.max_primitives) } else { (self.vertices_at, self.max_vertices) }
+    }
+
+    pub(crate) fn component(row: u32, col: u8) -> u32 {
+        row * 4 + u32::from(col)
+    }
+
+    /// Bits of a vertex index in a primitive's dword (three of them, from bit 0).
+    pub(crate) fn index_bits() -> u32 {
+        INDEX_BITS
+    }
+}
+
+/// The per-primitive outputs as the lowering keeps them: the console never
+/// exports a primitive id or cull flag a mesh shader writes.
+pub(crate) fn mesh_prims(mut prims: Vec<SigElement>) -> Vec<SigElement> {
+    prims.retain(|e| !matches!(e.kind, 10 | 30));
+    prims
+}
+
+/// The layout of the records the compute form of `container`'s mesh program
+/// writes: from its console signatures and declared maxima.
+pub fn mesh_record_layout(container: &[u8]) -> Result<MeshRecordLayout, ShaderError> {
+    let c = Container::parse(container)?;
+    let native = super::translated_program(&c)?;
+    let StageIo::Ms(ms) = &native.io else {
+        return Err(ShaderError::Unsupported { offset: 0, what: "mesh records of a program that is no mesh program" });
+    };
+    let sig = |fourcc| -> Result<Vec<SigElement>, ShaderError> {
+        match c.part(fourcc) {
+            Some(part) => super::signature(part.data),
+            None => Ok(Vec::new()),
+        }
+    };
+    let outputs = sig(FourCC::OSG1)?;
+    let prims = mesh_prims(sig(FourCC::PSG1)?);
+    MeshRecordLayout::new(&outputs, &prims, ms.max_vertices, ms.max_primitives)
+        .map_err(|what| ShaderError::Unsupported { offset: 0, what })
+}
+
+/// Where an output of the vertex shader takes its value from.
+#[derive(Clone, Copy, Debug)]
+enum Source {
+    /// A per-vertex output of the mesh program: its first component in a
+    /// vertex, its components.
+    Vertex(u32, u8),
+    /// A per-primitive output: likewise in a primitive.
+    Prim(u32, u8),
+    Zero,
+}
+
+/// Whether the pixel input `want` reads the mesh output `have`.
+fn same(want: &SigElement, have: &SigElement) -> bool {
+    want.kind == have.kind && want.index == have.index && (want.kind != 0 || want.name.eq_ignore_ascii_case(&have.name))
+}
+
+/// The interpolation a vertex shader output of this kind and component type
+/// gets when no pixel input names it (as `emit_program` declares a vertex
+/// shader's).
+fn default_interp(kind: u8, comp: u8) -> u8 {
+    match (kind, comp) {
+        (3, _) => 4,
+        (0 | 6 | 7, 9) => 2,
+        (0, _) => 1,
+        _ => 0,
+    }
+}
+
+/// The barycentrics geometry stage's own inputs (`super::bary`): its weights,
+/// and an element at vertex 1 or 2, whose base element's name follows.
+fn stand_in(e: &SigElement) -> Option<Option<&str>> {
+    if e.name == super::BARY_NAME {
+        return Some(None);
+    }
+    let rest = e.name.strip_prefix(super::VERTEX_PREFIX)?;
+    match rest.as_bytes().first()? {
+        b'1' | b'2' => Some(Some(&rest[1..])),
+        _ => None,
+    }
+}
+
+/// The vertex shader's outputs and their sources: the pixel shader's inputs
+/// a vertex shader writes (attributes, the position, clip and cull
+/// distances) at their registers; for a pixel shader read through the
+/// barycentrics stage, which makes its own inputs, the elements it copies
+/// from (at rows after them); then the position and the distances the pixel
+/// shader does not read (the rasterizer does).
+fn outputs(layout: &MeshRecordLayout, ps_inputs: &[SigElement]) -> Result<Vec<(SigElement, Source)>, ShaderError> {
+    let place = |els: &[SigElement], e: &SigElement| {
+        els.iter()
+            .find(|h| same(e, h))
+            .map(|h| (MeshRecordLayout::component(h.row.expect("rows checked"), h.col), h.cols))
+    };
+    let source = |e: &SigElement| {
+        if let Some((at, cols)) = place(&layout.outputs, e) {
+            Source::Vertex(at, cols)
+        } else if let Some((at, cols)) = place(&layout.prims, e) {
+            Source::Prim(at, cols)
+        } else {
+            Source::Zero
+        }
+    };
+    let mut out: Vec<(SigElement, Source)> = Vec::new();
+    for e in ps_inputs.iter().filter(|e| matches!(e.kind, 0 | 3 | 6 | 7) && stand_in(e).is_none()) {
+        let src = source(e);
+        let mut o = e.clone();
+        o.usage = (1u8 << o.cols) - 1;
+        o.half = false;
+        if matches!(src, Source::Prim(..)) {
+            o.interp = 1;
+        }
+        out.push((o, src));
+    }
+    let next_row = |out: &[(SigElement, Source)]| {
+        out.iter().filter_map(|(e, _)| e.row).map(|r| r + 1).max().unwrap_or(0)
+    };
+    // The bases of the stand-ins for one vertex's value, laid out as the
+    // pixel shader reads them (the geometry stage copies them column for
+    // column).
+    for e in ps_inputs {
+        let Some(Some(base)) = stand_in(e) else { continue };
+        if out.iter().any(|(o, _)| o.kind == 0 && o.name.eq_ignore_ascii_case(base) && o.index == e.index) {
+            continue;
+        }
+        let mut o = e.clone();
+        o.name = base.into();
+        o.kind = 0;
+        o.row = Some(next_row(&out));
+        o.usage = (1u8 << o.cols) - 1;
+        o.half = false;
+        let src = source(&o);
+        o.interp = if matches!(src, Source::Prim(..)) { 1 } else { default_interp(o.kind, o.comp) };
+        out.push((o, src));
+    }
+    let wanted: Vec<&SigElement> = layout
+        .outputs
+        .iter()
+        .filter(|h| matches!(h.kind, 3 | 6 | 7))
+        .filter(|h| !out.iter().any(|(e, _)| e.kind == h.kind && e.index == h.index))
+        .collect();
+    for h in wanted {
+        let mut o = h.clone();
+        o.row = Some(next_row(&out));
+        o.col = 0;
+        o.interp = default_interp(o.kind, o.comp);
+        o.usage = (1u8 << o.cols) - 1;
+        o.half = false;
+        out.push((o, Source::Vertex(MeshRecordLayout::component(h.row.expect("rows checked"), h.col), h.cols)));
+    }
+    if !out.iter().any(|(e, _)| e.kind == 3) {
+        return Err(ShaderError::Unsupported { offset: 0, what: "mesh records: a mesh program without a position" });
+    }
+    if out.iter().any(|(e, _)| e.row.is_some_and(|r| r >= ROWS)) {
+        return Err(ShaderError::Unsupported { offset: 0, what: "mesh records: vertex shader outputs past row 32" });
+    }
+    // A row holds one interpolation mode (DXIL); a flat value makes its row flat.
+    let flat: Vec<u32> = out.iter().filter(|(e, _)| e.interp == 1).filter_map(|(e, _)| e.row).collect();
+    for (e, _) in &mut out {
+        if e.row.is_some_and(|r| flat.contains(&r)) {
+            e.interp = 1;
+        }
+    }
+    Ok(out)
+}
+
+/// Of an `ISG1` part: each element's name, index and read mask (absolute columns).
+fn read_masks(part: &[u8]) -> Vec<(String, u32, u8)> {
+    let u32_at = |at: usize| part.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    let (Some(count), Some(base)) = (u32_at(0), u32_at(4)) else { return Vec::new() };
+    (0..count as usize)
+        .filter_map(|i| {
+            let at = base as usize + 32 * i;
+            let name_at = u32_at(at + 4)? as usize;
+            let name = part.get(name_at..)?.split(|&b| b == 0).next()?;
+            Some((String::from_utf8_lossy(name).into_owned(), u32_at(at + 8)?, *part.get(at + 25)?))
+        })
+        .collect()
+}
+
+/// The vertex shader (`vs_6_6`) that draws the records of a mesh program
+/// with this layout, linked to the translated pixel shader `ps` (its DXIL
+/// container), or to none. Attribute components the pixel shader never reads
+/// are written as zero, not loaded.
+pub fn mesh_records_vs(layout: &MeshRecordLayout, ps: Option<&[u8]>) -> Result<HostShader, ShaderError> {
+    let (ps_inputs, read) = match ps {
+        Some(bytes) => {
+            let c = Container::parse(bytes)?;
+            match c.part(FourCC::ISG1) {
+                Some(part) => (super::signature(part.data)?, read_masks(part.data)),
+                None => (Vec::new(), Vec::new()),
+            }
+        }
+        None => (Vec::new(), Vec::new()),
+    };
+    let outputs = outputs(layout, &ps_inputs)?;
+    let read_of = |e: &SigElement| {
+        read.iter()
+            .find(|(n, i, _)| e.kind == 0 && n.eq_ignore_ascii_case(&e.name) && *i == e.index)
+            .map_or(0xF, |&(_, _, m)| m >> e.col)
+    };
+    let mut s = Shader::new(false);
+    let input = |name: &str, kind: u8, row: u32| SigElement {
+        name: name.into(),
+        index: 0,
+        kind,
+        comp: 5,
+        interp: 0,
+        row: Some(row),
+        col: 0,
+        cols: 1,
+        usage: 1,
+        half: false,
+    };
+    s.inputs = vec![input("SV_VertexID", 1, 0), input("SV_InstanceID", 2, 1)];
+    s.outputs = outputs.iter().map(|(e, _)| e.clone()).collect();
+    let (i32t, void) = (s.t.i32, s.t.void);
+    let (entry, check, live, culled) = (s.entry, s.m.new_block(), s.m.new_block(), s.m.new_block());
+    let records = s.root_uav_handle(SLOT_MESH_RECORDS);
+    s.flags |= flags::UAVS_EVERY_STAGE;
+    let (undef, align) = (s.m.undef(i32t), s.m.i32(4));
+    // Loads `mask`'s dwords at byte `at`, as floats.
+    let load = |s: &mut Shader, b: usize, at: V, mask: u8| {
+        let m = s.m.i8(mask);
+        s.op(b, "rawBufferLoad.f32", Attr::ReadOnly, s.t.res_ret, 139, &[records, at, undef, m, align])
+    };
+    let word = |s: &mut Shader, b: usize, loaded: V, k: u32| {
+        let f = s.m.extract(b, loaded, k);
+        s.m.cast(b, Cast::Bitcast, f, i32t)
+    };
+    let id = |s: &mut Shader, row: u32| {
+        let args = [s.m.i32(row), s.m.i32(0), s.m.i8(0), undef];
+        s.op(entry, "loadInput.i32", Attr::ReadNone, i32t, 4, &args)
+    };
+    let (vertex, group) = (id(&mut s, 0), id(&mut s, 1));
+    let bytes = s.m.i32(layout.record_bytes());
+    let record = s.m.bin(entry, Bin::Mul, group, bytes);
+    let at_dword = |s: &mut Shader, b: usize, dword: V| {
+        let four = s.m.i32(4);
+        let off = s.m.bin(b, Bin::Mul, dword, four);
+        s.m.bin(b, Bin::Add, record, off)
+    };
+    let counts = load(&mut s, entry, record, 0b11);
+    let within = |s: &mut Shader, v: V, most: u32| {
+        let most = s.m.i32(most);
+        let below = s.m.cmp(entry, pred::IULT, v, most);
+        s.m.select(entry, below, v, most)
+    };
+    let nv = word(&mut s, entry, counts, 0);
+    let nv = within(&mut s, nv, layout.max_vertices);
+    let np = word(&mut s, entry, counts, 1);
+    let np = within(&mut s, np, layout.max_primitives);
+    let three = s.m.i32(3);
+    let prim = s.m.bin(entry, Bin::UDiv, vertex, three);
+    let corner = s.m.bin(entry, Bin::URem, vertex, three);
+    let counted = s.m.cmp(entry, pred::IULT, prim, np);
+    s.m.terminate(entry, Term::CondBr(counted, check, culled));
+
+    // The primitive's indices: each must name a vertex the program counts.
+    let indices_at = s.m.i32(layout.indices_at());
+    let at = s.m.bin(check, Bin::Add, indices_at, prim);
+    let at = at_dword(&mut s, check, at);
+    let loaded = load(&mut s, check, at, 0b1);
+    let packed = word(&mut s, check, loaded, 0);
+    let mask = s.m.i32((1 << MeshRecordLayout::index_bits()) - 1);
+    let mut corners = [packed; 3];
+    // A culled primitive (all three 0) has no area: dropped here, before its values are read.
+    let none = s.m.i32(0);
+    let mut ok = s.m.cmp(check, pred::NE, packed, none);
+    for (k, c) in corners.iter_mut().enumerate() {
+        let shifted = if k == 0 {
+            packed
+        } else {
+            let by = s.m.i32(MeshRecordLayout::index_bits() * k as u32);
+            s.m.bin(check, Bin::LShr, packed, by)
+        };
+        *c = s.m.bin(check, Bin::And, shifted, mask);
+        let inside = s.m.cmp(check, pred::IULT, *c, nv);
+        ok = s.m.bin(check, Bin::And, ok, inside);
+    }
+    s.m.terminate(check, Term::CondBr(ok, live, culled));
+
+    // This corner's vertex, and the primitive's own values.
+    let (one, two) = (s.m.i32(1), s.m.i32(2));
+    let is1 = s.m.cmp(live, pred::EQ, corner, one);
+    let is2 = s.m.cmp(live, pred::EQ, corner, two);
+    let v01 = s.m.select(live, is1, corners[1], corners[0]);
+    let v = s.m.select(live, is2, corners[2], v01);
+    let base = |s: &mut Shader, index: V, primitive: bool| {
+        let (first, count) = layout.plane(primitive);
+        let first = s.m.i32(first);
+        (s.m.bin(live, Bin::Add, first, index), count)
+    };
+    let vertex_base = base(&mut s, v, false);
+    let prim_base = base(&mut s, prim, true);
+    let fzero = s.m.f32(0);
+    let izero = s.m.i32(0);
+    let store = |s: &mut Shader, b: usize, id: usize, col: u8, comp: u8, value: V| {
+        let (name, value) = if comp == 9 {
+            ("storeOutput.f32", value)
+        } else {
+            let i = s.m.cast(b, Cast::Bitcast, value, i32t);
+            ("storeOutput.i32", i)
+        };
+        let args = [s.m.i32(id as u32), s.m.i32(0), s.m.i8(col), value];
+        s.op(b, name, Attr::NoUnwind, void, 5, &args);
+    };
+    for (id, (e, src)) in outputs.iter().enumerate() {
+        let (from, first, cols) = match *src {
+            Source::Vertex(first, cols) => (Some(vertex_base), first, cols),
+            Source::Prim(first, cols) => (Some(prim_base), first, cols),
+            Source::Zero => (None, 0, 0),
+        };
+        let n = e.cols.min(cols);
+        let wanted = read_of(e);
+        let loaded: Option<Vec<Option<V>>> = match from {
+            Some((item, count)) if n > 0 => Some(
+                (0..u32::from(n))
+                    .map(|k| {
+                        if wanted & (1 << k) == 0 {
+                            return None;
+                        }
+                        let off = s.m.i32((first + k) * count);
+                        let dword = s.m.bin(live, Bin::Add, item, off);
+                        let at = at_dword(&mut s, live, dword);
+                        let l = load(&mut s, live, at, 0b1);
+                        Some(s.m.extract(live, l, 0))
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        };
+        for col in 0..e.cols {
+            match &loaded {
+                Some(l) if col < n && l[usize::from(col)].is_some() => {
+                    let f = l[usize::from(col)].expect("loaded");
+                    store(&mut s, live, id, col, e.comp, f);
+                }
+                _ if e.comp == 9 => store(&mut s, live, id, col, 9, fzero),
+                _ => {
+                    let args = [s.m.i32(id as u32), s.m.i32(0), s.m.i8(col), izero];
+                    s.op(live, "storeOutput.i32", Attr::NoUnwind, void, 5, &args);
+                }
+            }
+        }
+    }
+    s.m.terminate(live, Term::Ret);
+
+    // A dropped triangle: NaN at every corner's position, zeros elsewhere.
+    let nan = s.m.f32(QNAN);
+    for (id, (e, _)) in outputs.iter().enumerate() {
+        for col in 0..e.cols {
+            if e.comp == 9 {
+                let value = if e.kind == 3 { nan } else { fzero };
+                store(&mut s, culled, id, col, 9, value);
+            } else {
+                let args = [s.m.i32(id as u32), s.m.i32(0), s.m.i8(col), izero];
+                s.op(culled, "storeOutput.i32", Attr::NoUnwind, void, 5, &args);
+            }
+        }
+    }
+    s.m.terminate(culled, Term::Ret);
+    Ok(HostShader {
+        stage: HwStage::Vs,
+        dxil: s.finish(),
+        user_data: Vec::new(),
+        samplers: Vec::new(),
+        static_samplers: Vec::new(),
+        root_cbvs: Vec::new(),
+        root_srvs: Vec::new(),
+        root_uavs: vec![SLOT_MESH_RECORDS],
+        root_indexed_views: Vec::new(),
+        half_views: Vec::new(),
+        half_accesses: 0,
+        lds_meetings: [0; 2],
+        constant_reads: Vec::new(),
+        slot_views: Vec::new(),
+        promoted_cbvs: Vec::new(),
+        promoted_srvs: Vec::new(),
+        promoted_table_srvs: Vec::new(),
+        promoted_bundle: 0,
+        promoted_samplers: Vec::new(),
+        promoted_table_uavs: Vec::new(),
+        raw_uav_shift_base: 0,
+        packed_shifts: false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn el(name: &str, index: u32, kind: u8, comp: u8, row: u32, col: u8, cols: u8) -> SigElement {
+        SigElement {
+            name: name.into(),
+            index,
+            kind,
+            comp,
+            interp: default_interp(kind, comp),
+            row: Some(row),
+            col,
+            cols,
+            usage: (1u8 << cols) - 1,
+            half: false,
+        }
+    }
+
+    #[test]
+    fn layout_places_counts_indices_primitives_and_vertices() {
+        let out = vec![el("SV_Position", 0, 3, 9, 0, 0, 4), el("TEXCOORD", 0, 0, 9, 1, 0, 2)];
+        let prims = vec![el("TEXCOORD", 1, 0, 5, 0, 0, 1)];
+        let l = MeshRecordLayout::new(&out, &prims, 64, 32).unwrap();
+        assert_eq!(l.indices_at(), 4);
+        assert_eq!(l.plane(true), (4 + 32, 32));
+        assert_eq!(l.stride(true), 4);
+        assert_eq!(l.plane(false), (4 + 32 + 32 * 4, 64));
+        assert_eq!(l.stride(false), 8);
+        assert_eq!(l.record_bytes() % 16, 0);
+        assert_eq!(l.record_bytes(), (4 + 32 + 32 * 4 + 64 * 8) * 4);
+        assert_eq!(l.corners(), 96);
+    }
+
+    #[test]
+    fn layout_refuses_what_a_record_cannot_hold() {
+        let out = vec![el("SV_Position", 0, 3, 9, 0, 0, 4)];
+        assert!(MeshRecordLayout::new(&out, &[], 257, 1).is_err());
+        assert!(MeshRecordLayout::new(&out, &[], 1, 0).is_err());
+        let far = vec![el("TEXCOORD", 0, 0, 9, 32, 0, 1)];
+        assert!(MeshRecordLayout::new(&far, &[], 64, 64).is_err());
+    }
+
+    #[test]
+    fn vertex_shader_takes_the_pixel_shaders_registers() {
+        let out = vec![
+            el("SV_Position", 0, 3, 9, 0, 0, 4),
+            el("TEXCOORD", 0, 0, 9, 1, 0, 4),
+            el("SV_ClipDistance", 0, 6, 9, 2, 0, 2),
+        ];
+        let prims = vec![el("TEXCOORD", 1, 0, 5, 0, 0, 1)];
+        let l = MeshRecordLayout::new(&out, &prims, 64, 64).unwrap();
+        let ps_in = vec![
+            el("TEXCOORD", 0, 0, 9, 0, 0, 4),
+            SigElement { interp: 1, ..el("TEXCOORD", 1, 0, 5, 1, 0, 1) },
+            SigElement { interp: 1, ..el("TEXCOORD", 2, 0, 9, 1, 1, 2) },
+            SigElement { interp: 1, ..el("SV_IsFrontFace", 0, 13, 5, 2, 0, 1) },
+        ];
+        let o = outputs(&l, &ps_in).unwrap();
+        let names: Vec<(&str, u32, Option<u32>, u8)> =
+            o.iter().map(|(e, _)| (e.name.as_str(), e.index, e.row, e.col)).collect();
+        assert_eq!(
+            names,
+            [
+                ("TEXCOORD", 0, Some(0), 0),
+                ("TEXCOORD", 1, Some(1), 0),
+                ("TEXCOORD", 2, Some(1), 1),
+                ("SV_Position", 0, Some(2), 0),
+                ("SV_ClipDistance", 0, Some(3), 0),
+            ]
+        );
+        assert!(matches!(o[1].1, Source::Prim(0, 1)));
+        assert!(matches!(o[2].1, Source::Zero));
+        assert!(matches!(o[3].1, Source::Vertex(0, 4)));
+        assert!(matches!(o[4].1, Source::Vertex(8, 2)));
+    }
+
+    #[test]
+    fn barycentrics_stand_ins_get_their_base_elements_not_themselves() {
+        let out = vec![el("SV_Position", 0, 3, 9, 0, 0, 4), el("TEXCOORD", 3, 0, 9, 1, 0, 4)];
+        let l = MeshRecordLayout::new(&out, &[], 64, 64).unwrap();
+        let bary = format!("{}", super::super::BARY_NAME);
+        let v1 = format!("{}1TEXCOORD", super::super::VERTEX_PREFIX);
+        let v2 = format!("{}2TEXCOORD", super::super::VERTEX_PREFIX);
+        let ps_in = vec![
+            el(&bary, 0, 0, 9, 0, 0, 3),
+            SigElement { interp: 1, ..el(&v1, 3, 0, 9, 1, 0, 2) },
+            SigElement { interp: 1, ..el(&v2, 3, 0, 9, 2, 0, 2) },
+        ];
+        let o = outputs(&l, &ps_in).unwrap();
+        assert!(o.iter().all(|(e, _)| stand_in(e).is_none()));
+        let base = o.iter().filter(|(e, _)| e.name == "TEXCOORD" && e.index == 3).collect::<Vec<_>>();
+        assert_eq!(base.len(), 1);
+        assert_eq!((base[0].0.col, base[0].0.cols, base[0].0.comp), (0, 2, 9));
+        assert!(matches!(base[0].1, Source::Vertex(4, 4)));
+        assert!(o.iter().any(|(e, _)| e.kind == 3));
+    }
+
+    #[test]
+    fn vertex_shader_validates() {
+        let out = vec![el("SV_Position", 0, 3, 9, 0, 0, 4), el("TEXCOORD", 0, 0, 9, 1, 0, 3)];
+        let prims = vec![el("TEXCOORD", 1, 0, 5, 0, 0, 1)];
+        let l = MeshRecordLayout::new(&out, &prims, 128, 128).unwrap();
+        let vs = mesh_records_vs(&l, None).unwrap();
+        assert_eq!(vs.root_uavs, [SLOT_MESH_RECORDS]);
+        assert_eq!(vs.stage, HwStage::Vs);
+        #[cfg(windows)]
+        if let Ok(mut v) = super::super::validator::Validator::load(super::super::validator::Validator::default_path().as_deref()) {
+            let mut copy = vs.dxil.clone();
+            v.validate(&mut copy).unwrap();
+        }
+    }
+}

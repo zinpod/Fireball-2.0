@@ -58,6 +58,12 @@ Fireball's low-end mode, for cards without full ray tracing, is ported from **AU
 
 Fireball keeps each piece behind its own switch, so starts without low-end mode run as before.
 
+Two start-up fixes in Fireball 0.9.1 are also ported from AURA: asking Windows again for up to 10 seconds when it refuses memory for the card's device, queues or fences (`9e62925`, in `larp-gpu` `host.rs`), and waiting for the game to lay out its frame memory before the loading picture binds it (`0d6b93b`, in `apps/larp` `hooks.rs`).
+
+## Mesh records (RX 5000 and other cards without mesh shaders)
+
+Fireball 0.9.1 runs the game's mesh programs as a compute pass and a draw ("mesh records") on cards without mesh shaders. The design and the first implementation are from **gabztoo**'s **LumeGX-RDNA1** (GPL-3.0-or-later), https://github.com/gabztoo/LumeGX-RDNA1 (from `6a6555b`), adapted to Fireball's layer in `larp-shader` (`emit/mesh_records.rs`) and `larp-gpu` (`meshrecords.rs`).
+
 ## Frame Warp
 
 - The online axis calibrator and trust gate are ported from `chasmlol/reflex2-framewarp-reshade`.

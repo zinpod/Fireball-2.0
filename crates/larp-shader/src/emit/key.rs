@@ -47,6 +47,8 @@ pub const LATER_SWITCHES: &[&str] = &[
     "LARP_SUBMERGED_VOLUME_COLUMNS",
     "LARP_SUN_TILE_PACK",
     "LARP_WATER_TAPS",
+    // Fireball 0.9.1 (RDNA 1): keyed only when set.
+    "LARP_PS_NONUNIFORM_FIRST_LANE",
 ];
 pub const EMULATION: &[&str] = &[
     "LARP_VIEW_LIMIT",
@@ -113,6 +115,8 @@ pub struct EffectiveSettings {
     pub root_budget_guard: bool,
     pub no_live_quads: bool,
     pub no_barycentrics: bool,
+    pub mesh_records: bool,
+    pub ps_nonuniform_first_lane: bool,
     pub kills: Option<String>,
     pub switches: Vec<(&'static str, Option<OsString>)>,
     pub later: Vec<(&'static str, OsString)>,
@@ -147,6 +151,8 @@ pub fn effective_settings() -> EffectiveSettings {
             root_budget_guard: root_budget_guard(),
             no_live_quads: no_live_quads(),
             no_barycentrics: lower::host_no_barycentrics(),
+            mesh_records: lower::host_mesh_records(),
+            ps_nonuniform_first_lane: lower::ps_nonuniform_first_lane(),
             kills: kills_go_on_key(),
             switches: crate::SWITCHES
                 .iter()
@@ -200,6 +206,8 @@ impl EffectiveSettings {
             root_budget_guard,
             no_live_quads,
             no_barycentrics,
+            mesh_records,
+            ps_nonuniform_first_lane,
             kills,
             switches,
             later,
@@ -270,6 +278,14 @@ impl EffectiveSettings {
         // on hosts with barycentrics.
         if *no_barycentrics {
             out.extend(b"no-barycentrics");
+        }
+        // Fireball 0.9.1: likewise, mesh programs as records.
+        if *mesh_records {
+            out.extend(b"mesh-records");
+        }
+        // Fireball 0.9.1: likewise, RDNA 1's first-lane heap indices.
+        if *ps_nonuniform_first_lane {
+            out.extend(b"ps-nonuniform-first-lane");
         }
         out
     }

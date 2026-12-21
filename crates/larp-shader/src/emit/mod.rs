@@ -127,6 +127,7 @@ mod own_bits;
 mod postfx;
 pub use postfx::{Strips, postfx_strips_for, with_postfx_strips};
 mod bary;
+mod mesh_records;
 mod rect;
 mod sampler;
 mod shader;
@@ -147,6 +148,8 @@ pub use lower::{bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enab
 pub use lower::{host_is_rdna2, set_host_rdna2};
 pub use lower::{BARY_NAME, VERTEX_PREFIX, host_no_barycentrics, set_host_barycentrics};
 pub use bary::{barycentric_gs, needs_barycentric_gs};
+pub use lower::{host_mesh_records, ps_nonuniform_first_lane, set_host_mesh_records};
+pub use mesh_records::{MeshRecordLayout, SLOT_MESH_RECORDS, mesh_record_layout, mesh_records_vs};
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES,
@@ -1946,7 +1949,8 @@ fn emit_program(
     f16native::attempt(&l.dxil, std::mem::take(&mut l.f16_sites));
     let wave_size = l.wave_size;
     let shader = HostShader {
-        stage: native.stage,
+        // (a mesh program lowered into records is a compute program now)
+        stage: if native.stage == HwStage::Ms && lower::host_mesh_records() { HwStage::Cs } else { native.stage },
         dxil: l.dxil,
         user_data: l.user_data,
         static_samplers: l

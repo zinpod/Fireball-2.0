@@ -371,6 +371,11 @@ fn main() -> Result<()> {
             if std::env::var("LARP_BARYCENTRICS").is_ok_and(|v| v.trim() == "0") {
                 larp_shader::emit::set_host_barycentrics(false);
             }
+            // Fireball 0.9.1: `LARP_MESH_SHADERS=0` translates mesh programs
+            // as records, as the layer does on a host without mesh shaders.
+            if std::env::var("LARP_MESH_SHADERS").is_ok_and(|v| v.trim() == "0") {
+                larp_shader::emit::set_host_mesh_records(true);
+            }
             if let (Some(out), Some(profile)) = (digests, profile) {
                 let options = translate::digests::CollectOptions {
                     validated_cache: None,

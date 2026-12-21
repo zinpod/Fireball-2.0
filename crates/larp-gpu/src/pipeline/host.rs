@@ -194,6 +194,27 @@ fn host_blend(blend: &D3D12_BLEND_DESC, targets: &D3D12_RT_FORMAT_ARRAY) -> D3D1
 }
 
 impl GraphicsState {
+    /// Fireball 0.9.1: the state of the draw that reads a mesh pipeline's
+    /// records ([`MeshRecords`]): this one's, with no vertex input and a
+    /// triangle list.
+    fn for_records(&self) -> GraphicsState {
+        GraphicsState {
+            blend: self.blend,
+            sample_mask: self.sample_mask,
+            rasterizer: self.rasterizer,
+            depth: self.depth,
+            depth_bounds: self.depth_bounds,
+            inputs: Vec::new(),
+            names: Vec::new(),
+            strip_cut: D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED,
+            topology: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
+            targets: self.targets,
+            depth_format: self.depth_format,
+            samples: self.samples,
+            described: OnceLock::new(),
+        }
+    }
+
     /// Takes in one subobject of a stream: its type, then its data at +4
     /// (+8 for those holding pointers). Whether it took anything from it.
     ///
@@ -947,6 +968,27 @@ pub(crate) struct BuiltPipeline {
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
     /// Precomputed `(root_param, dword_index)` for `USER_GROUP_BASE` on compute pipelines.
     pub(crate) group_base: Option<(u32, u32)>,
+    /// Fireball 0.9.1: a mesh pipeline on a host without mesh shaders
+    /// ([`MeshRecords`]): this pipeline draws the records (`mesh` true, our
+    /// vertex shader and the title's pixel stage), the compute one writes
+    /// them.
+    pub(crate) records: Option<Box<MeshRecords>>,
+}
+
+/// Fireball 0.9.1 (adapted from gabztoo/LumeGX-RDNA1, GPL-3.0-or-later): a
+/// mesh pipeline run as records (`larp_shader::emit::mesh_records`): its mesh
+/// program as a compute program whose groups each write a record of
+/// `record_bytes` into the records' buffer (`crate::meshrecords`), then drawn
+/// as `corners` vertices an instance, one instance a group, by the
+/// [`HostPipeline`] that holds it.
+pub(crate) struct MeshRecords {
+    pub(crate) cs: HostPipeline,
+    pub(crate) record_bytes: u32,
+    pub(crate) corners: u32,
+    /// The root parameter of the records' view (`SLOT_MESH_RECORDS`) in the
+    /// compute pipeline's root signature and in the draw's.
+    pub(crate) cs_param: u32,
+    pub(crate) draw_param: u32,
 }
 
 /// Runtime metadata belongs to the finished pipeline. The same translation
@@ -1124,6 +1166,85 @@ impl HostPipeline {
     /// state `g`, or for one compute shader. With `quad`, the quad mask
     /// variant of the graphics one (`super::quad_pipeline`).
     pub(crate) fn new(shaders: &[Arc<Shader>], g: Option<&GraphicsState>, quad: bool) -> Option<HostPipeline> {
+        // Fireball 0.9.1: on a host without mesh shaders a mesh pipeline runs
+        // as records: a compute pass writes them, a draw of ours reads them.
+        if shaders.len() > 1
+            && larp_shader::emit::host_mesh_records()
+            && let Some(ms) = shaders.iter().find(|s| s.stage == "mesh")
+        {
+            return Self::records(ms, shaders, g, quad);
+        }
+        Self::made(shaders, g, quad)
+    }
+
+    /// The draw pipeline of a mesh pipeline run as records, holding the
+    /// compute pipeline that writes them ([`MeshRecords`]).
+    fn records(
+        ms: &Arc<Shader>,
+        shaders: &[Arc<Shader>],
+        g: Option<&GraphicsState>,
+        quad: bool,
+    ) -> Option<HostPipeline> {
+        let refused = |reason: &'static str| -> Option<HostPipeline> {
+            crate::meshrecords::refused(reason);
+            let _ = refuse(reason, shaders);
+            None
+        };
+        let Some(g) = g else {
+            return refused("mesh records: graphics state not kept (plain description)");
+        };
+        if shaders.iter().any(|s| !matches!(s.stage, "mesh" | "pixel")) {
+            return refused("mesh records: a mesh pipeline with a stage other than mesh and pixel");
+        }
+        if !ms.translated().is_some_and(|t| t.host.stage == larp_shader::HwStage::Cs) {
+            return refused("mesh records: the mesh program does not translate as records");
+        }
+        let layout = match larp_shader::emit::mesh_record_layout(ms.container()) {
+            Ok(layout) => layout,
+            Err(e) => {
+                tracing::warn!(error = %e, ?shaders, "mesh records: no layout, the pipeline's draws are dropped");
+                return refused("mesh records: no layout");
+            }
+        };
+        let cs = Self::made(std::slice::from_ref(ms), None, false)?;
+        let ps = shaders.iter().find(|s| s.stage == "pixel");
+        // The vertex shader takes the registers of the pixel stage the draw runs.
+        let ps_dxil = match ps {
+            Some(ps) => Some(ps.dxil_bytes(quad, false)?),
+            None => None,
+        };
+        let vs = match larp_shader::emit::mesh_records_vs(&layout, ps_dxil.as_deref()) {
+            Ok(vs) => vs,
+            Err(e) => {
+                tracing::warn!(error = %e, ?shaders, "mesh records: no vertex shader, the pipeline's draws are dropped");
+                return refused("mesh records: no vertex shader");
+            }
+        };
+        let mut stages = vec![super::records_vertex_stage(&ms.hash, vs)];
+        stages.extend(ps.cloned());
+        let mut draw = Self::made(&stages, Some(&g.for_records()), quad)?;
+        let param = |p: &HostPipeline| {
+            p.stages.iter().flat_map(|s| &s.root_uavs).find(|&&(slot, _)| slot == larp_shader::emit::SLOT_MESH_RECORDS).map(|&(_, param)| param)
+        };
+        let (Some(cs_param), Some(draw_param)) = (param(&cs), param(&draw)) else {
+            return refused("mesh records: a pipeline without the records' view");
+        };
+        draw.mesh = true;
+        draw.name = format!("{shaders:?} as records").into();
+        draw.records = Some(Box::new(MeshRecords {
+            cs,
+            record_bytes: layout.record_bytes(),
+            corners: layout.corners(),
+            cs_param,
+            draw_param,
+        }));
+        crate::meshrecords::made();
+        tracing::debug!(?shaders, record_bytes = layout.record_bytes(), "mesh records: pipeline made");
+        Some(draw)
+    }
+
+    /// [`HostPipeline::new`] of these shaders as they are.
+    fn made(shaders: &[Arc<Shader>], g: Option<&GraphicsState>, quad: bool) -> Option<HostPipeline> {
         let guarded = sun_tile_lean_compute_guard(shaders);
         if guarded {
             static LOGGED: std::sync::Once = std::sync::Once::new();
@@ -1171,8 +1292,11 @@ impl HostPipeline {
         // has on disk from here on.
         super::blobs::label(format!("{shaders:?}"));
         let find = |stage| shaders.iter().find(|s| s.stage == stage);
+        // (Fireball 0.9.1: a mesh program translated as records alone is
+        // the compute pipeline that writes them, `MeshRecords`.)
         let compute = match shaders {
             [cs] if cs.stage == "compute" => Some(cs),
+            [ms] if ms.stage == "mesh" && larp_shader::emit::host_mesh_records() => Some(ms),
             _ => None,
         };
         if compute.is_none()
@@ -1208,7 +1332,7 @@ impl HostPipeline {
             stages.extend(quad_stage.as_ref().map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, false)));
             stages
         };
-        if mesh.is_some() && !host()?.mesh_shaders() {
+        if compute.is_none() && mesh.is_some() && !host()?.mesh_shaders() {
             return refuse("the host GPU has no mesh shaders (or no shader model 6.6)", shaders);
         }
         fn translation(s: &Shader, quad: bool, fallback: bool, lean: bool) -> Option<&Translated> {
@@ -1380,6 +1504,7 @@ impl HostPipeline {
                     // address and its fault notes, ray tracing's).
                     let tabled = if uav {
                         !(slot == larp_shader::emit::SLOT_FAULTS
+                            || slot == larp_shader::emit::SLOT_MESH_RECORDS
                             || slot == larp_shader::emit::sites::SLOT_RT_COUNTS
                             || crate::rt::is_positions_slot(slot))
                     } else {
@@ -1869,6 +1994,7 @@ impl HostPipeline {
                 quad_stage: false,
                 card_name: std::sync::OnceLock::new(),
                 group_base,
+                records: None,
             });
         }
         let Some(g) = g else {
@@ -1936,6 +2062,7 @@ impl HostPipeline {
                 quad_stage: quad_stage.is_some(),
                 card_name: std::sync::OnceLock::new(),
                 group_base: None,
+                records: None,
             });
         }
 
@@ -2109,6 +2236,7 @@ impl HostPipeline {
             quad_stage: quad_stage.is_some(),
             card_name: std::sync::OnceLock::new(),
             group_base: None,
+            records: None,
             state: {
                 let (d, r, b) = (&g.depth, &g.rasterizer, &g.blend.RenderTarget[0]);
                 let face = |f: &D3D12_DEPTH_STENCILOP_DESC| {

@@ -453,6 +453,7 @@ pub(crate) fn init(
     name: &str,
     wave: Option<u32>,
     barycentrics: bool,
+    mesh_shaders: bool,
     umd: impl FnOnce() -> Option<u64>,
 ) -> &'static HostPolicy {
     let _guard = PUBLICATION.lock().unwrap();
@@ -465,6 +466,20 @@ pub(crate) fn init(
         // Fireball 0.9.0: without host barycentrics (RDNA 1) pixel shaders
         // read them from a geometry stage of the layer's.
         emit::set_host_barycentrics(barycentrics);
+        // Fireball 0.9.1: without host mesh shaders (RDNA 1) mesh programs
+        // run as records (`crate::meshrecords`).
+        emit::set_host_mesh_records(!mesh_shaders);
+        if emit::ps_nonuniform_first_lane() {
+            crate::turnedoff::note(
+                "Per-pixel texture choice in pixel shaders (a few surfaces may show a wrong texture)",
+                "RX 5000 GPU hang",
+                Some("LARP_PS_NONUNIFORM_FIRST_LANE=0"),
+            );
+            tracing::info!(
+                "host: pixel shaders read non-uniform descriptor indices from the wave's first lane \
+                 (LARP_PS_NONUNIFORM_FIRST_LANE; AMD without mesh shaders by default: RDNA 1's GPU hang)"
+            );
+        }
         publish_translator_facts(&policy, wave, None);
         policy.bvh_fences = emit::bvh_fences_enabled();
         policy.log();
@@ -931,9 +946,10 @@ mod tests {
             [(AMD, 0x73df), (AMD, 0x7550), (NVIDIA, 0x2684), (0x8086, 0x7550)][index.parse::<usize>().unwrap()];
         assert_eq!(policy().vendor, Vendor::Other(0));
         assert!(!policy().journal_startup_psos);
-        let selected = init(vendor, device, "", Some(32), true, || None);
+        let selected = init(vendor, device, "", Some(32), true, true, || None);
+        assert!(!emit::host_mesh_records());
         assert!(std::ptr::eq(selected, policy()));
-        assert!(std::ptr::eq(selected, init(0, 0, "", Some(64), true, || panic!())));
+        assert!(std::ptr::eq(selected, init(0, 0, "", Some(64), true, true, || panic!())));
         assert_eq!(selected.vendor, Vendor::from(vendor));
         assert_eq!(selected.journal_startup_psos, vendor == AMD && crate::host::on_wine());
         assert_eq!(emit::host_nvidia(), vendor == NVIDIA);
@@ -1331,6 +1347,11 @@ mod tests {
                 "HOST_IS_AMD.store(on, std::sync::atomic::Ordering::Relaxed);",
             ),
             ("shader/emit/lower.rs", "pub fn host_is_amd() -> bool {"),
+            // Fireball 0.9.1: RDNA 1's first-lane heap indices (AMD without mesh shaders).
+            (
+                "shader/emit/lower.rs",
+                "asked.unwrap_or_else(|| host_is_amd() && host_mesh_records())",
+            ),
             (
                 "shader/emit/lower.rs",
                 "HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)",
@@ -1372,6 +1393,11 @@ mod tests {
             ),
             ("shader/emit/lower.rs", "pub fn set_host_max_wave(lanes: u32) {"),
             ("shader/emit/lower.rs", "pub fn set_host_barycentrics(supported: bool) {"),
+            ("shader/emit/lower.rs", "pub fn set_host_mesh_records(on: bool) {"),
+            (
+                "shader/emit/mod.rs",
+                "pub use lower::{host_mesh_records, ps_nonuniform_first_lane, set_host_mesh_records};",
+            ),
             (
                 "shader/emit/mod.rs",
                 "pub use lower::{BARY_NAME, VERTEX_PREFIX, host_no_barycentrics, set_host_barycentrics};",

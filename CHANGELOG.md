@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.1 - RX 5000 cards draw the full world, start-up crash fixes
+
+- **RX 5000 cards (RX 5500 / 5600 / 5700): ground, people and props.** These cards have no mesh shaders, and the game draws much of the world with them, so it was missing. Fireball now runs those programs as a compute pass plus an ordinary draw on such cards. Credits are in LICENSE-NOTICES. Cards with mesh shaders are unchanged; `LARP_MESH_SHADERS=0` forces the new path on any card for testing.
+- **Fireball now says what it turns off on your card.** Some passes are left out on some cards to avoid a driver hang or crash (for example the breakable-glass prepass on AMD, or the projected-decal cut and a mirror prepass on RX 5000). Each is now a warning in the log, a line in the Save report, and a list under **F10 > Advanced > Turned off on this card**, with the switch that keeps it on where there is one. Nothing changes in what is turned off.
+- Two start-up crash fixes: if Windows briefly refuses memory for the card's queues at launch, Fireball asks again for up to 10 seconds instead of starting without a card and closing; and the loading picture now waits for the game to lay out its frame memory (the game stopped itself seconds after start on a GTX 1660 Super).
+- Less CPU spent finding shaders while a screen effect (depth of field, vignette, heat haze, local exposure) is turned off: one of the hottest functions in a tester's RX 7600 profile now searches each shader once with a vectorized search. Same results.
+- Shader and cache impact: the translator's sources changed, so the first start after updating prepares shaders once more.
+
 ## 0.9.0 - RX 5000 cards load the world, AMD 8 GB cards get 0.8 GB of video memory back, FSR frame generation crash fixes, less CPU burned while you play
 
 - **RX 5000 cards (RX 5500 / 5600 / 5700) now load the world.** Those cards can't hand a pixel shader the weights of the triangle it lies in ("barycentrics"), so their drivers refused every effect that reads them. On a tester's RX 5700 XT that was 454 effects, and the streets had no props. Fireball now works those values out in a small extra GPU stage on these cards, and nothing changes on other cards. If an effect is ever still refused, the log says why.
@@ -8,8 +16,8 @@
 - After a run that lost the card (a GPU hang or a freeze of 5+ seconds) with frame generation on, the next start runs once without frame generation and says why. The start after that is as you set it.
 - **AMD 8 GB cards: about 0.8 GB of video memory back.** AMD cards (RX 5000 through RX 9000) now pack the game's render targets as tightly as NVIDIA cards do (an RX 7600 held 1.39 GB for them, a GTX 1660 Super 0.55 GB). That keeps texture detail up and the card out of the long waits that ended in crashes. If a run ever loses the card with it on, the next start uses the old layout by itself, once.
 - **No more rows of red squares on glossy surfaces** (car paint, an RV's sides, shiny shop floors) on cards running out of video memory. When a card was over its memory budget, the reflections' image was squeezed into memory other render targets also wrote to, and their data showed up in it as small red squares. That image now always keeps its own memory (about 70 MB on a 6 GB GTX 1660 Super).
-- Low-end mode (GTX 16 and other cards without full ray tracing), two fixes from AURA: rooms with a sunlit window no longer blow out to white (the window's light could outweigh the room's own walls many times over), and the room-light average now runs on 64 GPU lanes instead of one, removing a small stall every frame.
-- The launcher no longer crashes when a game mod DLL (winmm.dll, dxgi.dll, d3d12.dll, version.dll) is left in its folder; the game and its mods still load them as before. (From VODKA 0.8.1.)
+- Low-end mode (GTX 16 and other cards without full ray tracing), two fixes: rooms with a sunlit window no longer blow out to white (the window's light could outweigh the room's own walls many times over), and the room-light average now runs on 64 GPU lanes instead of one, removing a small stall every frame.
+- The launcher no longer crashes when a game mod DLL (winmm.dll, dxgi.dll, d3d12.dll, version.dll) is left in its folder; the game and its mods still load them as before.
 - Save reports now keep the log line that shows how the game's render memory is laid out on the card.
 - New Graphics setting **Stabilize indoor lighting** (Auto by default): keeps ray-traced light indoors from pumping brighter and darker under lamps on a still view. Auto turns it on while Ray Reconstruction is off, since Ray Reconstruction already steadies that light.
 - With **Performance details** on, the log now also records the card's memory once a second, so a Save report shows exactly when and why texture detail drops.

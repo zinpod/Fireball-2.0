@@ -519,6 +519,14 @@ impl Pending {
         let build = || match &self.base {
             _ if self.shaders.iter().any(|shader| left_out_on_amd(&shader.hash)) => {
                 tracing::info!(pipeline = %self.key, "skipping AMD glass prepass (LARP_AMD_GLASS_PREPASS=1 forces compilation)");
+                crate::turnedoff::note("Breakable glass prepass", "AMD driver hang or crash", Some("LARP_AMD_GLASS_PREPASS=1"));
+                None
+            }
+            _ if records_left_out(&self.shaders).is_some() => {
+                let (why, what, keep) = records_left_out(&self.shaders).unwrap_or_default();
+                crate::meshrecords::refused(why);
+                crate::turnedoff::note(what, "page fault on RX 5000 without mesh shaders", Some(keep));
+                tracing::info!(pipeline = %self.key, "left out: {why}");
                 None
             }
             None => HostPipeline::new(&self.shaders, self.graphics.as_deref(), false),
@@ -3239,6 +3247,52 @@ fn memory_status() -> Option<MemoryStatusEx> {
 /// Installed physical RAM in GiB (rounded down), or `None` if unavailable.
 fn total_ram_gib() -> Option<u64> {
     memory_status().filter(|m| m.ull_total_phys > 0).map(|m| m.ull_total_phys >> 30)
+}
+
+/// Fireball 0.9.1, from gabztoo/LumeGX-RDNA1 (GPL-3.0-or-later): programs
+/// left out on a host that runs mesh programs as records (no mesh shaders:
+/// AMD RDNA 1), each for the device removals it caused on an RX 5700 / 5700
+/// XT there, unless its switch keeps it.
+///
+/// - `CS_ProjDecalCut` (`3e28ebd6128bd351`), which cuts projected decals
+///   against the meshes they lie on: its dispatches read memory the card had
+///   unmapped (a page fault 20 s to 10 minutes into the world, six runs; with
+///   it left out the fault was gone). The decals it cuts are not drawn.
+///   `LARP_DECAL_CUT=1` keeps it.
+/// - A mirror's stencil prepass, `MS_VS_TransformD_PositionOnly`
+///   (`95a773fcf109943d`): its records' compute pass read at addresses no
+///   memory holds (a trailer in the first mission, a bathroom mirror: four
+///   removals). Nothing was seen missing without it. `LARP_MIRROR_PREPASS=1`
+///   keeps it.
+///
+/// Returns the log's reason, the player's name for what goes and the
+/// switch that keeps it.
+fn records_left_out(shaders: &[Arc<Shader>]) -> Option<(&'static str, &'static str, &'static str)> {
+    const DECAL_CUT: &str = "3e28ebd6128bd351";
+    const MIRROR_PREPASS: &str = "95a773fcf109943d";
+    static KEEP: OnceLock<(bool, bool)> = OnceLock::new();
+    if !larp_shader::emit::host_mesh_records() {
+        return None;
+    }
+    let (decal, mirror) = *KEEP.get_or_init(|| {
+        let on = |k: &str| std::env::var(k).is_ok_and(|v| v.trim() == "1");
+        (on("LARP_DECAL_CUT"), on("LARP_MIRROR_PREPASS"))
+    });
+    if !decal && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(DECAL_CUT)) {
+        return Some((
+            "mesh records host: the projected decal cut (its page fault on RDNA 1; LARP_DECAL_CUT=1 keeps it)",
+            "Projected decals cut to meshes (some decals not drawn)",
+            "LARP_DECAL_CUT=1",
+        ));
+    }
+    if !mirror && shaders.iter().any(|s| s.stage == "mesh" && s.hash.eq_ignore_ascii_case(MIRROR_PREPASS)) {
+        return Some((
+            "mesh records host: a mirror's stencil prepass (its page fault on RDNA 1; LARP_MIRROR_PREPASS=1 keeps it)",
+            "Mirror stencil prepass",
+            "LARP_MIRROR_PREPASS=1",
+        ));
+    }
+    None
 }
 
 pub(crate) fn left_out_on_amd(hash: &str) -> bool {

@@ -287,6 +287,11 @@ impl Translated {
 }
 
 impl Shader {
+    /// The title's container (empty for a stage of the layer's own).
+    pub(crate) fn container(&self) -> &[u8] {
+        &self.container
+    }
+
     /// Returns whether this compute shader has a spilled user-data table
     /// (console ray-tracing structure builder), caching the result (#1700).
     pub(crate) fn is_builder_spilled(&self) -> bool {
@@ -714,6 +719,38 @@ fn depth_first(container: &[u8]) -> bool {
     })
 }
 
+/// Fireball 0.9.1: the vertex stage of a mesh pipeline run as records
+/// (`larp_shader::emit::mesh_records_vs`, `host::MeshRecords`), as a
+/// translated shader of its own.
+pub(crate) fn records_vertex_stage(mesh_hash: &str, mut host: larp_shader::emit::HostShader) -> Arc<Shader> {
+    let dxil = Arc::from(std::mem::take(&mut host.dxil));
+    let translated = OnceLock::new();
+    let _ = translated.set(Some(Translated {
+        host,
+        used: Vec::new(),
+        stores: false,
+        stores_by_address: false,
+        stores_images: false,
+        threads: None,
+        replaced: false,
+        dxil: Mutex::new(Some(dxil)),
+        plan: OnceLock::new(),
+    }));
+    Arc::new(Shader {
+        stage: "vertex",
+        // (not a program's hash: nothing is found by it)
+        hash: format!("{mesh_hash}-records"),
+        cull: false,
+        container: Vec::new(),
+        lighting: Default::default(),
+        builder_spilled: OnceLock::new(),
+        translated,
+        compile_started: Default::default(),
+        unreplaced: OnceLock::new(),
+        quad: OnceLock::new(),
+    })
+}
+
 /// The pixel stage of the quad mask variant of a pipeline that has none, for
 /// its first stage `first` (`larp_shader::emit::quad_mask_ps`): it reads
 /// nothing of the title's and stores nothing.
@@ -766,6 +803,22 @@ fn replace(
     host: &mut larp_shader::emit::HostShader,
     without: bool,
 ) -> Result<bool, String> {
+    // Fireball 0.9.1: a mesh program translated as records is a compute
+    // program now; a replacement of the mesh program does not fit it.
+    if stage == "mesh" && host.stage == larp_shader::HwStage::Cs {
+        if without {
+            return Err("it does not translate as records, and a mesh replacement cannot stand in".to_owned());
+        }
+        if crate::shader_replace::has(hash, stage) {
+            tracing::info!(hash, "mesh records host: the mesh replacement for this program is not used");
+            crate::turnedoff::note(
+                "Faster replacement mesh shaders (pedestrians)",
+                "card has no mesh shaders; the game's own program runs instead, same picture",
+                None,
+            );
+        }
+        return Ok(false);
+    }
     let stripped = !without && crate::shader_cache::postfx_strips(container).any();
     if stripped && crate::shader_replace::has(hash, stage) {
         tracing::info!(

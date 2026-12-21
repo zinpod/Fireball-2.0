@@ -8010,6 +8010,11 @@ impl State {
                     unsafe { self.sent.set(list, compute, param, Arg::Uav, gpu) };
                     continue;
                 }
+                if slot == larp_shader::emit::SLOT_MESH_RECORDS {
+                    // Ours: set by the mesh records part, with its place in
+                    // the ring (`State::records_parts`), after the bind.
+                    continue;
+                }
                 if slot == larp_shader::emit::SLOT_FAULTS {
                     // Ours: where shaders note the pages they found empty.
                     if let Some(m) = &memory {
@@ -9574,6 +9579,25 @@ impl State {
         if self.masked_out() {
             return;
         }
+        // Fireball 0.9.1: no mesh shaders on the host (`crate::meshrecords`).
+        if larp_shader::emit::host_mesh_records()
+            && let Some(p) = Self::direct_pipeline(self.pipeline as This, true)
+            && p.records.is_some()
+        {
+            #[cfg(feature = "diagnostics")]
+            self.trace("mesh", x, 0);
+            let ran = self.mesh_records_direct(list, p, x);
+            if ran {
+                inc_drawn();
+            }
+            self.queried(list, ran);
+            if !ran {
+                DROPPED.fetch_add(1, Ordering::Relaxed);
+                #[cfg(feature = "diagnostics")]
+                dropped(self.pipeline);
+            }
+            return;
+        }
         // More than 65,535 groups in a dimension is undefined on the host
         // (D3D12's limit); cut to that, said once.
         let x = if x > 65_535 {
@@ -9614,6 +9638,221 @@ impl State {
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
         }
+    }
+
+    /// Fireball 0.9.1: binds the compute pipeline of mesh records `cs`
+    /// with the title's graphics roots, which its mesh program reads
+    /// (`crate::meshrecords`).
+    fn bind_records_compute(&mut self, list: &HostList, cs: &HostPipeline) -> bool {
+        std::mem::swap(&mut self.graphics, &mut self.compute);
+        self.table_slots.swap(0, 1);
+        let bound = self.bind(list, cs, true);
+        std::mem::swap(&mut self.graphics, &mut self.compute);
+        self.table_slots.swap(0, 1);
+        bound
+    }
+
+    /// Fireball 0.9.1: the records' draws are triangle lists, whatever the
+    /// title's topology ([`Self::records_topology_back`] puts it back).
+    fn records_topology(&mut self, list: &HostList) {
+        const TRIANGLE_LIST: u32 = 4;
+        if self.host_topology != Some(TRIANGLE_LIST) {
+            self.host_topology = Some(TRIANGLE_LIST);
+            // SAFETY: an open list.
+            unsafe { list.list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY(TRIANGLE_LIST as i32)) };
+        }
+    }
+
+    fn records_topology_back(&mut self, list: &HostList) {
+        if self.topology_set && !self.pending_replay {
+            self.apply_topology(list);
+        }
+    }
+
+    /// The variant of mesh records pipeline `p` a draw binds (its quad mask
+    /// variant, [`Self::quad_pipeline`]) and its records.
+    fn records_variant<'p>(&mut self, p: &'p HostPipeline) -> Option<(&'p HostPipeline, &'p crate::pipeline::host::MeshRecords)> {
+        let v = self.quad_pipeline(p);
+        let v = if v.records.is_some() { v } else { p };
+        Some((v, v.records.as_deref()?))
+    }
+
+    /// Fireball 0.9.1: a direct mesh dispatch of `x` groups of mesh records
+    /// pipeline `p`, in parts each the direct region holds (and a dispatch
+    /// runs: 65,535 groups): the part's compute pass, then its draw.
+    fn mesh_records_direct(&mut self, list: &HostList, p: &HostPipeline, x: u32) -> bool {
+        let Some(r) = crate::meshrecords::records() else { return false };
+        let Some((v, rec)) = self.records_variant(p) else { return false };
+        if x == 0 {
+            return true;
+        }
+        let rb = u64::from(rec.record_bytes);
+        let most = (crate::meshrecords::direct_bytes(r) / rb.max(1)).min(65_535) as u32;
+        if most == 0 {
+            once!("mesh records: a record larger than the direct region, the dispatch is dropped");
+            return false;
+        }
+        // A program that does not take the number of its first group runs
+        // 65,535 groups at most (D3D12's limit), as with mesh shaders.
+        let (x, cut) = match rec.cs.group_base {
+            Some(_) => (x, 0),
+            None => (x.min(65_535), x.saturating_sub(65_535)),
+        };
+        if cut != 0 {
+            once!("mesh records: a mesh dispatch over 65,535 groups is cut to 65,535");
+        }
+        if rec.cs.stages.iter().any(|s| {
+            let t = s.translated();
+            t.stores || t.replaced
+        }) {
+            self.rect_indirect_cache = None;
+            list.bump_indirect_epoch();
+        }
+        #[cfg(feature = "diagnostics")]
+        list.note_op(|| self.op_text(format!("mesh {x} (as records)"), false));
+        #[cfg(not(feature = "diagnostics"))]
+        list.note_program(|| self.program_text("mesh"));
+        let mut base = 0;
+        while base < x {
+            let n = (x - base).min(most);
+            let Some(at) = list.records_place(r, u64::from(n) * rb) else { return false };
+            if !self.bind_records_compute(list, &rec.cs) {
+                return false;
+            }
+            let records = r.gpu + at;
+            list.note_gpu_work();
+            // SAFETY: an open list with the records' compute pipeline bound;
+            // the parameters are its own; the records' buffer lives for the
+            // process and the list holds it.
+            unsafe {
+                if let Some((param, dword)) = rec.cs.group_base
+                    && base != 0
+                {
+                    list.list.SetComputeRoot32BitConstant(param, base, dword);
+                }
+                list.list.SetComputeRootUnorderedAccessView(rec.cs_param, records);
+                list.list.Dispatch(n, 1, 1);
+            }
+            if let Some((param, _)) = rec.cs.group_base {
+                self.sent.forget(true, param);
+            }
+            self.sent.forget(true, rec.cs_param);
+            crate::meshrecords::written(list, r);
+            if !self.prepare_with(
+                list,
+                v,
+                false,
+                #[cfg(feature = "diagnostics")]
+                PrepPath::Direct,
+            ) {
+                return false;
+            }
+            self.records_topology(list);
+            // SAFETY: an open list with the records' draw bound and the
+            // parameter its own.
+            unsafe {
+                list.list.SetGraphicsRootUnorderedAccessView(rec.draw_param, records);
+                list.list.DrawInstanced(rec.corners, n, 0, 0);
+            }
+            self.sent.forget(false, rec.draw_param);
+            base += n;
+        }
+        self.records_topology_back(list);
+        crate::meshrecords::direct(cut);
+        true
+    }
+
+    /// Fireball 0.9.1: an indirect execution of mesh dispatches of mesh
+    /// records pipeline `p`: our pass turns the title's records into
+    /// commands, then the compute passes run, then the draws.
+    #[allow(clippy::too_many_arguments)]
+    fn mesh_records_indirect(
+        &mut self,
+        list: &HostList,
+        p: &HostPipeline,
+        (stride, max): (u32, u32),
+        args: &Arc<crate::shadow::Shadow>,
+        counter: Option<(&Arc<crate::shadow::Shadow>, u64)>,
+        (arguments, len, offset): (u64, u64, u64),
+    ) -> bool {
+        let Some(r) = crate::meshrecords::records() else { return false };
+        let Some((v, rec)) = self.records_variant(p) else { return false };
+        if max == 0 {
+            return true;
+        }
+        let n = max.min(crate::meshrecords::MOST_RECORDS);
+        if n < max {
+            once!("mesh records: an indirect mesh execution of more than 16,384 records runs its first 16,384");
+        }
+        args.refresh(list, arguments, len, Ask::sized(Who::Indirect, len));
+        if let Some((s, at)) = &counter {
+            s.refresh(list, *at, 4, Ask::sized(Who::Indirect, 4));
+        }
+        let (Some(cs_sig), Some(draw_sig)) = (
+            crate::meshrecords::signature(&rec.cs.root, rec.cs_param, false),
+            crate::meshrecords::signature(&v.root, rec.draw_param, true),
+        ) else {
+            crate::meshrecords::indirect(true);
+            return false;
+        };
+        let count = counter.as_ref().map(|(s, at)| (&s.buffer, s.offset(*at)));
+        let commands = crate::meshrecords::indirect_commands(
+            list,
+            r,
+            (&args.buffer, offset),
+            count,
+            (stride, n),
+            (rec.record_bytes, rec.corners),
+        );
+        // (The pass bound its own compute pipeline and root signature.)
+        self.host_compute_lost();
+        let Some(c) = commands else {
+            once!("mesh records: an indirect mesh execution could not be recorded, dropped");
+            crate::meshrecords::indirect(true);
+            return false;
+        };
+        if rec.cs.stages.iter().any(|s| {
+            let t = s.translated();
+            t.stores || t.replaced
+        }) {
+            self.rect_indirect_cache = None;
+            list.bump_indirect_epoch();
+        }
+        if !self.bind_records_compute(list, &rec.cs) {
+            crate::meshrecords::indirect(true);
+            return false;
+        }
+        #[cfg(feature = "diagnostics")]
+        list.note_op(|| self.op_text(format!("indirect mesh max {max} at {arguments:#x} (as records)"), false));
+        #[cfg(not(feature = "diagnostics"))]
+        list.note_program(|| self.program_text("indirect"));
+        list.note_gpu_work();
+        // SAFETY: an open list with the records' compute pipeline bound; the
+        // signature is of its root signature; the commands are in the list's
+        // scratch buffer.
+        unsafe { list.list.ExecuteIndirect(&cs_sig, n, &c.buffer, c.dispatches, &c.buffer, c.count) };
+        if let Some((param, _)) = rec.cs.group_base {
+            self.sent.forget(true, param);
+        }
+        self.sent.forget(true, rec.cs_param);
+        crate::meshrecords::written(list, r);
+        if !self.prepare_with(
+            list,
+            v,
+            false,
+            #[cfg(feature = "diagnostics")]
+            PrepPath::Indirect,
+        ) {
+            crate::meshrecords::indirect(true);
+            return false;
+        }
+        self.records_topology(list);
+        // SAFETY: as above, for the records' draw.
+        unsafe { list.list.ExecuteIndirect(&draw_sig, n, &c.buffer, c.draws, &c.buffer, c.count) };
+        self.sent.forget(false, rec.draw_param);
+        self.records_topology_back(list);
+        crate::meshrecords::indirect(false);
+        true
     }
 
     fn roots_ref(&self, compute: bool) -> &Vec<Root> {
@@ -13641,6 +13880,10 @@ impl State {
         if !crate::indirect::aligned_offsets(offset, counter.as_ref().map(|(s, at)| s.offset(*at))) {
             setup_failed("unaligned host argument or count offset");
             return false;
+        }
+        // Fireball 0.9.1: no mesh shaders on the host (`crate::meshrecords`).
+        if kind == MESH && p.records.is_some() {
+            return self.mesh_records_indirect(list, p, (stride, max), args, counter, (arguments, len, offset));
         }
         // A dispatch by a program that takes the number of its first group,
         // which may have more groups than the host runs in one dimension:

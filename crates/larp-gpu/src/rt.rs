@@ -2684,6 +2684,12 @@ fn dropped_unbuilt(hash: &str, title: u64, why: &str) {
             "host ray tracing: a dispatch over structures nothing has built is dropped (LARP_DROP_UNBUILT_RT=0 runs it)"
         );
     }
+    drop(said);
+    crate::turnedoff::note(
+        "Ray tracing passes over scenes not yet built (skipped that frame)",
+        "Radeon hang tracing an unbuilt scene",
+        Some("LARP_DROP_UNBUILT_RT=0"),
+    );
 }
 
 // ---- the prebuilt structures' buffers ----

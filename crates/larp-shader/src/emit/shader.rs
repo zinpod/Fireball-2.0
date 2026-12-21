@@ -314,6 +314,9 @@ pub(crate) mod flags {
     /// ForceEarlyDepthStencil (no `SFI0` bit).
     pub const EARLY_DEPTH: u64 = 1 << 3;
     pub const STENCIL_REF: u64 = 1 << 11;
+    /// A UAV in a stage other than compute and pixel (Fireball 0.9.1: the
+    /// mesh records' vertex shader, `super::mesh_records`).
+    pub const UAVS_EVERY_STAGE: u64 = 1 << 16;
     pub const TYPED_UAV_LOADS: u64 = 1 << 13;
     pub const UAVS_64: u64 = 1 << 15;
     pub const WAVE_OPS: u64 = 1 << 19;
@@ -912,6 +915,20 @@ impl Shader {
     ) -> V {
         // Decide before lane scalarization so the descriptor index survives on every lane.
         let nonuniform = nonuniform::for_index(index, nonuniform);
+        // Fireball 0.9.1 (RDNA 1, `super::lower::ps_nonuniform_first_lane`):
+        // a marked index read from the first lane, unmarked.
+        let (index, nonuniform) = if nonuniform
+            && self.pixel
+            && !matches!(index, V::Const(_))
+            && !super::lower::in_lane_pairs()
+            && super::lower::ps_nonuniform_first_lane()
+        {
+            self.flags |= flags::WAVE_OPS;
+            let i32t = self.t.i32;
+            (self.op(block, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[index]), false)
+        } else {
+            (index, nonuniform)
+        };
         let index = if self.pixel
             && !nonuniform
             && !matches!(index, V::Const(_))
@@ -1582,6 +1599,9 @@ impl Shader {
         }
         if self.flags & flags::STENCIL_REF != 0 {
             features |= 0x200;
+        }
+        if self.flags & flags::UAVS_EVERY_STAGE != 0 {
+            features |= 0x4;
         }
         if self.flags & flags::TYPED_UAV_LOADS != 0 {
             features |= 0x800;

@@ -2792,7 +2792,7 @@ fn checked_device(
     // SAFETY: a hardware adapter and feature buffers of the indicated sizes.
     unsafe {
         let mut device: Option<ID3D12Device> = None;
-        D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, &mut device)
+        asked_again("device", MEMORY_WAIT, || D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, &mut device))
             .inspect_err(|error| tracing::warn!(%error, "host device: D3D12CreateDevice failed"))?;
         let device = device.ok_or_else(windows::core::Error::empty)?;
         let mut sm = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };
@@ -2991,6 +2991,40 @@ fn adapter_filter_rejects_software_and_accepts_both_hardware_vendors() {
     assert!(!hardware_adapter(&desc));
 }
 
+/// The longest the host device's set-up waits for memory the system refused.
+const MEMORY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Fireball 0.9.1, adapted from AURA (nogueiraaaabb/aura 9e62925,
+/// GPL-3.0-or-later): `make`, asked again for up to `most` while it is
+/// refused for lack of memory. An RTX 2060 had a command queue refused
+/// (0x8007000E) at the start and the run went on without a card; the next
+/// start, 18 s later, had every queue. Any other error returns at once.
+fn asked_again<T>(
+    what: &str,
+    most: std::time::Duration,
+    mut make: impl FnMut() -> windows::core::Result<T>,
+) -> windows::core::Result<T> {
+    let start = std::time::Instant::now();
+    let mut refused = 0u32;
+    loop {
+        match make() {
+            Err(e) if e.code() == windows::Win32::Foundation::E_OUTOFMEMORY && start.elapsed() < most => {
+                if refused == 0 {
+                    tracing::warn!(what, error = %e, "host device: refused for lack of memory, asked again");
+                }
+                refused += 1;
+                std::thread::sleep(std::time::Duration::from_millis(250).min(most));
+            }
+            made => {
+                if refused != 0 {
+                    tracing::info!(what, refused, made = made.is_ok(), "host device: asked again");
+                }
+                return made;
+            }
+        }
+    }
+}
+
 fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
     // Before the device: vkd3d-proton reads its options when it is made.
     crate::pipeline::prepare_host();
@@ -3081,7 +3115,13 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             .is_ok()
             && o3.BarycentricsSupported.as_bool()
             && std::env::var("LARP_BARYCENTRICS").map_or(true, |v| v.trim() != "0");
-        let policy = crate::vendor::init(desc.VendorId, desc.DeviceId, name, wave, barycentrics, || umd);
+        // Fireball 0.9.1: likewise, without mesh shaders (MeshShaderTier
+        // not supported: RDNA 1) mesh programs run as records
+        // (`crate::meshrecords`); `LARP_MESH_SHADERS=0` takes that path on
+        // any card.
+        let mesh_shaders = mesh_shader_support(&device).unwrap_or(false)
+            && std::env::var("LARP_MESH_SHADERS").map_or(true, |v| v.trim() != "0");
+        let policy = crate::vendor::init(desc.VendorId, desc.DeviceId, name, wave, barycentrics, mesh_shaders, || umd);
         let (driver_umd, release) = driver_labels(desc.VendorId, umd);
         if usage == HostUse::Gameplay && umd.is_some_and(|v| v != 0) {
             let version = release.as_ref().map_or_else(|| driver_umd.clone(), |v| format!("{driver_umd} (NVIDIA {v})"));
@@ -3118,22 +3158,21 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
-        let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-            Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
-            ..Default::default()
-        })?;
-        let compute: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-            Type: crate::queues::compute_type(),
-            ..Default::default()
-        })?;
-        let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-        let compute_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-        let copy_queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-            Type: D3D12_COMMAND_LIST_TYPE_COPY,
-            ..Default::default()
-        })?;
-        let copy_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-        let tiles_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+        // Fireball 0.9.1, from AURA 9e62925: a queue or fence refused for
+        // lack of memory at the start is asked for again ([`asked_again`]).
+        let queue_of = |what, kind| {
+            let desc = D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() };
+            asked_again(what, MEMORY_WAIT, || device.CreateCommandQueue::<ID3D12CommandQueue>(&desc))
+        };
+        let a_fence =
+            || asked_again("fence", MEMORY_WAIT, || device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE));
+        let queue = queue_of("graphics queue", D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+        let compute = queue_of("compute queue", crate::queues::compute_type())?;
+        let fence = a_fence()?;
+        let compute_fence = a_fence()?;
+        let copy_queue = queue_of("copy queue", D3D12_COMMAND_LIST_TYPE_COPY)?;
+        let copy_fence = a_fence()?;
+        let tiles_fence = a_fence()?;
         let event = CreateEventW(None, false, false, None)?;
         let rtv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         let dsv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
@@ -6944,6 +6983,10 @@ struct Deferred {
     /// The bytes of the indirect scratch buffer the clamps of this
     /// recording wrote, from its start ([`HostList::indirect_slot`]).
     indirect_used: u64,
+    /// Fireball 0.9.1: the bytes of the mesh records ring this recording
+    /// took since its last wait for the ring ([`HostList::records_place`]);
+    /// none before its first.
+    records_used: Option<crate::meshrecords::Use>,
     /// Buffer objects (`crate::bufobj`) the list used while a write lock
     /// on them was open, each once: their bytes go up at its submission.
     open_uses: Vec<std::sync::Arc<crate::bufobj::Object>>,
@@ -7060,6 +7103,7 @@ impl Deferred {
             readback_backs,
             budget_zeroed,
             indirect_used,
+            records_used,
             open_uses,
             at_close,
             #[cfg(feature = "diagnostics")]
@@ -7088,6 +7132,7 @@ impl Deferred {
         readback_backs.reuse();
         *budget_zeroed = false;
         *indirect_used = 0;
+        *records_used = None;
         open_uses.reuse();
         at_close.reuse();
         #[cfg(feature = "diagnostics")]
@@ -10236,6 +10281,14 @@ impl Host {
         static MESH: OnceLock<bool> = OnceLock::new();
         *MESH.get_or_init(|| {
             let mesh = mesh_shader_support(&self.device).unwrap_or(false);
+            if larp_shader::emit::host_mesh_records() {
+                tracing::info!(
+                    supported = mesh,
+                    "host device: mesh shaders: mesh programs run as records, a compute pass and a draw of \
+                     the layer's (LARP_MESH_SHADERS=0 asks for it on any card)"
+                );
+                return false;
+            }
             tracing::info!(supported = mesh, "host device: mesh shaders");
             mesh
         })
@@ -16637,6 +16690,40 @@ impl HostList {
         if slot.as_ref()?.1 > keep_max { slot.take() } else { None }
     }
 
+    /// Fireball 0.9.1: a place of `bytes` in the mesh records' direct
+    /// region for a part of a direct mesh dispatch (`crate::meshrecords`).
+    pub(crate) fn records_place(&self, r: &crate::meshrecords::Records, bytes: u64) -> Option<u64> {
+        if bytes == 0 || bytes > crate::meshrecords::direct_bytes(r) {
+            return None;
+        }
+        self.records_take(r, Some(bytes)).map(|(at, _)| at)
+    }
+
+    /// Fireball 0.9.1: an indirect mesh execution's turn in the mesh
+    /// records' generation; whether the card's cursor starts over.
+    pub(crate) fn records_indirect(&self, r: &crate::meshrecords::Records) -> Option<bool> {
+        self.records_take(r, None).map(|(_, reset)| reset)
+    }
+
+    /// The part's turn in the list's generation of the mesh records, a new
+    /// one begun (with its wait) where the list has none or it is full.
+    fn records_take(&self, r: &crate::meshrecords::Records, direct: Option<u64>) -> Option<(u64, bool)> {
+        let room = crate::meshrecords::direct_bytes(r);
+        let used = self.deferred().records_used;
+        let mut u = used.unwrap_or_default();
+        let taken = match used.and_then(|_| u.take(room, direct)) {
+            Some(t) => t,
+            None => {
+                crate::meshrecords::reuse(self, r);
+                u = crate::meshrecords::Use { reset: true, ..Default::default() };
+                u.take(room, direct)?
+            }
+        };
+        self.deferred().records_used = Some(u);
+        self.keep(&r.buffer);
+        Some(taken)
+    }
+
     /// A place of `size` bytes in the list's indirect scratch buffer
     /// ([`HostList::indirect_scratch`]) that no earlier clamp of this
     /// recording wrote: from where the last one's ended, in a bigger buffer
@@ -18727,6 +18814,8 @@ impl Meter {
             );
             crate::cardzones::report();
             crate::rt::proxy_report(); // low-end mode only: the ray tracing proxies' counts
+            crate::meshrecords::log_report(); // hosts without mesh shaders only
+            crate::turnedoff::log_report(); // what this card runs without, if anything
             if let Some(report) = ON_EVERY_REPORT.get() {
                 report();
             }
@@ -23198,5 +23287,34 @@ mod removal_report_tests {
         assert_eq!(plane_range(partial, shape), Some(partial));
         assert_eq!(plane_range(crate::barriers::WHOLE, shape), Some([0, 4, 0, 3, 0, 2]));
         assert_eq!(plane_range([3, 2, 0, 1, 0, 1], shape), None);
+    }
+}
+
+#[cfg(test)]
+mod asked_again_tests {
+    use super::asked_again;
+    use std::time::Duration;
+    use windows::Win32::Foundation::{E_FAIL, E_OUTOFMEMORY};
+
+    #[test]
+    fn a_refusal_for_lack_of_memory_is_asked_again() {
+        let mut asks = 0;
+        let made = asked_again("test", Duration::from_secs(10), || {
+            asks += 1;
+            if asks < 3 { Err(E_OUTOFMEMORY.into()) } else { Ok(asks) }
+        });
+        assert_eq!(made.unwrap(), 3);
+    }
+
+    #[test]
+    fn it_gives_up_in_time_and_at_once_on_any_other_error() {
+        let refused = asked_again("test", Duration::from_millis(5), || Err::<(), _>(E_OUTOFMEMORY.into()));
+        assert_eq!(refused.unwrap_err().code(), E_OUTOFMEMORY);
+        let mut asks = 0;
+        let failed = asked_again("test", Duration::from_secs(10), || {
+            asks += 1;
+            Err::<(), _>(E_FAIL.into())
+        });
+        assert_eq!((failed.unwrap_err().code(), asks), (E_FAIL, 1));
     }
 }

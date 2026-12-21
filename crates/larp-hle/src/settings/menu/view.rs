@@ -15,6 +15,10 @@ pub(super) fn refresh(s: &mut State, now: Instant, mut dirty: bool) {
         let frame_gen = larp_gpu::dlssfg::live();
         dirty |= frame_gen != s.menu.frame_gen;
         s.menu.frame_gen = frame_gen;
+        // Counts only change the list's names when something new is noted.
+        let turned_off = larp_gpu::turnedoff::list();
+        dirty |= turned_off.len() != s.menu.turned_off.len();
+        s.menu.turned_off = turned_off;
         s.menu.sampled = Some(now);
     }
     if !dirty && generation == s.menu.limiter_seen {
@@ -55,6 +59,25 @@ pub(super) fn build(s: &mut State) -> SettingsView {
         for item in entries {
             rows.push(Row::Setting(setting(s, item)));
             items.push(Some(item));
+        }
+    }
+    // Fireball 0.9.1: what this card runs without, on the Advanced page,
+    // shown only (no item: not selectable). The log says why.
+    if Tab::ALL[page] == Tab::Advanced && !s.menu.turned_off.is_empty() {
+        rows.push(Row::Heading {
+            title: "Turned off on this card".into(),
+            note: Some("To avoid a crash or a missing feature. Save report lists why.".into()),
+            major: true,
+        });
+        items.push(None);
+        for t in &s.menu.turned_off {
+            rows.push(Row::Setting(Setting {
+                label: t.what.into(),
+                control: Control::Fixed("Off".into()),
+                changed: false,
+                tag: Some(Tag { text: t.why.into(), warn: true }),
+            }));
+            items.push(None);
         }
     }
 

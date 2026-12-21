@@ -1249,6 +1249,20 @@ fn try_layout(
     if tiled && policy_host.tiled_alias_by_default {
         TILED_BY_DEFAULT.store(true, Relaxed);
     }
+    // Fireball 0.9.1: say when the tight layout was meant but not used.
+    if fall_back {
+        crate::turnedoff::note(
+            "Tight render memory layout (about 0.8 GB more video memory used)",
+            "the last run lost the card with it on; back on at the next start",
+            None,
+        );
+    } else if policy_host.tiled_alias_allowed && !tiled {
+        crate::turnedoff::note(
+            "Tight render memory layout (about 0.8 GB more video memory used)",
+            "card lacks the heap or tiled resource tier it needs",
+            None,
+        );
+    }
     let mut ones: Vec<One> = Vec::new();
     let mut by_page: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
     // Each member's pages, in address order, each once.

@@ -1629,6 +1629,13 @@ struct Lower<'a> {
     mesh_shape: super::meshexact::Shape,
     mesh_call: Option<usize>,
     mesh_writes: Vec<usize>,
+    /// Fireball 0.9.1: a mesh program lowered as a compute program that
+    /// writes its outputs into records ([`set_host_mesh_records`]): their
+    /// layout, or why there is none.
+    records: Option<Result<super::mesh_records::MeshRecordLayout, Why>>,
+    /// With `records`: the first byte of the group's record (made in the
+    /// entry block).
+    record_base: Option<V>,
     /// `LARP_F16_NATIVE` active: the 16-bit float narrowings emitted ([`Self::f16_bits`]).
     f16_sites: super::f16native::Sites,
     /// Whether this shader explicitly classifies NaN/Inf (`v_cmp*_class_f32/f16`),
@@ -3244,6 +3251,28 @@ pub fn heap_first_lane_enabled() -> bool {
     amd_switch("LARP_HEAP_FIRST_LANE")
 }
 
+/// Fireball 0.9.1, from gabztoo/LumeGX-RDNA1 (GPL-3.0-or-later,
+/// `docs/rx5700xt-records-hang.md` there): in a pixel shader, a descriptor
+/// index with the non-uniform mark is read from the wave's first lane and
+/// loses the mark ([`super::shader::Shader::heap_handle`]), so AMD's compiler
+/// makes no waterfall loop of its own for it. On an RX 5700 XT those loops
+/// hung the GPU (`DXGI_ERROR_DEVICE_HUNG`) seconds to minutes into the world,
+/// mostly in draws of mesh records; with this a 22-minute run drew peds and
+/// vehicles without a hang. The cost: lanes whose index differs from the
+/// first lane's use the first lane's view (a wave holds pixels of one draw).
+///
+/// On by default on an AMD host without mesh shaders (RDNA 1: RX 5000);
+/// `LARP_PS_NONUNIFORM_FIRST_LANE=0|1` overrides. Keyed only when on.
+pub fn ps_nonuniform_first_lane() -> bool {
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| match std::env::var("LARP_PS_NONUNIFORM_FIRST_LANE").ok().as_deref().map(str::trim) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    });
+    asked.unwrap_or_else(|| host_is_amd() && host_mesh_records())
+}
+
 /// Tells the translator that the host GPU is NVIDIA (enables opt-in bit-exact NVIDIA
 /// float forms ported from longroad 630bdb4 / VIctory-RTX 7ef45ba4 / foxhound).
 pub fn set_host_nvidia(on: bool) {
@@ -3342,6 +3371,22 @@ pub fn set_host_barycentrics(supported: bool) {
 /// Whether pixel shaders are translated for a host without barycentrics.
 pub fn host_no_barycentrics() -> bool {
     HOST_NO_BARYCENTRICS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static HOST_MESH_RECORDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Fireball 0.9.1: whether mesh programs are translated as compute programs
+/// that write their outputs into records (`super::mesh_records`), for a host
+/// without mesh shaders (`D3D12_OPTIONS7.MeshShaderTier` not supported: RDNA
+/// 1). Every other program translates as before.
+pub fn set_host_mesh_records(on: bool) {
+    HOST_MESH_RECORDS.store(on, std::sync::atomic::Ordering::Relaxed);
+    super::key::settings_changed();
+}
+
+/// Whether mesh programs are translated as records ([`set_host_mesh_records`]).
+pub fn host_mesh_records() -> bool {
+    HOST_MESH_RECORDS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The pixel shader input that stands in for `SV_Barycentrics` without host
@@ -4346,6 +4391,16 @@ impl<'a> Lower<'a> {
             mesh_shape: Default::default(),
             mesh_call: None,
             mesh_writes: Vec::new(),
+            records: match &x.native.io {
+                StageIo::Ms(ms) if host_mesh_records() => Some(super::mesh_records::MeshRecordLayout::new(
+                    &x.outputs,
+                    &x.prims,
+                    ms.max_vertices,
+                    ms.max_primitives,
+                )),
+                _ => None,
+            },
+            record_base: None,
             f16_sites: Default::default(),
             has_class_check,
         }
@@ -5022,6 +5077,9 @@ impl<'a> Lower<'a> {
             let entry = self.s.entry;
             self.s.kill_by_quad_mask(entry, position, mask);
         }
+        if let Some(Err(why)) = &self.records {
+            return Err(unsupported(0, why));
+        }
         if let Some(mesh) = self.s.mesh {
             self.mesh_prologue(mesh).map_err(|w| unsupported(0, w))?;
             self.block[order[0]] = Some(self.cur);
@@ -5181,6 +5239,13 @@ impl<'a> Lower<'a> {
                 .filter(|inst| matches!(inst.name(), "ds_add_rtn_u32" | "ds_sub_rtn_u32"))
                 .count()
                 >= 2;
+        if self.records.is_some() {
+            // Lowered as the mesh program it is; written out as the compute
+            // program it is now, whose outputs went into its records.
+            self.s.mesh = None;
+            self.s.outputs.clear();
+            self.s.prims.clear();
+        }
         let user_data = self.user_reads.values().copied().collect();
         self.s.samplers = self.samplers.len() as u32;
         let root_cbvs: Vec<u8> = self.s.root_cbvs.iter().map(|r| r.0).collect();
@@ -5362,9 +5427,16 @@ impl<'a> Lower<'a> {
             }
             Input::GroupInfo => return Val::Missing("the thread-group info SGPR"),
             Input::MeshGroup => {
-                let Val::I32(g) = self.compute_id("groupId.i32", 94, 0) else {
+                let Val::I32(mut g) = self.compute_id("groupId.i32", 94, 0) else {
                     unreachable!()
                 };
+                if self.records.is_some() {
+                    // As records a dispatch runs in parts, each its own
+                    // place in the records' buffer: the console's group is
+                    // the part's first plus the host's.
+                    let base = self.host_word(RootType::Other(super::shader::USER_GROUP_BASE), 0, 0);
+                    g = self.s.m.bin(self.s.entry, Bin::Add, g, base);
+                }
                 let n = self.s.m.i32(self.x.mesh_stride);
                 return Val::I32(self.s.m.bin(self.s.entry, Bin::Mul, g, n));
             }
@@ -8272,6 +8344,7 @@ impl<'a> Lower<'a> {
         // never reached: they come down to the lane count when the outputs
         // do not fit.
         use super::container::{MESH_OUTPUT_LIMIT, mesh_output_bytes};
+        let records = self.records.is_some();
         let (outputs, prims) = (&self.s.outputs, &self.s.prims);
         let fits = |m: super::shader::Mesh| {
             mesh_output_bytes(outputs, prims, m.max_vertices, m.max_primitives) <= MESH_OUTPUT_LIMIT
@@ -8282,10 +8355,12 @@ impl<'a> Lower<'a> {
         // beyond the thread count are already culled by emit_indices.
         // Preserve the original limits for exact-count plans and reporting.
         static BOUNDS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let tight = self.mesh_mode == MeshExact::Off && threads != 0
+        // (With records the outputs go to memory: no 32 KiB limit, and the
+        // record keeps the declared maxima the host's layout reads.)
+        let tight = !records && self.mesh_mode == MeshExact::Off && threads != 0
             && self.s.threads == Some([threads, 1, 1])
             && *BOUNDS.get_or_init(|| env_switch_on("LARP_MESH_THREAD_BOUNDS"));
-        if tight || !fits(mesh) {
+        if !records && (tight || !fits(mesh)) {
             mesh.max_vertices = mesh.max_vertices.min(threads);
             mesh.max_primitives = mesh.max_primitives.min(threads);
             if !fits(mesh) {
@@ -8309,13 +8384,11 @@ impl<'a> Lower<'a> {
             return Ok(());
         }
         let e = self.s.entry;
-        let void = self.s.t.void;
         let (v, p) = (
             self.s.m.i32(mesh.max_vertices),
             self.s.m.i32(mesh.max_primitives),
         );
-        self.s
-            .op(e, "setMeshOutputCounts", Attr::NoUnwind, void, 168, &[v, p]);
+        self.mesh_counts_out(e, v, p);
         self.mesh_counted(e);
         self.mesh_pre_cull(mesh, p, false);
         if self.mesh_mode.counts() && self.mesh_plan.is_none() {
@@ -8330,7 +8403,6 @@ impl<'a> Lower<'a> {
     /// program's own count).
     fn mesh_pre_cull(&mut self, mesh: super::shader::Mesh, p: V, always: bool) {
         let threads = self.s.threads.expect("mesh")[0];
-        let void = self.s.t.void;
         let flat = self.mesh_thread();
         let z = self.s.m.i32(0);
         // Every primitive of the declared count starts culled, also those
@@ -8349,17 +8421,100 @@ impl<'a> Lower<'a> {
             let guard = (always || (pass + 1) * threads > mesh.max_primitives)
                 .then(|| self.s.m.cmp(self.cur, pred::IULT, index, p));
             let at = self.begin_guarded(guard);
-            self.s.op(
-                self.cur,
-                "emitIndices",
-                Attr::NoUnwind,
-                void,
-                169,
-                &[index, z, z, z],
-            );
+            let c = self.cur;
+            self.mesh_indices_out(c, index, [z, z, z]);
             self.mesh_wrote(2);
             self.end_guarded(at, &[]);
         }
+    }
+
+    /// Mesh: the group's output counts (`SetMeshOutputCounts`), or with
+    /// records the record's first two dwords.
+    pub(super) fn mesh_counts_out(&mut self, block: usize, v: V, p: V) {
+        if self.records.is_some() {
+            let at = self.s.m.i32(0);
+            self.record_store(block, at, &[v, p]);
+            return;
+        }
+        let void = self.s.t.void;
+        self.s.op(block, "setMeshOutputCounts", Attr::NoUnwind, void, 168, &[v, p]);
+    }
+
+    /// Mesh: primitive `prim`'s vertex indices (`EmitIndices`), or with
+    /// records its dword of them, ten bits each.
+    fn mesh_indices_out(&mut self, block: usize, prim: V, indices: [V; 3]) {
+        if self.records.is_none() {
+            let void = self.s.t.void;
+            self.s.op(block, "emitIndices", Attr::NoUnwind, void, 169, &[prim, indices[0], indices[1], indices[2]]);
+            return;
+        }
+        let Some(Ok(layout)) = &self.records else { unreachable!("records without a layout") };
+        let first = self.s.m.i32(layout.indices_at());
+        let bits = super::mesh_records::MeshRecordLayout::index_bits();
+        let mut packed = indices[0];
+        for (k, &i) in indices.iter().enumerate().skip(1) {
+            let by = self.s.m.i32(bits * k as u32);
+            let shifted = self.s.m.bin(block, Bin::Shl, i, by);
+            packed = self.s.m.bin(block, Bin::Or, packed, shifted);
+        }
+        let at = self.s.m.bin(block, Bin::Add, first, prim);
+        self.record_store(block, at, &[packed]);
+    }
+
+    /// Mesh with records: component `col` of output `id` (per-primitive with
+    /// `primitive`) of vertex or primitive `index`, the value's bits `x`, at
+    /// its place in the record (component-major, so that neighbouring
+    /// threads store side by side).
+    fn mesh_output_out(&mut self, block: usize, primitive: bool, id: usize, col: u8, x: V, index: V) -> Result<(), Why> {
+        let Some(Ok(layout)) = &self.records else {
+            return Err("mesh records: no layout");
+        };
+        let el = if primitive { &self.s.prims[id] } else { &self.s.outputs[id] };
+        let row = el.row.ok_or("mesh records: an output without a register")?;
+        let component = super::mesh_records::MeshRecordLayout::component(row, el.col + col);
+        if component >= layout.stride(primitive) {
+            return Err("mesh records: an output past its signature's rows");
+        }
+        let (first, count) = layout.plane(primitive);
+        let plane = self.s.m.i32(first + component * count);
+        let at = self.s.m.bin(block, Bin::Add, plane, index);
+        self.record_store(block, at, &[x]);
+        Ok(())
+    }
+
+    /// Mesh with records: stores `values` from dword `dword` of the group's
+    /// record on.
+    fn record_store(&mut self, block: usize, dword: V, values: &[V]) {
+        let base = match self.record_base {
+            Some(b) => b,
+            None => {
+                let Some(Ok(layout)) = &self.records else { unreachable!("records without a layout") };
+                let bytes = layout.record_bytes();
+                let Val::I32(group) = self.compute_id("groupId.i32", 94, 0) else { unreachable!() };
+                let bytes = self.s.m.i32(bytes);
+                let entry = self.s.entry;
+                let b = self.s.m.bin(entry, Bin::Mul, group, bytes);
+                self.record_base = Some(b);
+                b
+            }
+        };
+        let handle = self.s.root_uav_handle(super::mesh_records::SLOT_MESH_RECORDS);
+        let four = self.s.m.i32(4);
+        let offset = self.s.m.bin(block, Bin::Mul, dword, four);
+        let at = self.s.m.bin(block, Bin::Add, base, offset);
+        let undef = self.s.m.undef(self.s.t.i32);
+        let mut words = [undef; 4];
+        words[..values.len()].copy_from_slice(values);
+        let (mask, align) = (self.s.m.i8((1u8 << values.len()) - 1), self.s.m.i32(4));
+        let void = self.s.t.void;
+        self.s.op(
+            block,
+            "rawBufferStore.i32",
+            Attr::NoUnwind,
+            void,
+            140,
+            &[handle, at, undef, words[0], words[1], words[2], words[3], mask, align],
+        );
     }
 
     /// Mesh: the thread's index in the group, which is its vertex and
@@ -18256,6 +18411,14 @@ impl<'a> Lower<'a> {
             }
             let el = &mut elements(self, primitive)[id];
             el.usage |= 1 << col;
+            if mesh && self.records.is_some() {
+                // The value's bits into the record (`super::mesh_records`).
+                let (c, index) = (self.cur, self.mesh_thread());
+                self.mesh_output_out(c, primitive, id, col, x, index)?;
+                self.mesh_wrote(u8::from(primitive));
+                continue;
+            }
+            let el = &elements(self, primitive)[id];
             let (suffix, x) = match el.comp {
                 9 if half.is_some() => (".f32", self.as_float(x)),
                 9 => {
@@ -18361,13 +18524,11 @@ impl<'a> Lower<'a> {
         // count is culled (live), or counted (verify).
         let culled = self.mesh_check_primitive(flat, culled, indices);
         let c = self.cur;
-        let mut args = vec![flat];
-        for i in indices {
-            args.push(self.s.m.select(c, culled, z, i));
+        let mut kept = [z; 3];
+        for (k, i) in indices.into_iter().enumerate() {
+            kept[k] = self.s.m.select(c, culled, z, i);
         }
-        let void = self.s.t.void;
-        self.s
-            .op(c, "emitIndices", Attr::NoUnwind, void, 169, &args);
+        self.mesh_indices_out(c, flat, kept);
         self.mesh_wrote(2);
         self.end_guarded(at, &[]);
         Ok(())

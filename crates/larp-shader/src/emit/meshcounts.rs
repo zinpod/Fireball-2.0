@@ -71,10 +71,9 @@ impl Lower<'_> {
             self.mesh_plan = None;
             self.mesh_class = Some("count value missing");
             if self.mesh_mode == MeshExact::Live {
-                let void = self.s.t.void;
                 let (v, p) = (self.s.m.i32(mesh.max_vertices), self.s.m.i32(mesh.max_primitives));
                 let c = self.cur;
-                self.s.op(c, "setMeshOutputCounts", Attr::NoUnwind, void, 168, &[v, p]);
+                self.mesh_counts_out(c, v, p);
                 self.mesh_counted(c);
                 self.mesh_pre_cull(mesh, p, false);
             } else if self.mesh_mode.counts() {
@@ -91,8 +90,7 @@ impl Lower<'_> {
         self.mesh_counts = Some((v, p));
         match self.mesh_mode {
             MeshExact::Live => {
-                let void = self.s.t.void;
-                self.s.op(c, "setMeshOutputCounts", Attr::NoUnwind, void, 168, &[v, p]);
+                self.mesh_counts_out(c, v, p);
                 self.mesh_counted(c);
                 // the culls of the primitives below the count, before any lane exports its own
                 self.mesh_pre_cull(mesh, p, true);

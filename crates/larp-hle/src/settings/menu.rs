@@ -112,6 +112,9 @@ pub(super) struct Menu {
     stats: (Option<f32>, Option<Vram>),
     /// How each frame generator stands, sampled with `stats`.
     frame_gen: larp_gpu::dlssfg::Live,
+    /// Fireball 0.9.1: what the layer turned off on this card
+    /// (`larp_gpu::turnedoff`), sampled with `stats`.
+    turned_off: Vec<larp_gpu::turnedoff::TurnedOff>,
 }
 
 impl Menu {

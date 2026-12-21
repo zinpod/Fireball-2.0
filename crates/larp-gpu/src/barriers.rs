@@ -1487,6 +1487,32 @@ pub(crate) fn clamp_after(list: &HostList, dst: &ID3D12Resource) {
     record_buffers(list, &[barrier]);
 }
 
+/// Fireball 0.9.1, mesh records (`crate::meshrecords`): `written` — a part's
+/// compute pass wrote its records before its draw's vertex shading reads them
+/// (and the next pass of ours its cursor);
+/// else the ring's places are used again — the earlier draws' reads and
+/// compute passes' writes of the buffer before the next compute pass writes.
+pub(crate) fn records(list: &HostList, buffer: &ID3D12Resource, written: bool) {
+    #[cfg(feature = "diagnostics")]
+    list.note_op(|| format!("wait (ours, mesh records): {}", if written { "written" } else { "used again" }));
+    list.note_gpu_barrier_work();
+    // (After a write, compute shading waits too: the next indirect
+    // execution's pass reads the cursor this one's pass wrote.)
+    let sync = if written {
+        [SYNC_COMPUTE_SHADING, SYNC_VERTEX_SHADING | SYNC_COMPUTE_SHADING]
+    } else {
+        [SYNC_VERTEX_SHADING | SYNC_COMPUTE_SHADING, SYNC_COMPUTE_SHADING]
+    };
+    let barrier = Buffer {
+        sync,
+        access: [ACCESS_UNORDERED_ACCESS, ACCESS_UNORDERED_ACCESS],
+        resource: buffer.as_raw(),
+        offset: 0,
+        size: u64::MAX,
+    };
+    record_buffers(list, &[barrier]);
+}
+
 fn record_buffers(list: &HostList, barriers: &[Buffer]) {
     let group = D3D12_BARRIER_GROUP {
         Type: D3D12_BARRIER_TYPE_BUFFER,

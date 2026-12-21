@@ -513,34 +513,50 @@ pub(super) fn apply(native: &mut NativeProgram) {
     }
 }
 
+/// Which effects' program names `container` carries, as far as `asked`
+/// needs them.
+struct Names {
+    composite: bool,
+    grid: bool,
+    dof: bool,
+    heat_haze: bool,
+}
+
+const GRID: &[u8] = b"ComputeLuminanceBilateralGrid";
+
+fn names(container: &[u8], asked: Strips) -> Names {
+    let has_name = |name: &[u8]| memchr::memmem::find(container, name).is_some();
+    let small = container.len() <= 16_384;
+    let composite = small && has_name(b"Composite");
+    let grid = asked.gradient && container.len() <= 65_536 && has_name(GRID);
+    // (the names of the programs that work out a circle of confusion;
+    // "Composite" among them, already looked for)
+    const DOF: [&[u8]; 4] = [b"CoC", b"DOF", b"TileDownsample", b"Downsample8x8"];
+    let dof = asked.dof && small && (composite || DOF.iter().any(|n| has_name(n)));
+    let heat_haze = asked.heat_haze && small && has_name(b"HeatHaze");
+    Names { composite, grid, dof, heat_haze }
+}
+
+#[cfg(test)]
+fn new_name_tests(container: &[u8], asked: Strips) -> bool {
+    let n = names(container, asked);
+    asked.any() && (n.composite || n.grid || n.dof || n.heat_haze)
+}
+
 /// Which of `asked` change something in the program of `container`: the
 /// composite's, or for the gradient also the local-exposure grid's compute
 /// program that carries a copy of it.
 pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
-    const GRID: &[u8] = b"ComputeLuminanceBilateralGrid";
     let none = Strips::default();
-    // (cheap tests first: this is asked of every shader while an effect is left out)
-    let composite = container.len() <= 16_384 && container.windows(9).any(|w| w == b"Composite");
-    let grid = asked.gradient
-        && container.len() <= 65_536
-        && container.windows(GRID.len()).any(|w| w == GRID);
-    // (the names of the programs that work out a circle of confusion)
-    const DOF: [&[u8]; 5] = [
-        b"CoC",
-        b"DOF",
-        b"Composite",
-        b"TileDownsample",
-        b"Downsample8x8",
-    ];
-    let dof = asked.dof
-        && container.len() <= 16_384
-        && DOF
-            .iter()
-            .any(|n| container.windows(n.len()).any(|w| w == *n));
-    let heat_haze = asked.heat_haze
-        && container.len() <= 16_384
-        && container.windows(8).any(|w| w == b"HeatHaze");
-    if !asked.any() || !composite && !grid && !dof && !heat_haze {
+    if !asked.any() {
+        return none;
+    }
+    // (cheap tests first: this is asked of every shader while an effect is
+    // left out). Fireball 0.9.1: searched with `memchr::memmem` (SIMD), each
+    // name once, where the old byte-by-byte `windows` scans were among the
+    // hottest code of a tester's whole run (RX 7600 profile, 0.8.6).
+    let Names { composite, grid, dof, heat_haze } = names(container, asked);
+    if !composite && !grid && !dof && !heat_haze {
         return none;
     }
     let Ok(c) = Container::parse(container) else {
@@ -570,6 +586,57 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fireball 0.9.1: the name tests before `memmem`, byte by byte, for
+    /// [`name_tests_match_the_old_scans`].
+    fn old_name_tests(container: &[u8], asked: Strips) -> bool {
+        const GRID: &[u8] = b"ComputeLuminanceBilateralGrid";
+        let composite = container.len() <= 16_384 && container.windows(9).any(|w| w == b"Composite");
+        let grid = asked.gradient && container.len() <= 65_536 && container.windows(GRID.len()).any(|w| w == GRID);
+        const DOF: [&[u8]; 5] = [b"CoC", b"DOF", b"Composite", b"TileDownsample", b"Downsample8x8"];
+        let dof = asked.dof
+            && container.len() <= 16_384
+            && DOF.iter().any(|n| container.windows(n.len()).any(|w| w == *n));
+        let heat_haze = asked.heat_haze && container.len() <= 16_384 && container.windows(8).any(|w| w == b"HeatHaze");
+        asked.any() && (composite || grid || dof || heat_haze)
+    }
+
+    /// Every container that passed the old name tests still reaches the
+    /// parse, and none that failed them does (the parse then answers the
+    /// same way for both: none of these parse).
+    #[test]
+    fn name_tests_match_the_old_scans() {
+        let names: [&[u8]; 8] = [
+            b"Composite", b"ComputeLuminanceBilateralGrid", b"CoC", b"DOF", b"TileDownsample", b"Downsample8x8",
+            b"HeatHaze", b"Nothing",
+        ];
+        let sizes = [0usize, 64, 16_384, 16_385, 65_536, 65_537];
+        let mut checked = 0;
+        for name in names {
+            for size in sizes {
+                let mut container = vec![b'x'; size];
+                if size >= name.len() {
+                    let at = size - name.len();
+                    container[at..].copy_from_slice(name);
+                }
+                for bits in 0u8..16 {
+                    let asked = Strips {
+                        vignette: bits & 1 != 0,
+                        gradient: bits & 2 != 0,
+                        dof: bits & 4 != 0,
+                        heat_haze: bits & 8 != 0,
+                    };
+                    let old = old_name_tests(&container, asked);
+                    // Neither parses: a passed test also ends in `none`, so
+                    // compare the tests themselves through a probe.
+                    let new = new_name_tests(&container, asked);
+                    assert_eq!(old, new, "{:?} size {size} asked {asked:?}", std::str::from_utf8(name));
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 8 * 6 * 16);
+    }
 
     // Hand-written programs of the shapes looked for.
     const ENDPGM: u32 = 0xbf81_0000;
