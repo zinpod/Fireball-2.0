@@ -8,8 +8,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use larp_shader::emit::{ROOT_CBV_SPACE, SAMPLER_SPACE, USER_DATA_SPACE};
 use larp_shader::emit::host::PipelineDesc;
@@ -21,6 +21,8 @@ use windows::core::{Interface, PCSTR};
 use super::{Shader, Translated};
 use crate::host::host;
 
+pub(crate) use super::make::{QuadVariant, quad_variant};
+
 #[path = "compiler_guard.rs"]
 pub(crate) mod compiler_guard;
 
@@ -30,6 +32,9 @@ pub(crate) struct GraphicsState {
     blend: D3D12_BLEND_DESC,
     sample_mask: u32,
     rasterizer: D3D12_RASTERIZER_DESC,
+    /// The depth bias as the title gave it, and whether its depth has 16 bits ([`d16_bias`]).
+    title_bias: i32,
+    d16: bool,
     depth: D3D12_DEPTH_STENCIL_DESC,
     depth_bounds: bool,
     /// Input elements, their names pointing into `names`.
@@ -74,6 +79,8 @@ impl Default for GraphicsState {
                 DepthClipEnable: true.into(),
                 ..Default::default()
             },
+            title_bias: 0,
+            d16: false,
             depth: D3D12_DEPTH_STENCIL_DESC {
                 DepthEnable: true.into(),
                 DepthWriteMask: D3D12_DEPTH_WRITE_MASK_ALL,
@@ -193,7 +200,30 @@ fn host_blend(blend: &D3D12_BLEND_DESC, targets: &D3D12_RT_FORMAT_ARRAY) -> D3D1
     host
 }
 
+/// The title's 16-bit depth with stencil, hosted as D24_UNORM_S8_UINT
+/// (`crate::resource::pc_format`).
+const D16_S8: u32 = 118;
+
+/// One step of the title's 16-bit depth bias is 256 steps of the host's 24-bit depth
+/// (larp-more-better). `LARP_D16_BIAS=0` hands it over unscaled.
+fn d16_bias(bias: i32) -> i32 {
+    bias.saturating_mul(256)
+}
+
+fn d16_bias_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(std::env::var("LARP_D16_BIAS").ok().as_deref().map(str::trim), Some("0" | "off"))
+    })
+}
+
 impl GraphicsState {
+    /// A stream may give the rasterizer or the depth format first.
+    fn scale_bias(&mut self) {
+        self.rasterizer.DepthBias =
+            if self.d16 && d16_bias_on() { d16_bias(self.title_bias) } else { self.title_bias };
+    }
+
     /// Fireball 0.9.1: the state of the draw that reads a mesh pipeline's
     /// records ([`MeshRecords`]): this one's, with no vertex input and a
     /// triangle list.
@@ -202,6 +232,8 @@ impl GraphicsState {
             blend: self.blend,
             sample_mask: self.sample_mask,
             rasterizer: self.rasterizer,
+            title_bias: self.title_bias,
+            d16: self.d16,
             depth: self.depth,
             depth_bounds: self.depth_bounds,
             inputs: Vec::new(),
@@ -230,7 +262,11 @@ impl GraphicsState {
             match kind {
                 8 => self.blend = data.cast::<D3D12_BLEND_DESC>().read_unaligned(),
                 9 => self.sample_mask = data.cast::<u32>().read_unaligned(),
-                10 => self.rasterizer = data.cast::<D3D12_RASTERIZER_DESC>().read_unaligned(),
+                10 => {
+                    self.rasterizer = data.cast::<D3D12_RASTERIZER_DESC>().read_unaligned();
+                    self.title_bias = self.rasterizer.DepthBias;
+                    self.scale_bias();
+                }
                 11 => {
                     self.depth = data.cast::<D3D12_DEPTH_STENCIL_DESC>().read_unaligned();
                     self.depth_bounds = false;
@@ -293,6 +329,8 @@ impl GraphicsState {
                 16 => {
                     let f = data.cast::<u32>().read_unaligned();
                     self.depth_format = DXGI_FORMAT(crate::resource::pc_format(f) as i32);
+                    self.d16 = f == D16_S8;
+                    self.scale_bias();
                 }
                 17 => self.samples = data.cast::<DXGI_SAMPLE_DESC>().read_unaligned(),
                 _ => return false,
@@ -927,6 +965,76 @@ impl BindTrace {
     }
 }
 
+/// Serializes the first `SetPipelineState` of each host PSO across threads
+/// (#2624, #911).
+///
+/// With deferred lists several translation threads can bind the same new PSO
+/// at the same moment. On NVIDIA drivers (seen on 621.24 and 621.47, RTX 3080
+/// to RTX 5050) two such first binds have faulted together on one driver
+/// object: `nvwgf2umx.dll` reads `0x444` from a null pointer, or the driver
+/// fast-fails (0xC0000409) a moment later. D3D12 allows the overlap; the
+/// driver presumably finishes per-PSO work on its first bind and does not
+/// guard that against a second thread. One thread now binds first while the
+/// others for that PSO wait; every later bind skips the lock after a single
+/// acquire load. The locks are striped by PSO address so first
+/// binds of different PSOs mostly still run in parallel.
+/// `LARP_PSO_FIRST_BIND_LOCK=0` turns this off.
+#[derive(Default)]
+pub(crate) struct FirstBind(AtomicBool);
+
+/// Lock stripes for [`FirstBind`]: a power of two.
+const FIRST_BIND_STRIPES: usize = 64;
+
+static FIRST_BIND_LOCKS: [Mutex<()>; FIRST_BIND_STRIPES] =
+    [const { Mutex::new(()) }; FIRST_BIND_STRIPES];
+
+fn first_bind_lock_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| parse_first_bind_lock(std::env::var("LARP_PSO_FIRST_BIND_LOCK").ok().as_deref()))
+}
+
+/// On unless the variable is `0`, `off`, `false` or `no`.
+fn parse_first_bind_lock(raw: Option<&str>) -> bool {
+    !raw.map(str::trim).is_some_and(|v| {
+        ["0", "off", "false", "no"].iter().any(|off| v.eq_ignore_ascii_case(off))
+    })
+}
+
+/// The stripe for the object at `key`: its low bits are alignment, so mix
+/// the address before taking the stripe.
+fn first_bind_stripe(key: usize) -> usize {
+    let mixed = (key as u64 >> 4).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (mixed >> 58) as usize & (FIRST_BIND_STRIPES - 1)
+}
+
+impl FirstBind {
+    /// Runs `bind` for the object at `key`: under its stripe's lock until a
+    /// first bind of it has returned, then without any lock.
+    pub(crate) fn run<R>(&self, key: usize, bind: impl FnOnce() -> R) -> R {
+        // Acquire: whatever the finished first bind did happens before ours.
+        if self.0.load(std::sync::atomic::Ordering::Acquire) || !first_bind_lock_enabled() {
+            return bind();
+        }
+        self.run_locked(key, bind)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn run_locked<R>(&self, key: usize, bind: impl FnOnce() -> R) -> R {
+        // `SetPipelineState` returns nothing and does not call back into the
+        // layer, so a poisoned stripe guards nothing broken.
+        let _held = FIRST_BIND_LOCKS[first_bind_stripe(key)].lock().unwrap_or_else(|e| e.into_inner());
+        let result = bind();
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+        result
+    }
+
+    #[cfg(test)]
+    fn done(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
 /// Device objects and binding locations produced by the root/PSO builder.
 pub(crate) struct BuiltPipeline {
     pub(crate) bind_trace: Option<Box<BindTrace>>,
@@ -996,6 +1104,8 @@ pub(crate) struct MeshRecords {
 /// data volatility depending on the other stage.
 pub(crate) struct HostPipeline {
     built: BuiltPipeline,
+    /// Whether any thread has finished binding the PSO yet ([`FirstBind`]).
+    pub(crate) first_bind: FirstBind,
     pub(crate) static_data_params: u64,
     pub(crate) rtas_params: u64,
 }
@@ -1266,7 +1376,7 @@ impl HostPipeline {
             });
         }
         let (static_data_params, rtas_params) = derive_static_param_masks(&built.stages);
-        Some(HostPipeline { built, static_data_params, rtas_params })
+        Some(HostPipeline { built, first_bind: FirstBind::default(), static_data_params, rtas_params })
     }
 }
 
@@ -2985,6 +3095,54 @@ mod tests {
     }
 
     #[test]
+    fn first_bind_lock_is_on_unless_turned_off() {
+        for raw in [None, Some(""), Some("1"), Some("on"), Some(" yes ")] {
+            assert!(parse_first_bind_lock(raw), "{raw:?}");
+        }
+        for raw in [Some("0"), Some(" off\r"), Some("FALSE"), Some("No")] {
+            assert!(!parse_first_bind_lock(raw), "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn first_bind_stripes_spread_aligned_addresses() {
+        let used: std::collections::HashSet<usize> =
+            (0..256usize).map(|i| first_bind_stripe(0x1_2340_0000 + i * 0x100)).collect();
+        assert!(used.iter().all(|&s| s < FIRST_BIND_STRIPES));
+        assert!(used.len() > FIRST_BIND_STRIPES / 2, "{} stripes used", used.len());
+    }
+
+    #[test]
+    fn first_binds_of_one_pso_never_overlap_and_later_binds_skip_the_lock() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let first = FirstBind::default();
+        let inside = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        let key = 0x7ff0_1234_5670;
+        let bind = || {
+            let now = inside.fetch_add(1, SeqCst) + 1;
+            most.fetch_max(now, SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            inside.fetch_sub(1, SeqCst);
+        };
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    first.run(key, bind);
+                });
+            }
+        });
+        assert!(first.done());
+        assert_eq!(most.load(SeqCst), 1, "first binds overlapped");
+        // Once a bind has finished, others run side by side, even while the
+        // stripe is held (here by this thread).
+        let _held = FIRST_BIND_LOCKS[first_bind_stripe(key)].lock().unwrap();
+        assert_eq!(first.run(key, || 7), 7);
+    }
+
+    #[test]
     fn pso_bind_trace_requires_a_positive_microsecond_threshold() {
         for raw in [None, Some(""), Some("  "), Some("0"), Some("-1"), Some("1.5"), Some("18446744073709551616")] {
             assert!(BindTrace::with_threshold(String::new(), parse_bind_trace_us(raw)).is_none(), "{raw:?}");
@@ -3246,6 +3404,51 @@ mod tests {
         // Fullscreen lighting / post-process / UI with DepthEnable=false -> sync.
         g.depth.DepthEnable = false.into();
         assert!(!g.is_depth_tested_geometry());
+    }
+
+    #[test]
+    fn a_16_bit_depth_bias_counts_24_bit_steps() {
+        assert_eq!(d16_bias(0), 0);
+        assert_eq!(d16_bias(2), 512);
+        assert_eq!(d16_bias(-4), -1024);
+        assert_eq!(d16_bias(i32::MAX), i32::MAX);
+        assert_eq!(d16_bias(i32::MIN), i32::MIN);
+    }
+
+    #[test]
+    fn d16_bias_uses_the_title_format_in_either_stream_order() {
+        #[repr(C)]
+        struct Raster {
+            kind: u32,
+            desc: D3D12_RASTERIZER_DESC,
+        }
+        let raster = Raster {
+            kind: 10,
+            desc: D3D12_RASTERIZER_DESC {
+                DepthBias: -4,
+                DepthBiasClamp: 0.5,
+                SlopeScaledDepthBias: 1.5,
+                ..Default::default()
+            },
+        };
+        assert_eq!(std::mem::offset_of!(Raster, desc), 4);
+        let d16 = [16, D16_S8];
+        let d24 = [16, 45]; // The title's native D24_UNORM_S8_UINT.
+        let subobjects = [(10, std::ptr::from_ref(&raster).cast()), (16, d16.as_ptr().cast())];
+        for order in [subobjects, [subobjects[1], subobjects[0]]] {
+            let mut g = GraphicsState::default();
+            for (kind, data) in order {
+                assert!(unsafe { g.read(kind, data) });
+            }
+            assert_eq!(g.depth_format, DXGI_FORMAT_D24_UNORM_S8_UINT);
+            let host = &g.rasterizer;
+            assert_eq!(host.DepthBias, if d16_bias_on() { -1024 } else { -4 });
+            assert_eq!(host.DepthBiasClamp, 0.5);
+            assert_eq!(host.SlopeScaledDepthBias, 1.5);
+            assert!(unsafe { g.read(16, d24.as_ptr().cast()) });
+            assert_eq!(g.depth_format, DXGI_FORMAT_D24_UNORM_S8_UINT);
+            assert_eq!(g.rasterizer.DepthBias, -4);
+        }
     }
 
     fn push_input(g: &mut GraphicsState, name: &str, index: u32, format: DXGI_FORMAT, slot: u32, offset: u32) {

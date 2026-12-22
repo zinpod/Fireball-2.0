@@ -1462,5 +1462,16 @@ export default {
   "Safe settings: frame generation off": "Güvenli ayarlar: kare oluşturma kapalı",
   "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "RTX 20 ve 30 serisi kartlarda DLSS kare oluşturma kilit açıcı üzerinden çalışır ve takılabilir. FSR kare oluşturma genellikle daha akıcıdır.",
   "Use FSR": "FSR kullan",
-  "Frame generation: FSR": "Kare oluşturma: FSR"
+  "Frame generation: FSR": "Kare oluşturma: FSR",
+  "Clear loading cache": "Yükleme önbelleğini temizle",
+  "Rebuild shaders": "Shader’ları yeniden oluştur",
+  "There is nothing to clear.": "Temizlenecek bir şey yok.",
+  "This frees {0} GB.": "Bu işlem {0} GB yer açar.",
+  "Use this only for broken or missing graphics. Every shader must be prepared again, and the game stutters until that is done.": "Yalnızca bozuk veya eksik grafikler için kullanın. Tüm shader’ların yeniden hazırlanması gerekir ve bu bitene kadar oyun takılır.",
+  "The game fills this cache again as you play, so the first loads can take longer. It does not change the frame rate.": "Oyun siz oynadıkça bu önbelleği yeniden doldurur, bu yüzden ilk yüklemeler daha uzun sürebilir. Kare hızını değiştirmez.",
+  "Shader cache cleared. Prepare shaders before you play.": "Shader önbelleği temizlendi. Oynamadan önce shader’ları hazırlayın.",
+  "Loading cache cleared.": "Yükleme önbelleği temizlendi.",
+  "Some cache files are in use. Close the game and try again.": "Bazı önbellek dosyaları kullanımda. Oyunu kapatıp yeniden deneyin.",
+  "Smooth frame pacing": "Düzenli kare aralığı",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "Oyun kare hızı sınırının altında çalışırken kareler arasındaki süreyi eşit tutar. Giriş gecikmesini biraz artırabilir.",
 } satisfies Record<string, string>

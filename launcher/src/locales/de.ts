@@ -1462,5 +1462,16 @@ export default {
   "Safe settings: frame generation off": "Sichere Einstellungen: Frame-Generierung aus",
   "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "Auf Karten der RTX-20- und -30-Serie läuft die DLSS-Frame-Generierung über den Unlocker und kann ruckeln. Die FSR-Frame-Generierung läuft meist flüssiger.",
   "Use FSR": "FSR verwenden",
-  "Frame generation: FSR": "Frame-Generierung: FSR"
+  "Frame generation: FSR": "Frame-Generierung: FSR",
+  "Clear loading cache": "Lade-Cache leeren",
+  "Rebuild shaders": "Shader neu erstellen",
+  "There is nothing to clear.": "Es gibt nichts zu leeren.",
+  "This frees {0} GB.": "Das gibt {0} GB frei.",
+  "Use this only for broken or missing graphics. Every shader must be prepared again, and the game stutters until that is done.": "Nur bei fehlerhafter oder fehlender Grafik verwenden. Alle Shader müssen neu vorbereitet werden, bis dahin ruckelt das Spiel.",
+  "The game fills this cache again as you play, so the first loads can take longer. It does not change the frame rate.": "Das Spiel füllt diesen Cache beim Spielen wieder, daher können die ersten Ladevorgänge länger dauern. Die Bildrate ändert sich nicht.",
+  "Shader cache cleared. Prepare shaders before you play.": "Shader-Cache geleert. Bereite die Shader vor dem Spielen vor.",
+  "Loading cache cleared.": "Lade-Cache geleert.",
+  "Some cache files are in use. Close the game and try again.": "Einige Cache-Dateien werden verwendet. Schließe das Spiel und versuche es erneut.",
+  "Smooth frame pacing": "Gleichmäßige Bildausgabe",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "Verteilt Bilder gleichmäßig, wenn das Spiel unter dem Bildratenlimit läuft. Kann die Eingabeverzögerung leicht erhöhen.",
 } satisfies Record<string, string>

@@ -657,6 +657,92 @@ fn open_cache(path: PathBuf) -> Reply<()> {
     })())
 }
 
+/// What a cache button clears, by the folder names the runtime keeps in its cache.
+fn cache_folders(kind: &str) -> Result<&'static [&'static str]> {
+    match kind {
+        "loading" => Ok(&["dstorage"]),
+        "shaders" => Ok(&["shaders", "pipelines"]),
+        _ => anyhow::bail!("Unknown cache"),
+    }
+}
+
+/// Bytes in files under `dir`. Links are counted as nothing and not followed.
+fn folder_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else { return 0 };
+    entries.flatten().map(|entry| match entry.file_type() {
+        Ok(kind) if kind.is_dir() => folder_bytes(&entry.path()),
+        Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |m| m.len()),
+        _ => 0,
+    }).sum()
+}
+
+fn cache_bytes(cache: &Path, kind: &str) -> Result<u64> {
+    ensure!(cache.is_absolute(), "The cache folder does not exist yet. Prepare shaders first.");
+    Ok(cache_folders(kind)?.iter().map(|name| folder_bytes(&cache.join(name))).sum())
+}
+
+/// Empties the folders of `kind`, which stay, and leaves everything else in the cache alone.
+fn empty_cache(cache: &Path, kind: &str) -> Result<()> {
+    ensure!(cache.is_absolute(), "The cache folder does not exist yet. Prepare shaders first.");
+    for name in cache_folders(kind)? {
+        let dir = cache.join(name);
+        if !dir.is_dir() {
+            continue;
+        }
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            // A link's type is a link's: only the link goes, never what it names.
+            if entry.file_type()?.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) }
+                .context("Some cache files are in use. Close the game and try again.")?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn cache_size(path: PathBuf, kind: String) -> Reply<u64> {
+    async_runtime::spawn_blocking(move || reply(cache_bytes(&path, &kind)))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn clear_cache(state: State<'_, Launcher>, path: PathBuf, kind: String) -> Reply<()> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        let (_operation, _settings) =
+            begin_operation(&state, "Another installation or update is already in progress")?;
+        if state.runner.busy() {
+            return Err("An operation is already running".into());
+        }
+        reply(empty_cache(&path, &kind))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[test]
+fn clearing_a_cache_empties_only_its_own_folders() {
+    let temp = tempfile::tempdir().unwrap();
+    let cache = temp.path();
+    for file in ["dstorage/a/data.bin", "shaders/ab/x.dxil", "pipelines/lib.bin", "images/title.exe", "mine.txt"] {
+        let file = cache.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, [0; 10]).unwrap();
+    }
+    assert_eq!(cache_bytes(cache, "loading").unwrap(), 10);
+    assert_eq!(cache_bytes(cache, "shaders").unwrap(), 20);
+    empty_cache(cache, "loading").unwrap();
+    assert!(cache.join("dstorage").is_dir() && !cache.join("dstorage/a").exists());
+    assert!(cache.join("shaders/ab/x.dxil").is_file());
+    empty_cache(cache, "shaders").unwrap();
+    assert_eq!(cache_bytes(cache, "shaders").unwrap(), 0);
+    assert!(cache.join("images/title.exe").is_file() && cache.join("mine.txt").is_file());
+    // Missing folders are empty already; other names and relative paths are refused.
+    empty_cache(&cache.join("missing"), "shaders").unwrap();
+    assert!(!cache.join("missing").exists());
+    assert!(empty_cache(cache, "images").is_err() && empty_cache(cache, "..").is_err());
+    assert!(empty_cache(Path::new("."), "shaders").is_err());
+}
+
 #[test]
 fn open_cache_rejects_missing_or_relative_paths_without_creating_them() {
     let temp = tempfile::tempdir().unwrap();
@@ -764,6 +850,8 @@ fn main() {
             install_update,
             open_logs,
             open_cache,
+            cache_size,
+            clear_cache,
             list_mods,
             check_mods_dir,
             toggle_mod,

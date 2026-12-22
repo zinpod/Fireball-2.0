@@ -53,6 +53,15 @@ pub(crate) struct Code {
 /// The table.
 pub(crate) const CODE: &[Code] = include!("by_hash/code.rs");
 
+/// More of the same, for low-end mode alone ([`crate::soft_rt_miss`]).
+pub(crate) const LOWEND_CODE: &[Code] = include!("by_hash/lowend_code.rs");
+
+fn lowend_rules(len: usize, fnv: u64, on: bool) -> impl Iterator<Item = &'static Code> {
+    LOWEND_CODE
+        .iter()
+        .filter(move |r| on && r.len == len && r.fnv == fnv)
+}
+
 /// The replacement of CS_DefragHeap_ComputeRelocations' scan (0xcc..0x5dc), for the two builds
 /// of the program in [`CODE`]: see the comment of the first.
 const DEFRAG_SCAN: &[u32] = include!("by_hash/defrag_scan.rs");
@@ -143,6 +152,7 @@ pub(super) fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
 fn code_rules_for(len: usize, fnv: u64) -> impl Iterator<Item = &'static Code> {
     code_rules_with(len, fnv, sun_tile_pack)
         .chain(water_tap_rules(len, fnv, water_taps_enabled))
+        .chain(lowend_rules(len, fnv, crate::soft_rt_miss()))
 }
 
 fn code_rules_with(

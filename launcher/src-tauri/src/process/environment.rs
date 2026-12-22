@@ -102,6 +102,12 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_SOFT_RT",
     "LARP_SOFT_RT_MISS",
     "LARP_DYN_LOD",
+    "LARP_SOFT_RT_VOXELS",
+    "LARP_SOFT_RT_PRIMARY_GATHER_NEUTRAL",
+    "LARP_AMBIENT_SPECULAR",
+    "LARP_AMBIENT_SPECULAR_FILL",
+    "LARP_AMBIENT_CHROMA_SCRUB",
+    "LARP_AMBIENT_SKY",
     "LARP_INDOOR_STABILIZE",
 ];
 
@@ -390,7 +396,9 @@ pub(super) fn build(
         .env("LARP_RT", "hardware")
         .env("LARP_ULTRAWIDE", if launch.ultrawide { "1" } else { "0" });
     // Low-end mode (ported from AURA): software ray walks that miss, the lighting stand-ins and
-    // dynamic detail distance. Set for shader preparation too, so its cache matches Play's.
+    // dynamic detail distance; the shadow walks march the scene's voxel grid, and the light
+    // stand-in also fills reflections and the open sky and drops stray colour. Set for shader
+    // preparation too, so its cache matches Play's.
     // (Tests do not read this machine's card, so their commands are the same on any PC.)
     #[cfg(not(test))]
     let card = || crate::hardware::detect().gpu;
@@ -401,7 +409,13 @@ pub(super) fn build(
         child
             .env("LARP_SOFT_RT", "1")
             .env("LARP_SOFT_RT_MISS", "1")
-            .env("LARP_DYN_LOD", "15,19,0.5,0.75");
+            .env("LARP_DYN_LOD", "15,19,0.5,0.75")
+            .env("LARP_SOFT_RT_VOXELS", "1")
+            .env("LARP_SOFT_RT_PRIMARY_GATHER_NEUTRAL", "1")
+            .env("LARP_AMBIENT_SPECULAR", "1")
+            .env("LARP_AMBIENT_SPECULAR_FILL", "1")
+            .env("LARP_AMBIENT_CHROMA_SCRUB", "1")
+            .env("LARP_AMBIENT_SKY", "1.0");
     }
     // Optional mods never block shader preparation or Play. A missing
     // custom folder is reported in Mods and can be cleared there.

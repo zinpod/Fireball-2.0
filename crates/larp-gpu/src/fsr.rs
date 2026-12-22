@@ -296,8 +296,47 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
         "FSR: the title's upscaler context made"
     );
     *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = running;
+    less_ghosting(api, &mut context);
     let upscaler = Upscaler { handle: context, gap: false };
     (Context { runtime: Some(Arc::new(Runtime { context: Mutex::new(upscaler) })) }, ffx::OK)
+}
+
+/// `ffxConfigureDescUpscaleKeyValue`: a float key's value by `ptr`.
+#[repr(C)]
+struct KeyValue {
+    header: Header,
+    key: u64,
+    u64: u64,
+    ptr: *mut c_void,
+}
+
+/// `FfxApiConfigureUpscaleKey` (FSR 3.1.4 on): the title's reactive mask times this, and how
+/// strongly a change of shading takes history away.
+const REACTIVENESS_SCALE: u64 = 1;
+const SHADING_CHANGE_SCALE: u64 = 2;
+
+/// AURA: a smoke-like dark aura round figures, railings and trees before what changes from frame
+/// to frame (water, a street passing behind), with FSR and XeSS and not with the title's own
+/// TAAU (GitHub issue #81): the history kept the silhouette over the moving background. Both
+/// twice FSR's own; a runtime without the keys says no and keeps its own.
+///
+/// Fireball: in low-end mode, or with `LARP_FSR_LESS_GHOSTING=1`; `0` keeps FSR's own there too.
+fn less_ghosting(api: &ffx::Api, context: &mut ffx::Context) {
+    let asked = std::env::var("LARP_FSR_LESS_GHOSTING").ok();
+    let on = match asked.as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => larp_shader::soft_rt_miss(),
+    };
+    if !on {
+        return;
+    }
+    for (key, mut value) in [(REACTIVENESS_SCALE, 2.0f32), (SHADING_CHANGE_SCALE, 2.0)] {
+        let d = KeyValue { header: Header::new(ffx::CONFIGURE_UPSCALE_KEYVALUE), key, u64: 0, ptr: (&raw mut value).cast() };
+        // SAFETY: the runtime's call on its live context, with our description and value alive for it.
+        let result = unsafe { (api.configure)(context, &d.header) };
+        tracing::info!(key, value, result, "FSR: less ghosting at silhouettes (0: taken)");
+    }
 }
 
 /// `ffxQuery` on an FSR context: the jitter phase count, jitter offset and
@@ -415,10 +454,13 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                     let mut d = title;
                     d.header.next = std::ptr::null_mut();
                     d.command_list = list.list.as_raw();
+                    // AURA: lone bright pixels out of the colour FSR reads (`crate::firefly`).
+                    let firefly = host[0].as_ref().and_then(|color| crate::firefly::before(list, state, color));
                     for (i, resource) in d.resources.iter_mut().enumerate() {
-                        *resource = match host[i] {
-                            Some(h) => ffx::resource(h, stated[i]),
-                            None => ffx::Resource::NONE,
+                        *resource = match (i, &firefly, host[i]) {
+                            (0, Some((copy, _)), _) => ffx::resource(copy, ffx::STATE_COMPUTE_READ),
+                            (_, _, Some(h)) => ffx::resource(h, stated[i]),
+                            _ => ffx::Resource::NONE,
                         };
                     }
                     let output = d.resources[OUTPUT].resource;
@@ -442,6 +484,9 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                         unsafe { (api.dispatch)(handle, &d.header) }
                     });
                     drop(context);
+                    if let Some((_, back)) = firefly {
+                        crate::barriers::record_textures(&list.list, &[back]);
+                    }
                     // Write the real UAV before with_dispatch_resources restores its layout.
                     if result.0 == ffx::OK && let Some((src, strength, mode)) = external {
                         crate::sharpen::record_from(list, state, &src, output, hdr, strength, mode);

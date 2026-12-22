@@ -44,7 +44,11 @@ mod passes;
 pub mod pager;
 pub mod pieces;
 // Fireball low-end mode, from AURA (nogueiraaaabb/aura) and Darner, GPL-3.0.
+#[allow(dead_code, reason = "its live choices have no menu rows here yet")]
 mod ambient;
+#[allow(dead_code, reason = "marks are made by a key that is not bound here")]
+mod lighttrace;
+mod firefly;
 mod mirror;
 mod program_text;
 mod rtproxy;
@@ -95,6 +99,7 @@ mod finals;
 pub mod cardzones;
 mod fillclose;
 mod formatviews;
+mod hairtables;
 mod halves;
 mod host;
 mod indirect;

@@ -511,6 +511,14 @@ pub fn running() -> Option<Generator> {
     Generator::BOTH.into_iter().find(|g| g.index() as u32 + 1 == RUNNING.load(Relaxed))
 }
 
+/// Whether a layer-managed generator (DLSS or FSR) is currently running or
+/// actually available to run (including across temporary pauses). Blocked or
+/// restart-pending requests, or requests while the layer upscaler is off,
+/// return `false` so native pacing stays eligible.
+pub(crate) fn generator_effective() -> bool {
+    running().is_some() || (wanted().1 != 0 && crate::dlss::on())
+}
+
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }

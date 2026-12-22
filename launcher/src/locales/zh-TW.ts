@@ -1697,5 +1697,16 @@ export default {
   "Safe settings: frame generation off": "安全設定：影格生成已關閉",
   "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "在 RTX 20 與 30 系列顯示卡上，DLSS 影格生成需透過解鎖工具執行，可能會卡頓。FSR 影格生成通常更流暢。",
   "Use FSR": "使用 FSR",
-  "Frame generation: FSR": "影格生成：FSR"
+  "Frame generation: FSR": "影格生成：FSR",
+  "Clear loading cache": "清除載入快取",
+  "Rebuild shaders": "重新建立著色器",
+  "There is nothing to clear.": "沒有可清除的內容。",
+  "This frees {0} GB.": "這會釋出 {0} GB。",
+  "Use this only for broken or missing graphics. Every shader must be prepared again, and the game stutters until that is done.": "僅在畫面損壞或缺失時使用。所有著色器都需要重新準備，完成之前遊戲會卡頓。",
+  "The game fills this cache again as you play, so the first loads can take longer. It does not change the frame rate.": "遊戲會在遊玩過程中重新填入此快取，因此最初的載入可能較久。影格率不會改變。",
+  "Shader cache cleared. Prepare shaders before you play.": "著色器快取已清除。請在遊玩前準備著色器。",
+  "Loading cache cleared.": "載入快取已清除。",
+  "Some cache files are in use. Close the game and try again.": "部分快取檔案正在使用中。請關閉遊戲後再試一次。",
+  "Smooth frame pacing": "平滑影格間隔",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "當遊戲影格率低於上限時，讓每個影格的間隔保持均勻。可能會略微增加輸入延遲。",
 } satisfies Record<string, string>

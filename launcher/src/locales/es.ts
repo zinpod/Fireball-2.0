@@ -1462,5 +1462,16 @@ export default {
   "Safe settings: frame generation off": "Ajustes seguros: generación de fotogramas desactivada",
   "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "En las tarjetas RTX serie 20 y 30, la generación de fotogramas DLSS funciona a través del desbloqueador y puede dar tirones. La generación de fotogramas FSR suele ser más fluida.",
   "Use FSR": "Usar FSR",
-  "Frame generation: FSR": "Generación de fotogramas: FSR"
+  "Frame generation: FSR": "Generación de fotogramas: FSR",
+  "Clear loading cache": "Vaciar caché de carga",
+  "Rebuild shaders": "Reconstruir shaders",
+  "There is nothing to clear.": "No hay nada que vaciar.",
+  "This frees {0} GB.": "Esto libera {0} GB.",
+  "Use this only for broken or missing graphics. Every shader must be prepared again, and the game stutters until that is done.": "Úsalo solo si hay gráficos rotos o que faltan. Habrá que preparar todos los shaders de nuevo y el juego irá a tirones hasta que termine.",
+  "The game fills this cache again as you play, so the first loads can take longer. It does not change the frame rate.": "El juego vuelve a llenar esta caché mientras juegas, así que las primeras cargas pueden tardar más. No cambia la tasa de fotogramas.",
+  "Shader cache cleared. Prepare shaders before you play.": "Caché de shaders vaciada. Prepara los shaders antes de jugar.",
+  "Loading cache cleared.": "Caché de carga vaciada.",
+  "Some cache files are in use. Close the game and try again.": "Algunos archivos de la caché están en uso. Cierra el juego e inténtalo de nuevo.",
+  "Smooth frame pacing": "Ritmo de fotogramas estable",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "Mantiene los fotogramas espaciados de forma uniforme cuando el juego va por debajo del límite de FPS. Puede aumentar un poco el retraso de entrada.",
 } satisfies Record<string, string>

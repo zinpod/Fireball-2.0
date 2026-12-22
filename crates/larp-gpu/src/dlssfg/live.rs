@@ -62,6 +62,11 @@ impl Observed {
         self.0.store(0, Relaxed);
     }
 
+    /// The flip clock needs only the last present, never the F10 capability checks.
+    pub(crate) fn generating(&self) -> bool {
+        self.0.load(Relaxed) != 0
+    }
+
     pub(super) fn get(&self) -> Option<(Backend, u32)> {
         let seen = self.0.load(Relaxed);
         (seen != 0).then(|| (Backend::ALL[(seen >> 8) as usize], seen & 0xff))

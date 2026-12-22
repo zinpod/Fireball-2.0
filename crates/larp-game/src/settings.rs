@@ -38,6 +38,9 @@ pub enum Target {
     /// The most Frame Warp turns a frame, in degrees
     /// (`larp_gpu::framewarp::set_reach`).
     FrameWarpReach,
+    /// Adaptive pacing of the title's blocking flips
+    /// (`larp_gpu::frame::set_frame_pacing`): 0 off, 1 on (default).
+    FramePacing,
     /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
     /// title's own, 1 DLSS, 2 FSR.
     Upscaler,
@@ -127,6 +130,7 @@ impl Target {
             Target::Reflex => Some("on"),
             Target::FrameWarp => Some("off"),
             Target::FrameWarpReach => Some("1.9"),
+            Target::FramePacing => Some("on"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
@@ -156,6 +160,7 @@ impl Target {
             | Target::Reflex
             | Target::FrameWarp
             | Target::FrameWarpReach
+            | Target::FramePacing
             | Target::Upscaler
             | Target::Sharpening
             | Target::Sharpener
@@ -584,6 +589,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0)],
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
+    },
+    Setting {
+        key: "frame_pacing",
+        page: Page::Picture,
+        label: "Smooth frame pacing",
+        about: "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.",
+        target: Target::FramePacing,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_FRAME_PACING"),
     },
     Setting {
         key: "upscaler",
@@ -1055,7 +1070,11 @@ pub const SETTINGS: &[Setting] = &[
     untested("ped_prop_max_texture_quality", "People props texture limit", "Highest texture quality of people's props.", 0x580, Kind::I32, QUALITY, When::Now),
     untested("pom_quality", "Parallax occlusion quality", "Quality of parallax occlusion mapping.", 0x584, Kind::I32, QUALITY, When::Now),
     untested("rt_directional_shadows", "Ray-traced sun shadows", "Ray-traced shadows of the sun.", 0x588, Kind::I32, QUALITY, When::Now),
-    untested("rt_local_shadows", "Ray-traced local shadows", "Ray-traced shadows of local lights.", 0x58c, Kind::I32, QUALITY, When::Now),
+    // The scene these are traced in (0x84CEA58) is made once, at the start, with 33 instance lists above Low and
+    // one at Low. The title reads the field again at any frame reset (0x5B28110), and between Low and the rest it
+    // does not hold: turned up, the passes read past the one list (0x4EAB820); turned down, the bit lists shrink to
+    // Low's size (0x5B28160) under a scene that still has more (0x3283045), and the heap breaks.
+    untested("rt_local_shadows", "Ray-traced local shadows", "Ray-traced shadows of local lights.", 0x58c, Kind::I32, QUALITY, When::Start("the title makes the scene they are traced in once, at start")),
     untested("rt_lod_light_shadows", "Ray-traced distant lights", "Ray-traced shadows of distant lights.", 0x590, Kind::Bool, SWITCH, When::Now),
     untested("rt_dynamic_shadows", "Ray-traced moving shadows", "Ray-traced shadows of moving objects.", 0x591, Kind::Bool, SWITCH, When::Now),
     untested("shadow_alpha_shadow_quality", "See-through shadow quality", "Quality of shadows of see-through surfaces.", 0x59c, Kind::I32, QUALITY, When::Now),
@@ -1201,6 +1220,17 @@ mod tests {
         assert_eq!(def.choices, SWITCH);
         assert_eq!(def.env, None, "the launcher must not lock the F10 switch");
         assert_eq!(def.target.layer_default(), Some("launcher"));
+        assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only());
+        assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);
+    }
+
+    #[test]
+    fn frame_pacing_is_a_live_switch_that_defaults_to_on() {
+        let def = SETTINGS.iter().find(|s| s.key == "frame_pacing").unwrap();
+        assert_eq!((def.page, def.target, def.when), (Page::Picture, Target::FramePacing, When::Now));
+        assert_eq!(def.choices, SWITCH);
+        assert_eq!(def.env, Some("LARP_FRAME_PACING"));
+        assert_eq!(def.target.layer_default(), Some("on"));
         assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only());
         assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);
     }

@@ -1635,7 +1635,7 @@ mod generation_tests {
             access.recheck_scratch(dest, gpu, range, 1024)?;
             Some(v.record_on(1024, true, 3))
         };
-        assert!(prepare(super::title_scratch(0, &[], 256).map(|(gpu, range, _)| (gpu, range))).is_none());
+        assert!(super::title_scratch(0, &[], 256, true).is_err());
         assert!(prepare(super::checked_title_scratch(0x1001, 1024, 256)).is_none());
         assert!(prepare(super::checked_title_scratch(0x1000, 512, 256)).is_none());
         assert!(!COPY_ACCESS.lock().unwrap().contains_key(&dest));
@@ -3751,8 +3751,8 @@ struct Job {
     /// Decided atomically with the write claim, before taking a snapshot.
     reuse_slab: bool,
     /// A build's: its range of the title's scratch buffer, the host address and the bytes
-    /// ([`title_scratch`]). `None` for a rehydrate's: the title gives a rehydrate no scratch,
-    /// and the layer's own is used.
+    /// ([`title_scratch`]). `None` for a rehydrate's, which the title gives no scratch, and a
+    /// full top level's whose range is short: the layer's own is used.
     scratch: Option<(u64, u64, ID3D12Resource)>,
     /// Where the title asks for the structure's compacted size (its post-build
     /// descriptions' destinations).
@@ -3790,7 +3790,6 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
     let scratches: smallvec::SmallVec<[u64; 16]> =
         (0..count).map(|i| read::<u64>(descs as u64 + i * 80 + 0x28).unwrap_or(0)).collect();
     let ordered_scratches = ordered_scratch_addresses(&scratches);
-    let keep_compaction = crate::vendor::policy().keep_blas_compaction;
     let mut jobs = Vec::new();
     for i in 0..count {
         let d = descs as u64 + i * 80;
@@ -3811,7 +3810,7 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
                 let m = map_read();
                 m.as_ref().and_then(|m| m.get(&dest)).and_then(|s| {
                     let flags = resolved_build_flags(
-                        job.flags, Some(s.update_source()), job.top, job.geom_sig, keep_compaction,
+                        job.flags, Some(s.update_source()), job.top, job.geom_sig, ready.rt_host,
                     );
                     (flags & PERFORM_UPDATE != 0).then_some(s.size)
                 })
@@ -3824,10 +3823,12 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
                 None => (job.info.ResultDataMaxSizeInBytes, "a build"),
             };
             let scratch_need = job.scratch_size(standing.is_some());
-            let Some(scratch) = title_scratch(scratches[i as usize], &ordered_scratches, scratch_need) else { continue };
+            let full_tlas = job.top && ready.rt_host.full_tlas_builds;
+            let Ok(scratch) = title_scratch(scratches[i as usize], &ordered_scratches, scratch_need, full_tlas)
+            else { continue };
             let Some(placement) = placed(dest, need, job.top, what) else { continue };
             job.placement = placement;
-            job.scratch = Some(scratch);
+            job.scratch = scratch;
             jobs.push(job);
         }
     }
@@ -3865,11 +3866,12 @@ fn checked_title_scratch(gpu: u64, range: u64, need: u64) -> Option<(u64, u64)> 
 /// buffer in the card's memory with unordered access that nothing copies in or out
 /// (`crate::shadow`, `owned_copy`), kept by the list it is used on; between batches that
 /// reuse the buffer the title puts an unordered access barrier, as on the console. Refused,
-/// counted, when missing, unowned, misaligned or too short.
-fn title_scratch(at: u64, all: &[u64], need: u64) -> Option<(u64, u64, ID3D12Resource)> {
+/// counted, when missing, unowned or misaligned. A short range is refused too, except for a
+/// full build of a top level that the title sized as an update: `Ok(None)`, the layer's own.
+fn title_scratch(at: u64, all: &[u64], need: u64, full_tlas: bool) -> Result<Option<(u64, u64, ID3D12Resource)>, ()> {
     if at == 0 {
         C[C_SCRATCH_NONE].fetch_add(1, Ordering::Relaxed);
-        return None;
+        return Err(());
     }
     let Some(copy) = crate::shadow::find(at, 1).filter(|c| c.owned()) else {
         static SAID: std::sync::Once = std::sync::Once::new();
@@ -3880,14 +3882,28 @@ fn title_scratch(at: u64, all: &[u64], need: u64) -> Option<(u64, u64, ID3D12Res
             );
         });
         C[C_SCRATCH_NOT_OWNED].fetch_add(1, Ordering::Relaxed);
-        return None;
+        return Err(());
     };
     let left = copy.left(at);
     let range = scratch_range(all, at, left);
-    let (gpu, range) = checked_title_scratch(copy.gpu(at), range, need)?;
+    let gpu = copy.gpu(at);
+    if private_tlas_scratch(full_tlas, gpu, range, need) {
+        return Ok(None);
+    }
+    checked_title_scratch(gpu, range, need).ok_or(())?;
     let resource = copy.buffer.clone();
     COPIES.with(|c| c.borrow_mut().push((copy, at, range)));
-    Some((gpu, range, resource))
+    Ok(Some((gpu, range, resource)))
+}
+
+/// A range sized for an update cannot serve a full build. Missing or misaligned addresses
+/// are still refused, and so is short scratch on every other path.
+fn private_tlas_scratch(full_tlas: bool, gpu: u64, range: u64, need: u64) -> bool {
+    full_tlas && gpu != 0 && gpu.is_multiple_of(256) && range < need
+}
+
+fn update_scratch(full_tlas: bool, full: u64, update: u64) -> u64 {
+    if full_tlas { update.max(full) } else { update }
 }
 
 fn ordered_scratch_addresses(addresses: &[u64]) -> std::borrow::Cow<'_, [u64]> {
@@ -4817,6 +4833,7 @@ fn proxy_send(dest: u64, inputs: u64) {
             indices: d.indices,
             swap: d.swap,
             transform,
+            opaque: d.desc.Flags.0 & D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE.0 != 0,
         });
     }
     if !geos.is_empty() {
@@ -5092,11 +5109,17 @@ fn resolved_build_flags(
     existing: Option<(bool, bool, u32, u64)>,
     top: bool,
     geom_sig: u64,
-    keep_compaction: bool,
+    policy: &crate::vendor::HostPolicy,
 ) -> u32 {
     if flags & PERFORM_UPDATE == 0 {
         return flags;
     }
+    // Radeon drivers can hang on an update even with a matching source (VODKA c7ea3707).
+    // ALLOW_UPDATE and the other flags the full build was sized with stay.
+    if top && policy.full_tlas_builds {
+        return flags & !PERFORM_UPDATE;
+    }
+    let keep_compaction = policy.keep_blas_compaction;
     if !existing.is_some_and(|s| {
         update_compatible(s, top, flags, geom_sig) && (!keep_compaction || (s.2 ^ flags) & ALLOW_COMPACTION == 0)
     }) {
@@ -5169,12 +5192,33 @@ mod compaction_tests {
     }
 
     #[test]
-    fn only_nvidia_wine_orders_position_copies_before_builds() {
-        for (wine, nvidia) in [(true, true), (true, false), (false, true), (false, false)] {
-            let host = rt_policy(wine, nvidia);
-            assert!(!host.order_position_copies(false));
-            assert_eq!(host.order_position_copies(true), wine && nvidia);
+    fn rdna2_and_nvidia_wine_order_position_copies_only_when_recorded() {
+        use crate::vendor::{HostPolicy, Vendor};
+        for wine in [false, true] {
+            for (vendor, id, order) in [
+                (Vendor::Amd, 0x73df, true),
+                (Vendor::Amd, 0x744c, false),
+                (Vendor::Amd, 0x7550, false),
+                (Vendor::Nvidia, 0x2684, wine),
+            ] {
+                let host = HostPolicy::defaults(vendor, id, "", wine, || None);
+                assert!(!host.order_position_copies(false));
+                assert_eq!(host.order_position_copies(true), order);
+            }
         }
+    }
+
+    #[test]
+    fn only_short_ranges_of_full_top_levels_use_private_scratch() {
+        use super::{private_tlas_scratch, update_scratch};
+        assert_eq!(update_scratch(true, 1024, 512), 1024);
+        assert_eq!(update_scratch(true, 1024, 2048), 2048);
+        assert_eq!(update_scratch(false, 1024, 512), 512);
+        assert!(private_tlas_scratch(true, 0x1000, 512, 1024));
+        assert!(!private_tlas_scratch(false, 0x1000, 512, 1024));
+        assert!(!private_tlas_scratch(true, 0x1000, 1024, 1024));
+        assert!(!private_tlas_scratch(true, 0, 512, 1024));
+        assert!(!private_tlas_scratch(true, 0x1001, 512, 1024));
     }
 
     #[test]
@@ -5209,12 +5253,14 @@ mod compaction_tests {
         let (compact, full) = (39_168, 62_848);
         let flags = 0x05 | ALLOW_COMPACTION;
         for top in [false, true] {
-            let resolve = |source, amd| resolved_build_flags(flags | PERFORM_UPDATE, source, top, 123, amd);
+            let resolve = |source, amd: bool| {
+                resolved_build_flags(flags | PERFORM_UPDATE, source, top, 123, &rt_policy(false, !amd))
+            };
             let matching = Some((top, true, flags, 123));
             let mismatch = Some((top, true, flags & !ALLOW_COMPACTION, 123));
-            // A matching update still fits the compacted range. NVIDIA's
-            // existing compaction workaround also keeps the refit in place.
-            for refit in [resolve(matching, true), resolve(mismatch, false)] {
+            // NVIDIA keeps a compatible refit in place at both levels. A Radeon's
+            // matching update of a bottom level still fits the compacted range.
+            for refit in [resolve(matching, !top), resolve(mismatch, false)] {
                 assert_eq!(build_write_size(refit, full, Some(compact), compact), Some(compact));
                 assert_eq!(build_write_size(refit, full, Some(compact + 1), compact), None);
                 assert_eq!(build_write_size(refit, full, None, compact), None);
@@ -5232,16 +5278,16 @@ mod compaction_tests {
     }
 
     #[test]
-    fn amd_refits_keep_matching_compaction_flags_for_both_levels() {
+    fn amd_refits_keep_matching_compaction_flags_for_bottom_levels_only() {
         for top in [false, true] {
             let source = (top, true, 0x05 | ALLOW_COMPACTION, 123);
             let flags = source.2 | PERFORM_UPDATE;
-            let resolve = |amd| resolved_build_flags(flags, Some(source), top, 123, amd);
-            assert_eq!(resolve(true), flags);
+            let resolve = |amd: bool| resolved_build_flags(flags, Some(source), top, 123, &rt_policy(false, !amd));
+            assert_eq!(resolve(true), if top { source.2 } else { flags });
             assert_eq!(resolve(false), flags & !ALLOW_COMPACTION);
             let sized = host_inputs(top, source.2, 0, &[], 0);
             let refit = host_inputs(top, resolve(true), 0, &[], 0);
-            assert_eq!(refit.Flags.0 as u32, sized.Flags.0 as u32 | PERFORM_UPDATE);
+            assert_eq!(refit.Flags.0 as u32, sized.Flags.0 as u32 | if top { 0 } else { PERFORM_UPDATE });
             // Only the AMD update queries a fresh size. A promoted build
             // can share its allocation in the same batch.
             let post = std::cell::OnceCell::new();
@@ -5254,11 +5300,12 @@ mod compaction_tests {
 
     #[test]
     fn amd_rebuilds_with_the_sized_flags_when_refits_are_incompatible() {
+        let policy = rt_policy(false, false);
         for top in [false, true] {
             for flags in [0x05, 0x05 | ALLOW_COMPACTION] {
                 let request = flags | PERFORM_UPDATE;
                 let source = (top, true, flags, 123);
-                assert_eq!(resolved_build_flags(request, Some(source), top, 123, true), request);
+                assert_eq!(resolved_build_flags(request, Some(source), top, 123, &policy), if top { flags } else { request });
                 for incompatible in [
                     None,
                     Some((top, true, flags ^ ALLOW_COMPACTION, 123)),
@@ -5266,9 +5313,9 @@ mod compaction_tests {
                     Some((!top, true, flags, 123)),
                     Some((top, true, flags, 124)),
                 ] {
-                    assert_eq!(resolved_build_flags(request, incompatible, top, 123, true), flags);
+                    assert_eq!(resolved_build_flags(request, incompatible, top, 123, &policy), flags);
                 }
-                assert_eq!(resolved_build_flags(flags, None, top, 123, true), flags);
+                assert_eq!(resolved_build_flags(flags, None, top, 123, &policy), flags);
             }
         }
     }
@@ -5374,7 +5421,8 @@ pub(crate) fn prebuild(inputs: u64, stream: u64) -> Option<[u64; 3]> {
             }
         }
         let instances = if h.top && h.count > 0 { stand_in } else { 0 };
-        let inputs = host_inputs(h.top, h.flags, h.count, &geometries, instances);
+        let flags = if h.top && ready.rt_host.full_tlas_builds { h.flags & !PERFORM_UPDATE } else { h.flags };
+        let inputs = host_inputs(h.top, flags, h.count, &geometries, instances);
         let info = prebuild::query_prebuild(ready, &inputs, &geometries, prebuild::Site::Title);
         Ok((h.top, h.top.then_some(h.count), info))
     });
@@ -5391,7 +5439,8 @@ pub(crate) fn prebuild(inputs: u64, stream: u64) -> Option<[u64; 3]> {
             // scratch's alignment) for it.
             let result = info.ResultDataMaxSizeInBytes;
             let scratch = if result > 0 { info.ScratchDataSizeInBytes.max(256) } else { info.ScratchDataSizeInBytes };
-            Some([result, scratch, info.UpdateScratchDataSizeInBytes])
+            let update = update_scratch(top && ready.rt_host.full_tlas_builds, scratch, info.UpdateScratchDataSizeInBytes);
+            Some([result, scratch, update])
         }
         Err(r) => {
             r.zero();
@@ -5876,6 +5925,9 @@ fn record_jobs(
 ) -> bool {
     let _zone = larp_tracy::zone!("ray tracing: host structure builds recorded");
     let Ok(l4) = l.list.cast::<ID3D12GraphicsCommandList4>() else { return false };
+    // The title's barriers come before even the first wait or decode dispatch here.
+    // The passes below record their barriers directly.
+    l.flush_pending_barriers();
     if ready.rt_host.compact_prebuilt_rt && !rehydrate && jobs.iter().any(|j| j.top) {
         compact_prebuilt(l, &l4);
     }
@@ -6027,7 +6079,6 @@ fn record_jobs(
     // An incompatible refit can revert to a full build, so count the original
     // flags for capacity but allocate only after resolving the effective flags.
     let max_slots = jobs.iter().filter(|j| j.flags & ALLOW_COMPACTION != 0).count() as u64;
-    let keep_compaction = ready.rt_host.keep_blas_compaction;
     let post = std::cell::OnceCell::new();
     let mut slots = 0u32;
     let mut recording = Recordings::default();
@@ -6070,7 +6121,7 @@ fn record_jobs(
             let (source, was_compactable, old_lease) = previous.as_ref()
                 .map_or((None, false, None), |s| (Some(s.update_source()), s.compactable, s.lease.clone()));
             let geom_sig = job.geom_sig;
-            let mut flags = resolved_build_flags(job.flags, source, job.top, geom_sig, keep_compaction);
+            let mut flags = resolved_build_flags(job.flags, source, job.top, geom_sig, ready.rt_host);
             if !job.reuse_slab && matches!(job.placement, Placement::Slab) {
                 // A later, updatable allocation can reuse this name before
                 // the old copy list resets. A fresh lease requires a full
@@ -6379,8 +6430,8 @@ fn record_jobs(
     }
     l.flush_pending_barriers();
     if ready.rt_host.order_position_copies(!writes.is_empty()) {
-        // NVIDIA/vkd3d-proton can hang if builds overlap position dispatches
-        // (#6204). This is separate from the inter-build scratch barriers.
+        // RDNA 2 (VODKA #4910) and NVIDIA/vkd3d-proton (#6204) can hang if builds overlap
+        // position dispatches. This is separate from the inter-build scratch barriers.
         // SAFETY: an open list, after the position copies and before any build.
         unsafe { l4.ResourceBarrier(&[uav_barrier()]) };
     }
@@ -6393,7 +6444,7 @@ fn record_jobs(
         // Materialize the inter-build waits only if ranges overlap or
         // the build level changes. Every title scratch came from COPIES.
         let inter_build = std::cell::OnceCell::new();
-        let mut batch = (descs.len() > 1).then(BuildBatch::default);
+        let mut batch = (descs.len() > 1).then(|| BuildBatch::limited(ready.rt_host.rt_max_concurrent_builds));
         for ((desc, k, slot), (at, scratch_size, result_size)) in descs.iter_mut().zip(build_memory) {
             desc.ScratchAccelerationStructureData = match at {
                 Ok(title) => title,
@@ -6478,9 +6529,15 @@ struct BuildBatch {
     top: Option<bool>,
     results: BTreeMap<u64, u64>,
     scratch: BTreeMap<u64, u64>,
+    /// The most builds between two barriers; 0 for no limit.
+    most: u32,
 }
 
 impl BuildBatch {
+    fn limited(most: u32) -> Self {
+        Self { most, ..Self::default() }
+    }
+
     /// Adds a build and says whether a UAV barrier must precede it.
     fn push(&mut self, top: bool, dest: u64, result_size: u64, scratch: u64, scratch_size: u64) -> bool {
         let dest_end = dest.saturating_add(result_size.max(1));
@@ -6488,7 +6545,9 @@ impl BuildBatch {
         let overlaps = |ranges: &BTreeMap<u64, u64>, at, end| {
             ranges.range(..end).next_back().is_some_and(|(_, &last_end)| at < last_end)
         };
-        let barrier = self.top.is_some_and(|old| old != top)
+        // Disjoint destinations: one entry for each build since the last wait.
+        let barrier = (self.most != 0 && self.results.len() >= self.most as usize)
+            || self.top.is_some_and(|old| old != top)
             || overlaps(&self.results, dest, dest_end)
             || overlaps(&self.scratch, scratch, scratch_end)
             || overlaps(&self.results, scratch, scratch_end)
@@ -6644,6 +6703,22 @@ mod build_batch_tests {
         assert_eq!(instance_table(&mut cached, &second, |_| None), None);
         assert_eq!(instance_table(&mut cached, &first, |_| panic!("failed upload did not replace it")), Some([16, 32]));
         assert_eq!(instance_table(&mut cached, &second, |_| Some([48, 64])), Some([48, 64]));
+    }
+
+    #[test]
+    fn a_build_limit_counts_disjoint_builds_since_the_last_barrier() {
+        for limit in [0, 1, 4] {
+            let mut batch = BuildBatch::limited(limit);
+            for n in 0..135u64 {
+                let wait = batch.push(false, 0x1000 + n * 256, 256, 0x10000 + n * 256, 256);
+                assert_eq!(wait, limit != 0 && n != 0 && n % u64::from(limit) == 0);
+            }
+        }
+        let mut batch = BuildBatch::limited(2);
+        assert!(!batch.push(false, 0x1000, 256, 0x8000, 256));
+        assert!(batch.push(false, 0x1100, 256, 0x8000, 256)); // scratch overlap
+        assert!(!batch.push(false, 0x1200, 256, 0x8100, 256));
+        assert!(batch.push(false, 0x1300, 256, 0x8200, 256));
     }
 
     #[test]

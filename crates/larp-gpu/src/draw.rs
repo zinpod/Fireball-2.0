@@ -29,7 +29,7 @@ use crate::object::This;
 
 // Fireball low-end mode: Darner's stand-ins for traced light (`crate::ambient`, `crate::mirror`), via AURA.
 mod lighting;
-use crate::pipeline::host::{HostPipeline, RectMode};
+use crate::pipeline::host::{HostPipeline, QuadVariant, RectMode};
 use crate::shadow::UploadUnavailable;
 use crate::tablefill::Described;
 
@@ -145,7 +145,8 @@ enum QuadN {
     Pixels3,
     Pixels4,
     /// Per frame: of those, drawn with the variant, drawn whole, and with a
-    /// pixel of only some of its samples; draws not recorded (no pixel).
+    /// pixel of only some of its samples; draws not shown (no pixel, or one
+    /// while the variant is being made).
     Variant,
     Whole,
     Partial,
@@ -638,6 +639,10 @@ pub(crate) struct State {
     /// What the mask does to a draw with the host pipeline at this address
     /// ([`State::quad_class`]), until the title sets a mask or a pipeline.
     quad_classed: Option<(usize, Quad)>,
+    /// The host list has an empty scissor rectangle in place of the title's,
+    /// for a draw whose quad mask variant is being made
+    /// ([`State::quad_scissors`]).
+    quad_hidden: bool,
     /// The pixels of the quad the draw being bound enables, for its pixel
     /// stage's dword (`larp_shader::emit::USER_QUAD_MASK`).
     quad_bits: u32,
@@ -1507,9 +1512,25 @@ fn decoded_view(record: Option<DecodedRecord>) -> Option<View> {
     }
 }
 
+/// Whether the list of the fill before, with `records` records, `words`
+/// words and `at` places, can be built on for a table of `count` slots and
+/// `entries` entries: a record for each entry, and words and places sized as
+/// a whole build sizes them. A list short of any of them is built whole; the
+/// carry would index past its end.
+fn before_sized_for(count: u32, entries: usize, records: usize, words: usize, at: usize) -> bool {
+    records == entries && words == count.max(1) as usize && at == words
+}
+
 #[inline]
 fn table_handle(table: u64, in_heap: u32, k: u32) -> u64 {
     if k < in_heap { table + u64::from(k) * 32 } else { 0 }
+}
+
+/// Whether vertices `first..first + count` at `stride` bytes each lie in a
+/// buffer of `size` bytes. The sum is taken in u64: in u32 it wraps (release
+/// builds do not check), and a huge range passed for a few bytes.
+fn vertices_fit(first: u32, count: u32, stride: u64, size: u64) -> bool {
+    (u64::from(first) + u64::from(count)).checked_mul(stride).is_some_and(|end| end <= size)
 }
 
 #[inline(always)]
@@ -4646,6 +4667,14 @@ impl HeapPassGate {
         }
     }
 
+    // A pass can finish after the fast check. Read the owner before
+    // rechecking completion so a closer that sees the next owner also
+    // sees what its predecessor finished. Some(0) means no current owner.
+    fn pending_owner(&self, stamp: u64) -> Option<u64> {
+        let active = self.in_flight.load(Ordering::Acquire);
+        (self.completed.load(Ordering::Acquire) < stamp).then_some(active)
+    }
+
     fn turn(&self, stamp: u64, wait: bool) -> PassTurn<'_> {
         loop {
             if self.completed.load(Ordering::Acquire) >= stamp {
@@ -4666,7 +4695,9 @@ impl HeapPassGate {
                 self.in_flight.store(stamp, Ordering::Release);
                 return PassTurn::Run(PassRun { gate: self, stamp, finished: false, _lock: guard });
             }
-            let active = self.in_flight.load(Ordering::Acquire);
+            let Some(active) = self.pending_owner(stamp) else {
+                return PassTurn::Done;
+            };
             if active >= stamp {
                 // SAFETY: `in_flight` and `active` are live aligned 8-byte values.
                 unsafe {
@@ -4777,6 +4808,29 @@ mod heap_pass_tests {
             for wait in [false, true] {
                 assert!(matches!(gate.turn(stamp, wait), PassTurn::Done));
             }
+        }
+    }
+
+    #[test]
+    fn a_later_owner_only_delays_unfinished_stamps() {
+        for finish in [false, true] {
+            let gate = HeapPassGate::new();
+            let old = start(&gate, 7);
+            assert!(matches!(gate.turn(7, false), PassTurn::Owed));
+            assert_eq!(gate.pending_owner(7), Some(7));
+
+            // The closer paused after seeing the debt, before reading the owner.
+            if finish {
+                old.finish();
+            } else {
+                drop(old);
+            }
+            assert_eq!(gate.pending_owner(7), if finish { None } else { Some(0) });
+            let next = start(&gate, 8);
+            assert_eq!(gate.pending_owner(7), if finish { None } else { Some(8) });
+            assert_eq!(gate.pending_owner(8), Some(8));
+            next.finish();
+            assert_eq!(gate.pending_owner(7), None);
         }
     }
 
@@ -5912,6 +5966,11 @@ fn trace_graphics_bind(
     measured
 }
 
+/// Whether `p` is one of the hair resolve's programs ([`crate::hairtables`]).
+fn hair_resolve(p: &HostPipeline) -> bool {
+    p.compute && p.stages.first().is_some_and(|s| crate::hairtables::resolves(&s.shader.hash))
+}
+
 impl State {
     pub(crate) fn reset(&mut self, pipeline: This) {
         self.clear();
@@ -5955,6 +6014,7 @@ impl State {
             depth_bounds,
             quad_mask,
             quad_classed,
+            quad_hidden,
             quad_bits,
             #[cfg(feature = "diagnostics")]
             quad_unused,
@@ -6061,6 +6121,7 @@ impl State {
         *depth_bounds = None;
         *quad_mask = None;
         *quad_classed = None;
+        *quad_hidden = false;
         *quad_bits = 0;
         #[cfg(feature = "diagnostics")]
         {
@@ -6327,9 +6388,25 @@ impl State {
         Quad::Pixels(pixels, fields.iter().any(|&f| f != 0 && f != all))
     }
 
-    /// A draw with the bound pipeline whose quad sample mask enables no pixel
-    /// and whose first stage stores nothing: it is not recorded (no pixel of
-    /// it exists, and its vertices leave nothing behind).
+    /// Asks for the bound pipeline's quad mask variant: the variant, and
+    /// where it stands for this draw. One made just after the ask is still
+    /// pending to the draw that goes without it.
+    fn ask_quad_variant<'p>(&self) -> (Option<&'p HostPipeline>, QuadVariant) {
+        let this = self.pipeline as This;
+        match crate::pipeline::quad_pipeline(this) {
+            Some(v) => (Some(v), QuadVariant::Ready),
+            None => match crate::pipeline::host::quad_variant(this) {
+                QuadVariant::Unavailable => (None, QuadVariant::Unavailable),
+                QuadVariant::Pending | QuadVariant::Ready => (None, QuadVariant::Pending),
+            },
+        }
+    }
+
+    /// A draw with the bound pipeline that shows nothing and whose first
+    /// stage stores nothing: it is not recorded (its vertices leave nothing
+    /// behind). It shows nothing when its quad sample mask enables no pixel,
+    /// or only one while the variant that leaves out the others is being made
+    /// ([`hidden_while_pending`]).
     fn masked_out(&mut self) -> bool {
         if self.quad_mask.is_none() {
             return false;
@@ -6341,7 +6418,8 @@ impl State {
     }
 
     fn masked_out_with(&mut self, p: &HostPipeline) -> bool {
-        let out = skip_masked_draw(self.quad_class(p), || {
+        let class = self.quad_class(p);
+        let out = skip_masked_draw(class, || self.ask_quad_variant().1, || {
             p.stages.first().is_some_and(|s| s.translated().stores || s.translated().stores_images)
         });
         #[cfg(feature = "diagnostics")]
@@ -6356,14 +6434,16 @@ impl State {
     /// its quad mask variant (`crate::pipeline::quad_pipeline`) when the quad
     /// sample mask leaves out pixels of the quad, with their bits for its
     /// pixel stage; `p` itself otherwise, and while the variant is being made
-    /// or when it cannot be (drawn whole, as without the mask).
-    fn quad_pipeline<'p>(&mut self, p: &'p HostPipeline) -> &'p HostPipeline {
+    /// or when it cannot be (drawn whole, as without the mask). And whether
+    /// the draw's pixels are to be hidden ([`hidden_while_pending`]).
+    fn quad_pipeline<'p>(&mut self, p: &'p HostPipeline) -> (&'p HostPipeline, bool) {
         #[cfg(feature = "diagnostics")]
         if self.quad_mask.is_some() {
             self.quad_used();
         }
-        let Quad::Pixels(pixels, _partial) = self.quad_class(p) else {
-            return p;
+        let class = self.quad_class(p);
+        let Quad::Pixels(pixels, _partial) = class else {
+            return (p, false);
         };
         #[cfg(feature = "diagnostics")]
         {
@@ -6372,20 +6452,36 @@ impl State {
                 quad_count(QuadN::Partial, 1);
             }
         }
-        match crate::pipeline::quad_pipeline(self.pipeline as This) {
+        match self.ask_quad_variant() {
             // (the same geometry stage, or none, as the draw was checked for)
-            Some(v) if v.rects == p.rects && v.mesh == p.mesh => {
+            (Some(v), _) if v.rects == p.rects && v.mesh == p.mesh => {
                 #[cfg(feature = "diagnostics")]
                 quad_count(QuadN::Variant, 1);
                 self.quad_bits = pixels;
-                v
+                (v, false)
             }
-            _ => {
+            (_, variant) => {
+                let hidden = hidden_while_pending(class, || variant);
                 #[cfg(feature = "diagnostics")]
-                quad_count(QuadN::Whole, 1);
-                p
+                quad_count(if hidden { QuadN::Skipped } else { QuadN::Whole }, 1);
+                (p, hidden)
             }
         }
+    }
+
+    /// The scissor rectangles the host list must be given before a draw whose
+    /// pixels are to be hidden, or not: as many empty ones as the title set
+    /// (a draw can pick among them), or the title's again after a hidden draw. None if it has the right ones. The draw is
+    /// recorded for what its first stage stores. A title that set no
+    /// rectangles has none to put back, so nothing is hidden.
+    fn quad_scissors(&mut self, hidden: bool) -> Option<&[RECT]> {
+        static EMPTY: [RECT; 16] = [RECT { left: 0, top: 0, right: 0, bottom: 0 }; 16];
+        let hidden = hidden && !self.scissors.is_empty();
+        if self.quad_hidden == hidden {
+            return None;
+        }
+        self.quad_hidden = hidden;
+        Some(if hidden { &EMPTY[..self.scissors.len().min(EMPTY.len())] } else { &self.scissors })
     }
 
     /// Diagnostics: a draw used the quad sample mask set last.
@@ -6663,14 +6759,25 @@ impl State {
     }
 
     pub(crate) fn set_scissors(&mut self, list: &HostList, rects: &[RECT]) {
-        if !self.pending_replay && rects_eq(&self.scissors, rects) {
-            return;
+        if self.note_scissors(rects) {
+            crate::draw::scissors(list, rects);
+        }
+    }
+
+    /// Keeps the title's scissor rectangles. Whether the host list is to be
+    /// given them now: not while they wait for the replay, nor when it has
+    /// them already. It does not after a hidden draw ([`State::quad_scissors`]).
+    fn note_scissors(&mut self, rects: &[RECT]) -> bool {
+        if !self.pending_replay && !self.quad_hidden && rects_eq(&self.scissors, rects) {
+            return false;
         }
         self.scissors.clear();
         self.scissors.extend_from_slice(rects);
-        if !self.pending_replay {
-            crate::draw::scissors(list, rects);
+        if self.pending_replay {
+            return false;
         }
+        self.quad_hidden = false;
+        true
     }
 
     pub(crate) fn set_blend_factor(&mut self, list: &HostList, factor: Option<&[f32; 4]>) {
@@ -6750,6 +6857,8 @@ impl State {
         self.input_index = None;
         self.host_topology = None;
         self.pending_replay = true;
+        // The replay sets the title's scissor rectangles.
+        self.quad_hidden = false;
         self.dirty_targets |= dirty_targets;
     }
 
@@ -6927,6 +7036,17 @@ impl State {
         ready
     }
 
+    /// Remember the two colour textures bound by the hair resolve.
+    fn note_hair_tables(&self) {
+        if let Some(&Root::Table(first)) = self.compute.first() {
+            crate::hairtables::note(crate::hairtables::VIEWS_AT.map(|at| {
+                let handle = first.checked_add(at)?;
+                self.heap_of(handle)?;
+                crate::descriptor::view(handle)
+            }));
+        }
+    }
+
     /// The bound heap holding `handle`.
     fn heap_of(&self, handle: u64) -> Option<&'static crate::descriptor::Heap> {
         self.heaps
@@ -6985,11 +7105,15 @@ impl State {
         }
         // Low-end mode: a mirror's view without the title's rays (`lighting`, `crate::mirror`).
         self.mirror_part(list, p);
-        let p = self.quad_pipeline(p);
+        let (p, hidden) = self.quad_pipeline(p);
         if !self.bind(list, p, false) {
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(path, PrepFailure::Bind);
             return false;
+        }
+        // After the bind, which replays the title's own.
+        if let Some(rects) = self.quad_scissors(hidden) {
+            crate::draw::scissors(list, rects);
         }
         if !self.input_buffers(list, p.slots, indexed) {
             #[cfg(feature = "diagnostics")]
@@ -7253,8 +7377,11 @@ impl State {
                 self.noted_pipelines.clear();
                 self.kept_unk.clear();
             }
-            // SAFETY: an open list and a live pipeline.
-            let set_pipeline = || unsafe { l.SetPipelineState(&p.pso) };
+            // SAFETY: an open list and a live pipeline. A PSO's first bind is
+            // not run on two threads at once (`FirstBind`, #2624).
+            let set_pipeline = || {
+                p.first_bind.run(p.pso.as_raw() as usize, || unsafe { l.SetPipelineState(&p.pso) })
+            };
             if let Some(trace) = &p.bind_trace {
                 let (bind, elapsed_us) = if compute {
                     trace.measure(set_pipeline)
@@ -8721,6 +8848,9 @@ impl State {
             once!("reflections' miss program left out for opaque surfaces: low-end mode (LARP_RAYMISS_KEEP=1 runs it)");
             return;
         }
+        if hair_resolve(p) {
+            self.note_hair_tables();
+        }
         if !self.bind(list, p, true) {
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(PrepPath::Direct, PrepFailure::Bind);
@@ -9672,7 +9802,7 @@ impl State {
     /// The variant of mesh records pipeline `p` a draw binds (its quad mask
     /// variant, [`Self::quad_pipeline`]) and its records.
     fn records_variant<'p>(&mut self, p: &'p HostPipeline) -> Option<(&'p HostPipeline, &'p crate::pipeline::host::MeshRecords)> {
-        let v = self.quad_pipeline(p);
+        let (v, _) = self.quad_pipeline(p);
         let v = if v.records.is_some() { v } else { p };
         Some((v, v.records.as_deref()?))
     }
@@ -11559,6 +11689,11 @@ impl State {
         note_shape_mismatch(uav, base_shape, actual);
         // A view made just now that shows another shape (e.g. a placeholder
         // for a view the host could not make yet): resolve again next bind.
+        // Nothing names the slot of a placeholder: without this every bind would take another.
+        // A real view's slot can be found by its key, and earlier draws may already name it.
+        if made != HeldViewKind::Made {
+            self.return_single(heap_key, slot);
+        }
         self.promoted_null(heap_key, host, encoded_shape, kind, PromotedNull::Missed, steady_out)
     }
 
@@ -12179,7 +12314,8 @@ impl State {
             let from_before = from_before
                 && count == built.count
                 && built.entries.len() == built.before.len()
-                && built.entries.iter().zip(&built.before).all(|(e, old)| (e ^ old) & TABLE_SHAPE == 0);
+                && built.entries.iter().zip(&built.before).all(|(e, old)| (e ^ old) & TABLE_SHAPE == 0)
+                && built.sized_for(count);
             if !from_before {
                 built.words.clear();
                 built.words.resize(count.max(1) as usize, host.title_null());
@@ -13410,6 +13546,7 @@ impl State {
                 list.list
                     .DrawInstanced(count, instances, from, first_instance)
             };
+            self.note_exposure(list, vertices);
             #[cfg(feature = "diagnostics")]
             crate::passrec::after(list, recorded);
             #[cfg(feature = "diagnostics")]
@@ -13462,7 +13599,7 @@ impl State {
             let from = v.address + u64::from(first) * stride;
             if v.address == 0
                 || stride == 0
-                || u64::from(first + count) * stride > u64::from(v.size)
+                || !vertices_fit(first, count, stride, u64::from(v.size))
                 || crate::shadow::find(from, rects * 3 * stride).is_none()
             {
                 once!(slot, "rectangles: vertices outside their buffer, not drawn");
@@ -13533,6 +13670,15 @@ impl State {
         true
     }
 
+    /// AURA: after a draw of `count` vertices: the exposure's, and the final pass's, are read back for
+    /// the log and the light trace.
+    #[inline(always)]
+    fn note_exposure(&mut self, list: &HostList, count: u32) {
+        if crate::ambient::exposure::wanted(count) {
+            self.note_light(list);
+        }
+    }
+
     pub(crate) fn draw_indexed(
         &mut self,
         list: &HostList,
@@ -13601,6 +13747,7 @@ impl State {
                         .DrawIndexedInstanced(indices, instances, first, base, first_instance)
                 }
             };
+            self.note_exposure(list, indices);
             #[cfg(feature = "diagnostics")]
             crate::passrec::after(list, recorded);
             #[cfg(feature = "diagnostics")]
@@ -13808,6 +13955,9 @@ impl State {
             once!("reflections' miss program left out for opaque surfaces: low-end mode (LARP_RAYMISS_KEEP=1 runs it)");
             return false;
         }
+        if kind == DISPATCH && hair_resolve(p) {
+            self.note_hair_tables();
+        }
         let (arguments, len, count) = (records.address, records.bytes, records.counter);
         let Some(args) = self.memo.take_indirect(&mut self.indirect_args_pin, arguments, len, Asker::Indirect) else {
             setup_failed("arguments outside title buffers");
@@ -13880,6 +14030,15 @@ impl State {
         if !crate::indirect::aligned_offsets(offset, counter.as_ref().map(|(s, at)| s.offset(*at))) {
             setup_failed("unaligned host argument or count offset");
             return false;
+        }
+        // Ahead of the refresh, any rectangle expansion and the fetch. It
+        // advances `indirect_epoch`, so nothing cached of these arguments or
+        // the shaders' inputs from before it is reused.
+        if needs_window_mask_wait(
+            p.stages.iter().map(|s| (s.shader.stage, s.shader.hash.as_str())),
+            window_fence_enabled,
+        ) {
+            crate::barriers::wait(list, crate::barriers::Wait::WindowMask);
         }
         // Fireball 0.9.1: no mesh shaders on the host (`crate::meshrecords`).
         if kind == MESH && p.records.is_some() {
@@ -14132,6 +14291,37 @@ impl State {
         }
         true
     }
+}
+
+/// `PS_DistantWindowEmissivesDeferred`: its indirect draws read arguments
+/// and instances the distant window culling dispatch wrote (#3340).
+const WINDOW_MASK_PIXEL: &str = "a09dcf112c9345a7";
+
+/// Whether an indirect draw by `stages` (stage, title hash) needs
+/// [`crate::barriers::Wait::WindowMask`] ahead of it. The switch is asked
+/// only for the one program: every other execution compares and goes on.
+/// From #4360 by @BUZZARDGTA, the barrier's design by @Obuk0.
+#[inline]
+fn needs_window_mask_wait<'a>(
+    mut stages: impl Iterator<Item = (&'a str, &'a str)>,
+    enabled: impl FnOnce() -> bool,
+) -> bool {
+    stages.any(|(stage, hash)| stage == "pixel" && hash == WINDOW_MASK_PIXEL) && enabled()
+}
+
+fn window_fence_setting(value: Option<&str>) -> bool {
+    value.map(str::trim) != Some("0")
+}
+
+/// `LARP_WINDOW_FENCE=0` leaves the distant windows to the title's barriers.
+#[cold]
+fn window_fence_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = window_fence_setting(std::env::var("LARP_WINDOW_FENCE").ok().as_deref());
+        tracing::info!(on, "distant windows: barrier before their indirect draws (LARP_WINDOW_FENCE)");
+        on
+    })
 }
 
 /// Only pipelines with a group-base constant can recover the excess X
@@ -14415,6 +14605,12 @@ fn walked(entry: u32, found: &Entry) -> u32 {
 }
 
 impl Built {
+    /// Whether this list can be built on for the next fill of `count` slots
+    /// ([`before_sized_for`] on its own lengths).
+    fn sized_for(&self, count: u32) -> bool {
+        before_sized_for(count, self.entries.len(), self.records.len(), self.words.len(), self.at.len())
+    }
+
     /// Where this stage can read the list without making a fresh copy.
     #[inline]
     fn placement(
@@ -14977,8 +15173,24 @@ enum IndexedDraw<P> {
     Ready { pipeline: P, expand_rects: bool },
 }
 
-fn skip_masked_draw(class: Quad, first_stage_stores: impl FnOnce() -> bool) -> bool {
-    matches!(class, Quad::Pixels(0, _)) && !first_stage_stores()
+/// Whether a draw's pixels are hidden until its quad mask variant is made.
+/// Without the variant the draw would show every pixel of the quad. The title
+/// fades things in and out by this mask, so one that should hardly show would
+/// flash in whole. Only at one pixel of four or none, where leaving it out is
+/// closer to the mask than drawing it whole, and only while the variant is on
+/// its way: a draw whose variant cannot be made would never show.
+fn hidden_while_pending(class: Quad, variant: impl FnOnce() -> QuadVariant) -> bool {
+    matches!(class, Quad::Pixels(pixels, _) if pixels.count_ones() <= 1) && variant() == QuadVariant::Pending
+}
+
+/// Whether a draw is left out for its quad sample mask ([`State::masked_out`]).
+/// With no pixel enabled the variant is not asked for: no pixel exists either way.
+fn skip_masked_draw(
+    class: Quad,
+    variant: impl FnOnce() -> QuadVariant,
+    first_stage_stores: impl FnOnce() -> bool,
+) -> bool {
+    (matches!(class, Quad::Pixels(0, _)) || hidden_while_pending(class, variant)) && !first_stage_stores()
 }
 
 /// Peeking alone never queues a lazy pipeline. Request it before checking
@@ -15106,6 +15318,78 @@ pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_fence_defaults_on_and_zero_disables_it() {
+        for on in [None, Some(""), Some("1"), Some("unknown")] {
+            assert!(window_fence_setting(on), "{on:?}");
+        }
+        for off in ["0", " 0 \n"] {
+            assert!(!window_fence_setting(Some(off)), "{off:?}");
+        }
+    }
+
+    #[test]
+    fn window_mask_wait_is_only_for_the_distant_window_pixel_shader() {
+        for geometry in ["vertex", "mesh"] {
+            let target = [(geometry, "1111111111111111"), ("pixel", "a09dcf112c9345a7")];
+            assert!(needs_window_mask_wait(target.into_iter(), || true));
+            assert!(!needs_window_mask_wait(target.into_iter(), || false));
+        }
+        // Nothing else gets a barrier, or as much as asks the switch.
+        let others: [&[(&str, &str)]; 6] = [
+            &[],
+            &[("compute", "2dc364df5d3278b8")],
+            &[("compute", "a09dcf112c9345a7")],
+            &[("mesh", "a09dcf112c9345a7"), ("pixel", "0000000000000000")],
+            &[("vertex", "1111111111111111"), ("pixel", "a09dcf112c9345a6")],
+            &[("vertex", "a09dcf112c9345a7")],
+        ];
+        for stages in others {
+            let wait = needs_window_mask_wait(stages.iter().copied(), || panic!("switch asked for {stages:?}"));
+            assert!(!wait, "{stages:?}");
+        }
+    }
+
+    #[test]
+    fn a_list_before_short_of_a_record_word_or_place_is_built_whole() {
+        assert!(before_sized_for(4, 3, 3, 4, 4));
+        assert!(before_sized_for(0, 0, 0, 1, 1), "an empty table has one word");
+        assert!(!before_sized_for(4, 3, 2, 4, 4), "a record short");
+        assert!(!before_sized_for(4, 3, 0, 4, 4), "no records");
+        assert!(!before_sized_for(5, 3, 3, 4, 4), "words for another count");
+        assert!(!before_sized_for(4, 3, 3, 4, 3), "a place short");
+    }
+
+    /// A list built whole, as a fill that cannot carry builds it (sized as the
+    /// non-carry branch of the table fill sizes it, every entry written by
+    /// `write_entry`, the transient layout's records copied in after the
+    /// walk), is sized for the carry at the next fill of the same table: valid
+    /// lists never fall back to a whole build because of the size check.
+    #[test]
+    fn a_list_built_whole_is_sized_for_the_carry_at_the_next_fill() {
+        for (count, len) in [(256u32, 32u32), (32, 32), (65, 3), (1, 1), (64, 1), (255, 31), (0, 0)] {
+            let mut b = Built::default();
+            b.entries = (0..len).map(|i| count - 1 - i * (count / len)).collect();
+            // The non-carry branch's sizing, as in the table fill.
+            b.words.clear();
+            b.words.resize(count.max(1) as usize, 99);
+            b.at.clear();
+            b.at.resize(b.words.len(), 0);
+            b.records.clear();
+            for i in 0..len as usize {
+                let entry = Entry { word: 7 + i as u32, owed: false, lasts: Lasts::List, own: Own::Place };
+                b.write_entry(i, 0, [0; 4], &entry);
+            }
+            let snapshot = vec![[1u64; 4]; len as usize];
+            b.records.extend_from_slice(&snapshot[..b.entries.len()]);
+            assert!(b.sized_for(count), "count {count}, {len} entries");
+            // (An empty table and a one-slot table both have one word.)
+            if count > 0 {
+                assert!(!b.sized_for(count + 1), "count {count}: another count still builds whole");
+            }
+        }
+    }
 
     #[test]
     fn direct_dispatch_clamps_only_unsplittable_axes() {
@@ -15263,6 +15547,17 @@ mod tests {
     }
 
     #[test]
+    fn rectangles_refuse_a_vertex_range_whose_u32_sum_wraps() {
+        let (first, count, stride, size) = (0xffff_fff0u32, 0x20u32, 4u64, 4096u64);
+        // The u32 sum wraps to 16 vertices, 64 bytes: inside the buffer.
+        assert_eq!(u64::from(first.wrapping_add(count)) * stride, 64);
+        assert!(!vertices_fit(first, count, stride, size));
+        assert!(vertices_fit(100, 300, 16, 6400));
+        assert!(!vertices_fit(100, 301, 16, 6400));
+        assert!(!vertices_fit(u32::MAX, u32::MAX, u64::MAX, u64::MAX));
+    }
+
+    #[test]
     fn records_eq_nonzero_requires_every_bit_and_rejects_null() {
         assert!(!records_eq_nonzero(&[0; 4], &[0; 4]));
         for i in 0..4 {
@@ -15372,6 +15667,7 @@ mod tests {
                 assert!(out.made && !out.prior && out.found.is_empty() && out.writes == 0);
                 assert_eq!((out.part, out.list, out.live, out.heap), (b.part, b.list, b.live, b.heap));
                 assert_eq!((out.count, out.layout, out.revision), (count, b.layout, b.revision));
+                assert!(out.sized_for(count), "a restored list is sized for the carry");
                 assert_eq!((out.chunk, out.offset, out.owed, out.lasts_mask), (b.chunk, b.offset, b.owed, b.lasts_mask));
                 assert!(out.counts == b.counts);
             }
@@ -16064,10 +16360,91 @@ mod tests {
 
     #[test]
     fn resolved_quad_mask_suppresses_only_empty_draws_without_stage_stores() {
-        assert!(skip_masked_draw(Quad::Pixels(0, false), || false));
-        assert!(!skip_masked_draw(Quad::Pixels(0, false), || true));
-        assert!(!skip_masked_draw(Quad::Pixels(1, true), || panic!("visible")));
-        assert!(!skip_masked_draw(Quad::Whole, || panic!("whole")));
+        let unasked = || -> QuadVariant { panic!("variant asked for") };
+        assert!(skip_masked_draw(Quad::Pixels(0, false), unasked, || false));
+        assert!(!skip_masked_draw(Quad::Pixels(0, false), unasked, || true));
+        assert!(!skip_masked_draw(Quad::Pixels(1, true), || QuadVariant::Ready, || panic!("visible")));
+        assert!(!skip_masked_draw(Quad::Whole, unasked, || panic!("whole")));
+    }
+
+    #[test]
+    fn a_nearly_masked_draw_is_left_out_only_while_its_variant_is_being_made() {
+        use QuadVariant::{Pending, Ready, Unavailable};
+        for variant in [Pending, Ready, Unavailable] {
+            for stores in [false, true] {
+                for partial in [false, true] {
+                    for pixels in 0..16u32 {
+                        let class = Quad::Pixels(pixels, partial);
+                        let few = matches!(pixels, 0 | 1 | 2 | 4 | 8);
+                        let case = format!("{variant:?}, stores {stores}, pixels {pixels:04b}");
+                        let hidden = hidden_while_pending(class, || variant);
+                        assert_eq!(hidden, few && variant == Pending, "{case}");
+                        let skipped = skip_masked_draw(class, || variant, || stores);
+                        assert_eq!(skipped, !stores && (pixels == 0 || hidden), "{case}");
+                    }
+                }
+                assert!(!hidden_while_pending(Quad::Whole, || variant));
+                assert!(!skip_masked_draw(Quad::Whole, || variant, || stores));
+            }
+        }
+    }
+
+    #[test]
+    fn a_draw_whose_variant_cannot_be_made_is_never_hidden() {
+        for pixels in 0..16u32 {
+            let class = Quad::Pixels(pixels, false);
+            assert!(!hidden_while_pending(class, || QuadVariant::Unavailable));
+            // With no pixel enabled there is nothing to hide.
+            assert_eq!(skip_masked_draw(class, || QuadVariant::Unavailable, || false), pixels == 0);
+        }
+    }
+
+    #[test]
+    fn a_hidden_draw_gives_the_titles_scissors_back_afterwards() {
+        let title = [RECT { left: 1, top: 2, right: 300, bottom: 400 }, RECT { left: 5, top: 6, right: 70, bottom: 80 }];
+        let sent = |s: &mut State, hidden: bool| s.quad_scissors(hidden).map(<[RECT]>::to_vec);
+        let shown = || {
+            let mut s = State::default();
+            s.pending_replay = false;
+            assert!(s.note_scissors(&title));
+            assert!(!s.note_scissors(&title), "the host list has them");
+            s
+        };
+
+        // The next draw that shows its pixels puts them back, once.
+        let mut s = shown();
+        assert_eq!(sent(&mut s, false), None);
+        let empty = sent(&mut s, true).unwrap();
+        assert_eq!(empty.len(), title.len());
+        assert!(empty.iter().all(|r| r.right <= r.left && r.bottom <= r.top));
+        assert_eq!(sent(&mut s, true), None);
+        assert!(rects_eq(&s.scissors, &title), "the title's are kept");
+        assert!(rects_eq(&sent(&mut s, false).unwrap(), &title));
+        assert_eq!(sent(&mut s, false), None);
+
+        // The same rectangles set again after a hidden draw go through.
+        let mut s = shown();
+        sent(&mut s, true).unwrap();
+        assert!(s.note_scissors(&title));
+        assert!(!s.quad_hidden && !s.note_scissors(&title));
+        assert_eq!(sent(&mut s, false), None);
+
+        // A continued list gets them by its replay, a recycled one starts clean.
+        let mut s = shown();
+        sent(&mut s, true).unwrap();
+        s.mark_replay_needed(false);
+        assert!(s.pending_replay && !s.quad_hidden);
+        assert!(!s.note_scissors(&title), "they wait for the replay");
+        let mut s = shown();
+        sent(&mut s, true).unwrap();
+        s.clear();
+        assert!(!s.quad_hidden && s.scissors.is_empty());
+
+        // With none set there is nothing to put back: not hidden.
+        let mut s = State::default();
+        s.pending_replay = false;
+        assert_eq!(sent(&mut s, true), None);
+        assert!(!s.quad_hidden);
     }
 
     #[test]
@@ -16700,6 +17077,42 @@ mod tests {
             assert_eq!(state.singles.remaining, 13..13);
         }
         assert_eq!(state.bundle_slots.run(7, 2), Some(41));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires an isolated D3D12 device"]
+    fn rebinding_a_mismatched_view_takes_no_new_slot() {
+        let list = crate::host::host().expect("D3D12 host").new_list().unwrap();
+        let heap = crate::descriptor::test_view_heap();
+        let host = heap.host().expect("D3D12 view heap");
+        let record = crate::descriptor::Record { i: 1, generation: 1, carried: [0; 5] };
+        let bind = |state: &mut State| {
+            // A null 2D view where the shader declares an array.
+            state.promoted_table_view_fallback(
+                &list, host, 7, &record, 7, 7, ResourceType::Srv, false, false, false, true, false,
+                Some(Box::new(View::Shader(0, None))), &mut true,
+            ).unwrap()
+        };
+        // The slot comes from a batch of singles, then from a bundle's tail.
+        for reserved in [0, 3] {
+            let mut state = State::default();
+            assert_eq!(state.bundle_run(7, host, reserved).is_some(), reserved != 0);
+            let first = bind(&mut state);
+            assert_eq!(host.slot_shape(first.0), 7);
+            let left = [&state.singles, &state.bundle_slots].map(|s| s.remaining.clone());
+            for _ in 0..100 {
+                assert_eq!(bind(&mut state), first);
+                assert_eq!(host.slot_shape(first.0), 7);
+            }
+            assert_eq!([&state.singles, &state.bundle_slots].map(|s| s.remaining.clone()), left);
+            assert_eq!(state.dynamic.len(), 1);
+            for (_, first, n) in state.dynamic.drain(..) {
+                host.release(first, n);
+            }
+        }
+        list.close();
+        list.release();
     }
 
     #[test]

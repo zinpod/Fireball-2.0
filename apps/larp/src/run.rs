@@ -310,6 +310,8 @@ pub fn run(
     crate::hooks::spatial_audio_init(&hash, image.base());
     // SAFETY: the image matches the original hash and the title has not started.
     unsafe { crate::hooks::audio_mix_unlock(&hash, image.base()) };
+    // SAFETY: the mapped image, before the title runs; each site compares the title's bytes.
+    unsafe { larp_loader::spin_fixes::install(image.base(), image.info().size_of_image as usize) };
     crate::hooks::capacities(&hash, image.base());
     // SAFETY: this is the mapped image for this hash, before the title runs.
     unsafe { crate::hooks::range_allocator(&hash, image.base()) };
@@ -336,7 +338,9 @@ pub fn run(
     }
     crate::translate::activate_startup_journal(temp.with_file_name("crashes.log"))?;
     apply_denoiser_patches(&hash, image.base(), rr_at_start);
+    apply_level_patches(&hash, image.base());
     crate::hooks::view_pool_free(&hash, image.base());
+    crate::hooks::reflection_tiles(&hash, image.base());
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
     // Low-end mode: dynamic detail distance (does nothing unless LARP_DYN_LOD is set).
@@ -347,6 +351,8 @@ pub fn run(
     }
     crate::hooks::first_person(&hash, image.base());
     crate::hooks::turn_limit(&hash, image.base());
+    // SAFETY: this image is mapped for the original hash, before any title thread starts.
+    unsafe { crate::batch_contexts::install(&hash, image.base()) };
     crate::hooks::population(&hash, image.base());
     crate::hooks::aim_vignette(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
@@ -534,6 +540,20 @@ fn apply_denoiser_patches(hash: &str, base: usize, _rr_active: bool) {
     }
     if patched > 0 {
         println!("dlss           {why}: patched {patched} title denoiser site(s)");
+    }
+}
+
+/// A quality level costs the same after another level as from the start.
+fn apply_level_patches(hash: &str, base: usize) {
+    let Some(build) = larp_game::identify(hash) else {
+        return;
+    };
+    for p in build.level_leftovers {
+        // SAFETY: checked `expect` bytes inside the mapped title image before title threads start.
+        match unsafe { larp_loader::patch(base + p.rva, p.expect, p.write) } {
+            Ok(()) => tracing::info!(patch = p.name, "quality levels: title code patched"),
+            Err(e) => tracing::warn!(patch = p.name, rva = format_args!("{:#x}", p.rva), "quality levels: patch skipped: {e}"),
+        }
     }
 }
 

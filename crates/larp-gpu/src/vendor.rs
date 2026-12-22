@@ -184,6 +184,10 @@ pub(crate) struct HostPolicy {
     pub compact_prebuilt_rt: bool,
     pub keep_updatable_rt_whole: bool,
     pub order_rt_position_copies: bool,
+    /// The most structure builds between two barriers, or zero for no limit but hazards.
+    pub rt_max_concurrent_builds: u32,
+    /// Top levels are built whole where the title asks for an update.
+    pub full_tlas_builds: bool,
     // Snapshot for reporting. The translator owns this switch and its override.
     pub bvh_fences: bool,
 }
@@ -262,15 +266,28 @@ impl HostPolicy {
             limit_pager_budget: nvidia_wine,
             drop_unbuilt_rt: drop_unbuilt_for(amd, setting("LARP_DROP_UNBUILT_RT").as_deref()),
             keep_blas_compaction: amd,
-            // Restrict the default to native NVIDIA. Clancy reported device
-            // loss on the RX 9000 series during prebuilt copies.
+            // Native NVIDIA before the RTX 50 series only: prebuilt copies have
+            // lost the device on RX 9000 and RTX 50 cards.
             compact_prebuilt_rt: match setting("LARP_RT_COMPACT_PREBUILT").as_deref().map(str::trim) {
                 Some("0") => false,
                 Some("1") => true,
-                _ => native_nvidia,
+                _ => native_nvidia && family != GpuFamily::NvidiaBlackwell,
             },
             keep_updatable_rt_whole: nvidia_wine,
-            order_rt_position_copies: nvidia_wine,
+            // RDNA 2 only: these two can hang RDNA 3 and 4 (VODKA #4910, #4979).
+            order_rt_position_copies: match setting("LARP_RT_ORDER_POSITION_COPIES").as_deref().map(str::trim) {
+                Some("0") => false,
+                Some("1") => true,
+                _ => nvidia_wine || family == GpuFamily::Rdna2,
+            },
+            rt_max_concurrent_builds: setting("LARP_RT_MAX_BATCH")
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(if family == GpuFamily::Rdna2 { 4 } else { 0 }),
+            full_tlas_builds: match setting("LARP_RT_FULL_TLAS").as_deref().map(str::trim) {
+                Some("0") => false,
+                Some("1") => true,
+                _ => amd,
+            },
             bvh_fences: amd,
         }
     }
@@ -320,6 +337,8 @@ impl HostPolicy {
             (self.compact_prebuilt_rt, "compact-prebuilt-rt"),
             (self.keep_updatable_rt_whole, "whole-updatable-rt"),
             (self.order_rt_position_copies, "order-position-copies"),
+            (self.rt_max_concurrent_builds != 0, "rt-batch-limit"),
+            (self.full_tlas_builds, "full-tlas-builds"),
             (self.bvh_fences, "bvh-fences"),
             (emit::heap_first_lane_enabled(), "heap-first-lane"),
             (emit::coherent_views_enabled(), "coherent-views"),
@@ -800,14 +819,15 @@ mod tests {
     #[test]
     fn compaction_default_follows_the_vendor_policy_and_the_variable() {
         for (pci, id) in [
-            (NVIDIA, 0x2684), (AMD, 0x73df), (AMD, 0x744c), (AMD, 0x7550),
+            (NVIDIA, 0x2684), (NVIDIA, 0x2c05), (AMD, 0x73df), (AMD, 0x744c), (AMD, 0x7550),
             (AMD, 0xffff), (0x8086, 0x7550), (0x1234, 0),
         ] {
             for wine in [false, true] {
-                let default = pci == NVIDIA && !wine;
-                assert_eq!(defaults(pci, id, wine).compact_prebuilt_rt, default);
+                let name = if id == 0x2c05 { "GeForce RTX 5070 Ti" } else { "" };
+                let default = pci == NVIDIA && id != 0x2c05 && !wine;
+                assert_eq!(HostPolicy::defaults(Vendor::from(pci), id, name, wine, || None).compact_prebuilt_rt, default);
                 for (value, expected) in [(" 1 ", true), ("0", false), ("unknown", default)] {
-                    let p = HostPolicy::detect(Vendor::from(pci), id, "", wine, || None, |key| {
+                    let p = HostPolicy::detect(Vendor::from(pci), id, name, wine, || None, |key| {
                         (key == "LARP_RT_COMPACT_PREBUILT").then(|| value.to_owned()).ok_or(VarError::NotPresent)
                     });
                     assert_eq!(p.compact_prebuilt_rt, expected);
@@ -866,6 +886,7 @@ mod tests {
                     p.cbv_stride_word,
                     p.drop_unbuilt_rt,
                     p.keep_blas_compaction,
+                    p.full_tlas_builds,
                     p.tiles_after_copies,
                 ] {
                     assert_eq!(flag, amd);
@@ -874,10 +895,12 @@ mod tests {
                     p.limit_pager_budget,
                     p.whole_buffers,
                     p.keep_updatable_rt_whole,
-                    p.order_rt_position_copies,
                 ] {
                     assert_eq!(flag, nv && wine);
                 }
+                let rdna2 = amd && p.family == GpuFamily::Rdna2;
+                assert_eq!(p.order_rt_position_copies, rdna2 || (nv && wine));
+                assert_eq!(p.rt_max_concurrent_builds, if rdna2 { 4 } else { 0 });
             }
         }
     }

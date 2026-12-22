@@ -1462,5 +1462,16 @@ export default {
   "Safe settings: frame generation off": "Configurações seguras: geração de quadros desativada",
   "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "Nas placas RTX séries 20 e 30, a geração de quadros DLSS funciona pelo desbloqueador e pode engasgar. A geração de quadros FSR costuma ser mais fluida.",
   "Use FSR": "Usar FSR",
-  "Frame generation: FSR": "Geração de quadros: FSR"
+  "Frame generation: FSR": "Geração de quadros: FSR",
+  "Clear loading cache": "Limpar cache de carregamento",
+  "Rebuild shaders": "Reconstruir shaders",
+  "There is nothing to clear.": "Não há nada para limpar.",
+  "This frees {0} GB.": "Isso libera {0} GB.",
+  "Use this only for broken or missing graphics. Every shader must be prepared again, and the game stutters until that is done.": "Use apenas se houver gráficos quebrados ou ausentes. Todos os shaders terão de ser preparados de novo e o jogo vai engasgar até lá.",
+  "The game fills this cache again as you play, so the first loads can take longer. It does not change the frame rate.": "O jogo preenche este cache de novo enquanto você joga, então os primeiros carregamentos podem demorar mais. A taxa de quadros não muda.",
+  "Shader cache cleared. Prepare shaders before you play.": "Cache de shaders limpo. Prepare os shaders antes de jogar.",
+  "Loading cache cleared.": "Cache de carregamento limpo.",
+  "Some cache files are in use. Close the game and try again.": "Alguns arquivos do cache estão em uso. Feche o jogo e tente de novo.",
+  "Smooth frame pacing": "Ritmo de quadros estável",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "Mantém os quadros em intervalos regulares quando o jogo roda abaixo do limite de quadros por segundo. Pode aumentar um pouco o atraso de entrada.",
 } satisfies Record<string, string>

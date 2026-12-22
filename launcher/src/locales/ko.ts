@@ -1673,5 +1673,16 @@ export default {
   "Safe settings: frame generation off": "안전한 설정: 프레임 생성 끔",
   "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "RTX 20/30 시리즈 카드에서는 DLSS 프레임 생성이 언락커를 통해 실행되어 끊길 수 있습니다. 보통 FSR 프레임 생성이 더 부드럽습니다.",
   "Use FSR": "FSR 사용",
-  "Frame generation: FSR": "프레임 생성: FSR"
+  "Frame generation: FSR": "프레임 생성: FSR",
+  "Clear loading cache": "로딩 캐시 지우기",
+  "Rebuild shaders": "셰이더 다시 만들기",
+  "There is nothing to clear.": "지울 항목이 없습니다.",
+  "This frees {0} GB.": "{0} GB를 확보합니다.",
+  "Use this only for broken or missing graphics. Every shader must be prepared again, and the game stutters until that is done.": "그래픽이 깨지거나 사라진 경우에만 사용하세요. 모든 셰이더를 다시 준비해야 하며 완료될 때까지 게임이 끊깁니다.",
+  "The game fills this cache again as you play, so the first loads can take longer. It does not change the frame rate.": "플레이하는 동안 게임이 이 캐시를 다시 채우므로 처음 로딩이 더 오래 걸릴 수 있습니다. 프레임 속도는 바뀌지 않습니다.",
+  "Shader cache cleared. Prepare shaders before you play.": "셰이더 캐시를 지웠습니다. 플레이하기 전에 셰이더를 준비하세요.",
+  "Loading cache cleared.": "로딩 캐시를 지웠습니다.",
+  "Some cache files are in use. Close the game and try again.": "일부 캐시 파일이 사용 중입니다. 게임을 종료하고 다시 시도하세요.",
+  "Smooth frame pacing": "프레임 간격 안정화",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "게임이 프레임 상한보다 낮게 실행될 때 프레임 간격을 고르게 유지합니다. 입력 지연이 조금 늘어날 수 있습니다.",
 } satisfies Record<string, string>

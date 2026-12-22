@@ -1462,5 +1462,16 @@ export default {
   "Safe settings: frame generation off": "إعدادات آمنة: توليد الإطارات متوقف",
   "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "على بطاقات RTX 20 و30، يعمل توليد الإطارات بتقنية DLSS عبر أداة الفتح وقد يتقطع. توليد الإطارات بتقنية FSR عادةً أكثر سلاسة.",
   "Use FSR": "استخدام FSR",
-  "Frame generation: FSR": "توليد الإطارات: FSR"
+  "Frame generation: FSR": "توليد الإطارات: FSR",
+  "Clear loading cache": "مسح ذاكرة التحميل المؤقتة",
+  "Rebuild shaders": "إعادة بناء المظللات",
+  "There is nothing to clear.": "لا يوجد ما يمكن مسحه.",
+  "This frees {0} GB.": "سيؤدي هذا إلى تحرير {0} غيغابايت.",
+  "Use this only for broken or missing graphics. Every shader must be prepared again, and the game stutters until that is done.": "استخدم هذا فقط عند وجود رسومات تالفة أو مفقودة. يجب تحضير كل المظللات من جديد، وستتقطع اللعبة حتى يكتمل ذلك.",
+  "The game fills this cache again as you play, so the first loads can take longer. It does not change the frame rate.": "تملأ اللعبة هذه الذاكرة من جديد أثناء اللعب، لذا قد تستغرق عمليات التحميل الأولى وقتًا أطول. لا يتغير معدل الإطارات.",
+  "Shader cache cleared. Prepare shaders before you play.": "تم مسح ذاكرة المظللات المؤقتة. حضّر المظللات قبل اللعب.",
+  "Loading cache cleared.": "تم مسح ذاكرة التحميل المؤقتة.",
+  "Some cache files are in use. Close the game and try again.": "بعض ملفات الذاكرة المؤقتة قيد الاستخدام. أغلق اللعبة وحاول مرة أخرى.",
+  "Smooth frame pacing": "انتظام عرض الإطارات",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "يحافظ على تباعد منتظم بين الإطارات عندما تعمل اللعبة دون الحد الأقصى لمعدل الإطارات. قد يزيد تأخر الإدخال قليلًا.",
 } satisfies Record<string, string>

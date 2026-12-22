@@ -5,6 +5,7 @@ import { handleFitAction } from './vram-fit'
 import { setPlayWhenDone } from './preparation'
 import { checkForUpdates, dismissUpdate, drawUpdateUi, guardRepeat, showPreviousVersions, showUpdate, updateLocksClose, updateMenu } from './updates'
 import { icons, pathsReady } from './controls'
+import { clearCache } from './cache-clear'
 import { flashCopied, renderNotice, setNotice, updateSyncPill } from './feedback'
 import { setLanguage, t } from './i18n'
 import { updateCrashCard } from './pages/crash-card'
@@ -700,6 +701,10 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await invoke<void>('open_cache', { path: state.config.paths.cacheDir })
       break
     }
+    case 'clear-loading-cache':
+    case 'rebuild-shaders':
+      await clearCache(name === 'rebuild-shaders' ? 'shaders' : 'loading')
+      break
     case 'open-logs':
       await invoke<void>('open_logs')
       break

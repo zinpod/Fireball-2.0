@@ -1462,5 +1462,16 @@ export default {
   "Safe settings: frame generation off": "Bezpieczne ustawienia: generowanie klatek wyłączone",
   "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "Na kartach RTX serii 20 i 30 generowanie klatek DLSS działa przez odblokowanie i może się przycinać. Generowanie klatek FSR jest zwykle płynniejsze.",
   "Use FSR": "Użyj FSR",
-  "Frame generation: FSR": "Generowanie klatek: FSR"
+  "Frame generation: FSR": "Generowanie klatek: FSR",
+  "Clear loading cache": "Wyczyść pamięć wczytywania",
+  "Rebuild shaders": "Przebuduj shadery",
+  "There is nothing to clear.": "Nie ma czego czyścić.",
+  "This frees {0} GB.": "Zwolni to {0} GB.",
+  "Use this only for broken or missing graphics. Every shader must be prepared again, and the game stutters until that is done.": "Używaj tylko przy uszkodzonej lub brakującej grafice. Wszystkie shadery trzeba będzie przygotować ponownie, a do tego czasu gra będzie się zacinać.",
+  "The game fills this cache again as you play, so the first loads can take longer. It does not change the frame rate.": "Gra ponownie zapełnia tę pamięć podczas grania, więc pierwsze wczytywania mogą trwać dłużej. Nie zmienia to liczby klatek.",
+  "Shader cache cleared. Prepare shaders before you play.": "Pamięć shaderów wyczyszczona. Przygotuj shadery przed grą.",
+  "Loading cache cleared.": "Pamięć wczytywania wyczyszczona.",
+  "Some cache files are in use. Close the game and try again.": "Niektóre pliki pamięci podręcznej są w użyciu. Zamknij grę i spróbuj ponownie.",
+  "Smooth frame pacing": "Równe tempo klatek",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "Utrzymuje równe odstępy między klatkami, gdy gra działa poniżej limitu FPS. Może nieco zwiększyć opóźnienie sterowania.",
 } satisfies Record<string, string>

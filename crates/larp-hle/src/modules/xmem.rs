@@ -215,6 +215,27 @@ fn allocate_with_cushion(
     result
 }
 
+/// The title's texture creation asks for a texture's own cached 2 MiB pages, also for one of
+/// 4 or 16 KiB. Null there has it take the texture from its GPU heap and note that it owns the
+/// memory, so that the release gives it back. Given memory, it notes nothing and the release
+/// leaves it: PengVIn measured about 65 a second. Each one lost keeps its memory, 2 MiB of
+/// addresses and an entry in `larp_gpu::regions`, whose lookups walk them all, so they cost
+/// more the longer a session runs. Textures of 64 KiB and more are few and keep their own pages.
+/// (From PengVIn 0.3.1.)
+fn small_texture_commit(size: usize, kind: u32, flags: u64, protect: u32) -> bool {
+    size < PAGE
+        && kind & PAGES_64K == PAGES_2M
+        && kind & MEM_COMMIT != 0
+        && flags == 0x283
+        && protect == 0x2004
+}
+
+/// `LARP_SMALL_TEXTURE_PAGES=1` gives small textures pages of their own, as before 0.9.2.
+fn small_texture_pages() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_SMALL_TEXTURE_PAGES").is_ok_and(|v| v.trim() == "1"))
+}
+
 pub extern "system" fn XMemVirtualAlloc(
     base: *mut c_void,
     size: usize,
@@ -222,6 +243,13 @@ pub extern "system" fn XMemVirtualAlloc(
     flags: u64,
     protect: u32,
 ) -> *mut c_void {
+    if base.is_null() && small_texture_commit(size, kind, flags, protect) && !small_texture_pages() {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::info!(size, "XMemVirtualAlloc: small textures go to the title's heap, which it gives back"));
+        // SAFETY: the error of a refused allocation, for the title.
+        unsafe { SetLastError(ERROR_NOT_ENOUGH_MEMORY) };
+        return std::ptr::null_mut();
+    }
     let (asked_kind, asked_protect) = (kind, protect);
     let alignment = if kind & (PAGES_2M | PAGES_64K_BIT) == PAGES_2M {
         2 * MIB
@@ -1738,6 +1766,29 @@ pub(crate) fn module() -> HleModule {
             hle_export!(XMemGetWorkingSetStatistics),
             hle_export!(XMemTransferMemory),
         ],
+    }
+}
+
+#[cfg(test)]
+mod small_texture_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_small_texture_with_2m_pages_of_its_own_is_refused() {
+        let commit = MEM_RESERVE | MEM_COMMIT;
+        for (size, kind, flags, protect, refused) in [
+            (4096, PAGES_2M | commit, 0x283, 0x2004, true),
+            (16384, PAGES_2M | commit, 0x283, 0x2004, true),
+            (PAGE, PAGES_2M | commit, 0x283, 0x2004, false),
+            (4096, PAGES_64K | commit, 0x283, 0x2004, false),
+            (4096, commit, 0x283, 0x2004, false),
+            // The write-combined heap and the coherent heaps.
+            (4096, PAGES_2M | commit, 0x283, 0x2404, false),
+            (4096, PAGES_2M | commit, 0x183, 0x2004, false),
+            (4096, PAGES_2M | MEM_RESERVE, 0x283, 0x2004, false),
+        ] {
+            assert_eq!(small_texture_commit(size, kind, flags, protect), refused, "{size:#x} {kind:#x} {flags:#x} {protect:#x}");
+        }
     }
 }
 

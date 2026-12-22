@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.9.2 - Better lighting on older cards, steadier frames, fewer freezes and hangs
+
+**All cards**
+
+- **Even frame spacing.** When your PC can't reach the frame rate limit, frames now come at an even pace instead of in bursts. It may add a little input delay and steps aside while frame generation runs. Turn it off under **F10 > Smooth frame pacing** or in the launcher's Graphics settings.
+- **Changing graphics settings mid-game no longer leaves the cost behind.** After Ultra global illumination, lower levels kept filtering up to 16 times the lighting probes they use until a restart. Reflections could also break into squares after leaving Ultra. Both are fixed.
+- **Fewer freezes while loading.** Fireball no longer writes unpacked game data to disk while you play. On a full or busy drive that could stall the game for seconds. Existing files can be removed with the new launcher button below.
+- **Long sessions.** Small textures now give their memory back when the game is done with them, and some effects no longer take a new graphics slot on every draw.
+- **Busy processors.** Several of the game's own waits now yield instead of spinning, so other threads get the time.
+- **Crash after a long hitch.** The game's pool of frame jobs is larger, and a job that finds it empty waits for a free one instead of closing the game.
+- **Night scenes.** Glass no longer flickers, and distant windows no longer stay white or flash.
+- **Hair** no longer flashes grey, **roads and other fine textures** shimmer less, and headlights no longer leave speckles on the road.
+- **Shadows and materials** are read more closely to how the game wrote them: local shadows use all nine samples, and the depth bias of 16-bit shadow maps is scaled correctly.
+- The game takes the mouse back after an overlay lets go of it, one bad line in the key bindings no longer turns off mouse and keyboard, and a DualSense trigger that fails to release is asked again.
+- Rain and sky now match when Rain Fix is on.
+
+**GTX 16, RX 5000 and other cards without full ray tracing**
+
+- Reworked lighting: shade now follows the shapes around you, shiny surfaces and open shade get light from the sky and surroundings, the grey haze is lighter, and lamps no longer whiten people. Lighting that reads a scene grid also costs less processor time.
+- Less ghosting behind moving cars and people with FSR.
+
+**NVIDIA RTX**
+
+- Clothing no longer flickers.
+- RTX 50: one memory-saving step for ray tracing is now off, because it could make the card reset.
+
+**Radeon**
+
+- Ray tracing scenes are rebuilt in full instead of patched, and RX 6000 cards build them in smaller groups. This targets card hangs during ray tracing.
+
+**Launcher**
+
+- **Clear loading cache** and **Rebuild shaders**, next to the cache folder in Settings. Both show how much space they free and what it costs before you confirm. Rebuilding shaders is a repair step, not a speed-up.
+
+**Shader and cache impact:** the translator and some replacement shaders changed, so the first start after updating prepares shaders once more. Keep your cache folder.
+
 ## 0.9.1 - RX 5000 cards draw the full world, start-up crash fixes
 
 - **RX 5000 cards (RX 5500 / 5600 / 5700): ground, people and props.** These cards have no mesh shaders, and the game draws much of the world with them, so it was missing. Fireball now runs those programs as a compute pass plus an ordinary draw on such cards. Credits are in LICENSE-NOTICES. Cards with mesh shaders are unchanged; `LARP_MESH_SHADERS=0` forces the new path on any card for testing.

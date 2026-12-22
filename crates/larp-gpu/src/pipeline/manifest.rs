@@ -79,6 +79,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_HOST_RAM_FLOOR_MB",
     "LARP_ASYNC_RESIDENT",
     "LARP_MIPS_READ_POOL",
+    "LARP_TEXEVENTS_DEFER_BLOCKED",
     "LARP_ADAPTIVE_MIP_LIMITS",
     "LARP_TEXTURE_ALLOC_INFO_CACHE",
     "LARP_TEXTURE_AT_CACHE",
@@ -221,11 +222,15 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_XESS_FG",
     // Frame pacing and memory reporting do not change pipeline descriptions.
     "LARP_FRAME_RATE",
+    "LARP_FRAME_PACING",
+    "LARP_FRAME_WAITABLE_TIMER",
+    "LARP_FRAME_FLIP_CAP_ONLY",
     "LARP_FRAME_CATCH_UP",
     "LARP_FLIP_REBASE",
     "LARP_PRESENT_MAX_INFLIGHT",
     "LARP_MEM_LOG",
     "LARP_INSTANCE_LIST_GUARD",
+    "LARP_WINDOW_FENCE",
     "LARP_RECORD_POOL",
     "LARP_NR_DIRECT_LEGACY",
     // Input and prompts. Keep these exact so an unrelated new switch
@@ -277,6 +282,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_COMPACT_TIMING",
     "LARP_GPU_DETILE",
     "LARP_DLSS_KEEP_SR",
+    "LARP_RR_HOLD_FRAMES",
     "LARP_DLSS_BIAS_MASK",
     "LARP_MMCSS_RELAY",
     "LARP_ALIAS_TILED",
@@ -289,6 +295,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_FSR_PATH",
     "LARP_XESS_PATH",
     "LARP_LATEWARP_PATH",
+    // Serializes a PSO's first bind at run time. Pipelines and blobs are unchanged (#2624).
+    "LARP_PSO_FIRST_BIND_LOCK",
     // CPU scheduling, audio, streaming and promoted-stage cache knobs.
     "LARP_DISABLE_ECOQOS",
     "LARP_PROMOTED_STAGE_CACHE",
@@ -306,6 +314,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_LIGHTING_SPLIT_3WAY",
     "LARP_LIGHTING_SPLIT_4WAY",
     "LARP_LIGHTING_3WAY_SYNC",
+    "LARP_LIGHTING_A1_SYNC",
     "LARP_LIGHTING_BOOST",
     "LARP_LIGHTING_PROF",
     "LARP_P11_SPLIT",
@@ -313,6 +322,9 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_RT_COMPACT_PREBUILT",
     "LARP_RT_COMPACT_MOST",
     "LARP_RT_SLAB_HEAPS",
+    "LARP_RT_FULL_TLAS",
+    "LARP_RT_ORDER_POSITION_COPIES",
+    "LARP_RT_MAX_BATCH",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
@@ -1090,7 +1102,7 @@ mod tests {
             "LARP_REPLAY_CAPTURE", "LARP_REPLAY_AFTER", "LARP_REPLAY_LIVE", "LARP_REPLAY_UNPACED",
             "LARP_TABLE_REPLAY_CAPTURE", "LARP_TABLE_REPLAY_AFTER",
             "LARP_RR_FRESH_FRAMES", "LARP_PSO_BIND_TRACE_US", "LARP_PSO_PREBIND",
-            "LARP_FRAME_RATE", "LARP_FRAME_CATCH_UP", "LARP_FLIP_REBASE", "LARP_PRESENT_MAX_INFLIGHT",
+            "LARP_FRAME_RATE", "LARP_FRAME_PACING", "LARP_FRAME_WAITABLE_TIMER", "LARP_FRAME_FLIP_CAP_ONLY", "LARP_FRAME_CATCH_UP", "LARP_FLIP_REBASE", "LARP_PRESENT_MAX_INFLIGHT",
             "LARP_MEM_LOG", "LARP_LOG_FILE",
             "LARP_TRANSITION_RUNS", "LARP_COALESCE_LIST_BARRIERS",
             "LARP_SHARPENING", "LARP_SHARPENER", "LARP_SHARPEN_RCAS_TILE",
@@ -1106,7 +1118,7 @@ mod tests {
             "LARP_SUBRENDER_BOOST_PRIORITY",
             "LARP_LPT_HOIST_DEP", "LARP_LPT_DYNAMIC_POP",
             "LARP_LIGHTING_SPLIT", "LARP_LIGHTING_SPLIT_3WAY", "LARP_LIGHTING_SPLIT_4WAY",
-            "LARP_LIGHTING_3WAY_SYNC", "LARP_LIGHTING_BOOST", "LARP_LIGHTING_PROF",
+            "LARP_LIGHTING_3WAY_SYNC", "LARP_LIGHTING_A1_SYNC", "LARP_LIGHTING_BOOST", "LARP_LIGHTING_PROF",
             "LARP_P11_SPLIT", "LARP_RT_PHASE_BOOST",
             "LARP_SEND_AS_PREPARED", "LARP_SEND_AS_PREPARED_PARTS", "LARP_SEND_AS_PREPARED_MIN_WEIGHT",
             "LARP_SEND_AS_PREPARED_MAX_INFLIGHT",
@@ -1138,6 +1150,8 @@ mod tests {
         for key in [
             "LARP_INSTANCE_LIST_GUARD", "LARP_RECORD_POOL", "LARP_NR_DIRECT_LEGACY",
             "LARP_LIGHTING_SPLIT", "LARP_P11_SPLIT", "LARP_FRAME_CATCH_UP",
+            "LARP_WINDOW_FENCE", "LARP_PSO_FIRST_BIND_LOCK", "LARP_DSTORAGE_BARRIER_PRIO", "LARP_DSTORAGE_LAND_PROTECT",
+            "LARP_TEXEVENTS_DEFER_BLOCKED", "LARP_FRAME_PACING", "LARP_FRAME_WAITABLE_TIMER", "LARP_FRAME_FLIP_CAP_ONLY", "LARP_PSO_FIRST_BIND_LOCK",
         ] {
             for spelling in [key.to_owned(), key.replace("LARP_", "Larp_")] {
                 assert!(!affects_blobs(OsStr::new(&spelling)));
@@ -1179,7 +1193,7 @@ mod tests {
     fn rt_memory_settings_preserve_blob_and_manifest_identity() {
         let base = parts();
         let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
-        for key in ["LARP_RT_COMPACT_PREBUILT", "LARP_RT_COMPACT_MOST", "LARP_RT_SLAB_HEAPS"] {
+        for key in ["LARP_RT_COMPACT_PREBUILT", "LARP_RT_COMPACT_MOST", "LARP_RT_SLAB_HEAPS", "LARP_RT_FULL_TLAS", "LARP_RT_ORDER_POSITION_COPIES", "LARP_RT_MAX_BATCH"] {
             assert!(!affects_blobs(OsStr::new(key)));
             for value in ["0", "1", "256"] {
                 let mut changed = base.clone();

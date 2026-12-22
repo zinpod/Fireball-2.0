@@ -41,8 +41,16 @@ fn pace() -> (u64, usize) {
     *P.get_or_init(|| pace_of(std::thread::available_parallelism().map_or(1, |n| n.get())))
 }
 
+/// The pace, or four times what the last grid took: in a crowded street one took 150 ms and up to
+/// 600, and the grids alone kept the better part of two cores from the title.
 pub(crate) fn top_every_ms() -> u64 {
-    pace().0
+    spaced(pace().0, LAST_GRID_MS.load(Relaxed))
+}
+
+static LAST_GRID_MS: AtomicU64 = AtomicU64::new(0);
+
+fn spaced(least: u64, took: u64) -> u64 {
+    least.max((4 * took).min(1500))
 }
 
 /// Threads that place a top level's instances.
@@ -85,6 +93,8 @@ pub(crate) struct Geo {
     pub swap: bool,
     /// The geometry's 3x4 transform (rows), as read at the call.
     pub transform: Option<[f32; 12]>,
+    /// The title calls it opaque: no glass, no leaves, no mesh fence.
+    pub opaque: bool,
 }
 
 enum Msg {
@@ -101,7 +111,9 @@ enum Msg {
 struct Bottom {
     lo: [f32; 3],
     step: [f32; 3],
+    /// The opaque ones first, `opaque` of them.
     tris: Vec<[u16; 9]>,
+    opaque: usize,
     triangles: u64,
     centre: [f32; 3],
     radius: f32,
@@ -134,7 +146,7 @@ static TX: OnceLock<Option<SyncSender<Msg>>> = OnceLock::new();
 static CAMERA: Mutex<Option<[[f32; 4]; 4]>> = Mutex::new(None);
 
 /// Counts for the log line ([`report`]).
-static C: [AtomicU64; 22] = [const { AtomicU64::new(0) }; 22];
+static C: [AtomicU64; 23] = [const { AtomicU64::new(0) }; 23];
 const C_BOTTOMS: usize = 0;
 const C_TRIANGLES: usize = 1;
 const C_TRIS_KEPT: usize = 2;
@@ -160,6 +172,8 @@ const C_MOVING: usize = 19;
 /// Instances found where the last top level had them, of those looked for.
 const C_FOUND: usize = 20;
 const C_LOOKED: usize = 21;
+/// Cells the newest grid leaves out for the sun ([`panes_open`]).
+const C_PANES: usize = 22;
 
 fn sender() -> Option<&'static SyncSender<Msg>> {
     TX.get_or_init(|| {
@@ -353,20 +367,53 @@ fn publish(grid: &[u64], eye: Option<[f32; 3]>) {
     }
 }
 
-/// How much of the sky the camera sees over it (bits; NaN: no grid yet), settled over about a second.
+/// How much of the sky the camera sees over it in the newest grid (bits; NaN: no grid yet).
 static SKY_OPEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x7fc0_0000);
 
 /// 0 in a room, 1 in a street: from the part of the directions upwards that leave the grid free.
 /// A roof lets a few through, and a street has walls.
+/// Settled in time ([`settle`]), so a sign passed under, or a camera that crouches or looks down at a
+/// doorway, does not switch the place's light.
 pub(crate) fn outdoors() -> Option<f32> {
+    static SETTLED: std::sync::Mutex<Option<(f32, Instant)>> = std::sync::Mutex::new(None);
     let open = f32::from_bits(SKY_OPEN.load(Relaxed));
-    open.is_finite().then(|| ((open - 0.15) / 0.35).clamp(0.0, 1.0))
+    if !open.is_finite() {
+        return None;
+    }
+    let now = Instant::now();
+    let mut settled = SETTLED.lock().unwrap_or_else(|e| e.into_inner());
+    let open = settled.map_or(open, |(was, t)| settle(was, open, now.duration_since(t).as_secs_f32()));
+    *settled = Some((open, now));
+    Some(((open - 0.15) / 0.35).clamp(0.0, 1.0))
+}
+
+/// `was` after `dt` seconds towards `open`, two thirds of the way in 1.2 s, and in 0.8 under a
+/// roof: the street's light stayed on in garages and shops, which began washed out.
+fn settle(was: f32, open: f32, dt: f32) -> f32 {
+    open + (was - open) * (-dt / if open < was { 0.8 } else { 1.2 }).exp()
 }
 
 /// The part of 32 directions 30 degrees or more above the horizon that leave `grid` free from `at`.
 fn open_above(grid: &[u64], origin: [i32; 3], at: [f32; 3]) -> f32 {
+    open_within(grid, origin, at, 0.5, 1.0)
+}
+
+/// The same between 5 and 25 degrees up: the open sides of a bridge or a lane under a building.
+/// Under the middle of a wide bridge none above is open, and the shade went dark there between
+/// two lit ends; a garage's walls shut these too.
+fn open_aside(grid: &[u64], origin: [i32; 3], at: [f32; 3]) -> f32 {
+    open_within(grid, origin, at, 0.087, 0.423)
+}
+
+/// How open the place is: the sky above, or less of it for open sides.
+fn sky_open(grid: &[u64], origin: [i32; 3], at: [f32; 3]) -> f32 {
+    open_above(grid, origin, at).max(0.7 * open_aside(grid, origin, at))
+}
+
+/// The part of 32 directions whose sine of height is from `low` to `high` that leave `grid` free.
+fn open_within(grid: &[u64], origin: [i32; 3], at: [f32; 3], low: f32, high: f32) -> f32 {
     let free = (0..32).filter(|&i| {
-        let up = 0.5 + 0.5 * (i as f32 + 0.5) / 32.0;
+        let up = low + (high - low) * (i as f32 + 0.5) / 32.0;
         let (sin, cos) = (i as f32 * 2.399_963).sin_cos();
         let across = (1.0 - up * up).sqrt();
         (3..400).map(|n| n as f32 * 0.25).find_map(|t| {
@@ -396,7 +443,7 @@ fn worker(rx: Receiver<Msg>) {
     lower_priority();
     let mut bottoms: HashMap<u64, Arc<Bottom>> = HashMap::new();
     let mut kept: u64 = 0;
-    let mut grid = vec![0u64; NX * NY * NZ / 64];
+    let mut grid = vec![0u64; 2 * WORDS];
     let mut layers = Layers::new();
     // Each run in a folder of its own, by its start.
     let run = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -442,15 +489,19 @@ fn worker(rx: Receiver<Msg>) {
             grid.fill(0);
             fill(&mut grid, origin, &instances, &bottoms)
         };
-        let (open, was) = (open_above(&grid, origin, at), f32::from_bits(SKY_OPEN.load(Relaxed)));
-        SKY_OPEN.store(if was.is_finite() { was + 0.25 * (open - was) } else { open }.to_bits(), Relaxed);
-        let occupied: u64 = grid.iter().map(|w| u64::from(w.count_ones())).sum();
+        let (all, solid) = grid.split_at(WORDS);
+        SKY_OPEN.store(sky_open(all, origin, at).to_bits(), Relaxed);
+        let see_through = panes_open() && outdoors().is_some_and(|o| o < 0.25) && roof_kept(all, solid, origin, at);
+        C[C_PANES].store(if see_through { filled(all) - filled(solid) } else { 0 }, Relaxed);
+        let occupied: u64 = all.iter().map(|w| u64::from(w.count_ones())).sum();
         C[C_FILLS].fetch_add(1, Relaxed);
-        C[C_FILL_US].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
+        let took = began.elapsed();
+        C[C_FILL_US].fetch_add(took.as_micros() as u64, Relaxed);
+        LAST_GRID_MS.store(took.as_millis() as u64, Relaxed);
         C[C_OCCUPIED].store(occupied, Relaxed);
         C[C_PLACED].store(placed, Relaxed);
         if voxels_on() {
-            publish(&grid, eye);
+            publish(if see_through { solid } else { all }, eye);
         }
         if let Some(dir) = &dump
             && dumped < DUMP_MOST
@@ -459,7 +510,7 @@ fn worker(rx: Receiver<Msg>) {
             last_dump = Some(Instant::now());
             dumped += 1;
             let camera = camera.unwrap_or([[0.0; 4]; 4]);
-            write_dump(dir, dumped, origin, &camera, placed, &instances, &grid);
+            write_dump(dir, dumped, origin, &camera, placed, &instances, all);
         }
         C[C_TRIS_KEPT].store(kept, Relaxed);
         C[C_KNOWN].store(bottoms.len() as u64, Relaxed);
@@ -584,7 +635,7 @@ struct Layers {
 
 impl Layers {
     fn new() -> Self {
-        Layers { still: vec![0u64; NX * NY * NZ / 64], made: None, offset: [0.0; 3], last: HashMap::new(), last_eye: [0.0; 3], gone: 0 }
+        Layers { still: vec![0u64; 2 * WORDS], made: None, offset: [0.0; 3], last: HashMap::new(), last_eye: [0.0; 3], gone: 0 }
     }
 
     /// How far the instances' space moved since the last top level: the move most of the
@@ -725,7 +776,7 @@ fn fill_at(grid: &mut [u64], origin: [i32; 3], offset: [f32; 3], instances: &[&[
             .map(|t| {
                 scope.spawn(move || {
                     lower_priority();
-                    let mut own = vec![0u64; NX * NY * NZ / 64];
+                    let mut own = vec![0u64; 2 * WORDS];
                     let placed: Vec<Placed> =
                         instances.iter().skip(t).step_by(of).map(|d| place(&mut own, origin, offset, d, bottoms)).collect();
                     (own, placed)
@@ -743,6 +794,28 @@ fn fill_at(grid: &mut [u64], origin: [i32; 3], offset: [f32; 3], instances: &[&[
         }
     });
     out
+}
+
+/// Words of one grid. The grids made here are two in one: every triangle's cells, then those of the
+/// opaque ones alone.
+const WORDS: usize = NX * NY * NZ / 64;
+
+/// AURA: under a roof the sun goes through what is not opaque (glass, curtains, leaves): the grid has no
+/// materials, and a window's pane stopped it like a wall (`LARP_SOFT_RT_VOXEL_PANES=0`: as before).
+fn panes_open() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LARP_SOFT_RT_VOXEL_PANES").is_ok_and(|v| v.trim() == "0"))
+}
+
+fn filled(grid: &[u64]) -> u64 {
+    grid.iter().map(|w| u64::from(w.count_ones())).sum()
+}
+
+/// Whether the opaque triangles alone are still a house: half of all the cells, and no more sky over the
+/// camera than with the others. Where the title calls a whole building not opaque the sun would come in
+/// through its roof.
+fn roof_kept(all: &[u64], solid: &[u64], origin: [i32; 3], at: [f32; 3]) -> bool {
+    2 * filled(solid) >= filled(all) && open_above(solid, origin, at) <= open_above(all, origin, at) + 0.1
 }
 
 /// Adds one instance, moved by `offset`, to `grid`.
@@ -773,11 +846,14 @@ fn place(grid: &mut [u64], origin: [i32; 3], offset: [f32; 3], d: &[u32; 16], bo
     if outside(at(b.centre), b.radius * scale + CELL) {
         return Placed::Nothing;
     }
-    for (run, &(centre, radius)) in b.tris.chunks(RUN).zip(&b.runs) {
+    // An instance can call all of its triangles opaque (4) or none (8).
+    let flags = d[13] >> 24;
+    for (n, (run, &(centre, radius))) in b.tris.chunks(RUN).zip(&b.runs).enumerate() {
         if outside(at(centre), radius * scale + CELL) {
             continue;
         }
-        for t in run {
+        for (k, t) in run.iter().enumerate() {
+            let opaque = flags & 8 == 0 && (flags & 4 != 0 || n * RUN + k < b.opaque);
             let corner = |i: usize| -> [f32; 3] { at(std::array::from_fn(|k| b.lo[k] + f32::from(t[3 * i + k]) * b.step[k])) };
             let (p, q, s) = (corner(0), corner(1), corner(2));
             if (0..3).any(|k| p[k].max(q[k]).max(s[k]) < lo[k] || p[k].min(q[k]).min(s[k]) > hi[k]) {
@@ -790,6 +866,9 @@ fn place(grid: &mut [u64], origin: [i32; 3], offset: [f32; 3], d: &[u32; 16], bo
                 if (0..NX as i64).contains(&x) && (0..NY as i64).contains(&y) && (0..NZ as i64).contains(&z) {
                     let i = (z as usize * NY + y as usize) * NX + x as usize;
                     grid[i / 64] |= 1 << (i % 64);
+                    if opaque {
+                        grid[WORDS + i / 64] |= 1 << (i % 64);
+                    }
                 }
             });
         }
@@ -800,7 +879,11 @@ fn place(grid: &mut [u64], origin: [i32; 3], offset: [f32; 3], d: &[u32; 16], bo
 /// A bottom level's triangles, quantised in its bounds; `None` if none could be read.
 fn shape(geos: &[Geo], triangles: u64) -> Option<Bottom> {
     let mut all: Vec<[[f32; 3]; 3]> = Vec::with_capacity((triangles as usize).min(MOST_IN_ONE));
-    for g in geos {
+    let mut opaque = None;
+    for g in geos.iter().filter(|g| g.opaque).chain(geos.iter().filter(|g| !g.opaque)) {
+        if !g.opaque {
+            opaque.get_or_insert(all.len());
+        }
         let Some(vertices) = positions(g) else { continue };
         let Some(tris) = corners(g, vertices.len()) else { continue };
         for t in tris {
@@ -830,7 +913,8 @@ fn shape(geos: &[Geo], triangles: u64) -> Option<Bottom> {
     let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
     let radius = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt() / 2.0;
     let runs = runs_of(lo, step, &tris);
-    Some(Bottom { lo, step, tris, triangles, centre, radius, runs })
+    let opaque = opaque.unwrap_or(tris.len());
+    Some(Bottom { lo, step, tris, opaque, triangles, centre, radius, runs })
 }
 
 /// The cells a triangle touches: points over it no further apart than 0.7 of a cell (at most
@@ -859,6 +943,53 @@ fn read_bytes(at: u64, len: u64, reader: crate::pieces::Reader) -> Option<Vec<u8
     let at = crate::pieces::readable(at, len, reader);
     let mut bytes = vec![0u8; len as usize];
     if crate::host::read_title(at as *const u8, &mut bytes) { Some(bytes) } else { None }
+}
+
+/// Vertex ranges that could not be read. Some geometry has its vertices in memory the CPU
+/// cannot read and is built again and again: thousands of failed reads a second, each a caught
+/// fault. A failed range rests for a second, then twice as long each time it fails again.
+#[derive(Default)]
+struct Resting(HashMap<(u64, u64), (Instant, u32)>);
+
+impl Resting {
+    const MOST: usize = 1 << 16;
+    const LONGEST_S: u64 = 16;
+
+    fn rests(&self, range: (u64, u64), now: Instant) -> bool {
+        self.0.get(&range).is_some_and(|&(until, _)| now < until)
+    }
+
+    fn failed(&mut self, range: (u64, u64), now: Instant) {
+        if self.0.len() >= Self::MOST {
+            self.0.clear();
+        }
+        let (until, times) = self.0.entry(range).or_insert((now, 0));
+        *until = now + std::time::Duration::from_secs((1 << (*times).min(4)).min(Self::LONGEST_S));
+        *times += 1;
+    }
+
+    fn was_read(&mut self, range: (u64, u64)) {
+        self.0.remove(&range);
+    }
+}
+
+fn read_vertices(at: u64, len: u64) -> Option<Vec<u8>> {
+    thread_local! {
+        /// Only the grid's thread reads vertices.
+        static RESTING: std::cell::RefCell<Resting> = std::cell::RefCell::default();
+    }
+    let now = Instant::now();
+    RESTING.with_borrow_mut(|resting| {
+        if resting.rests((at, len), now) {
+            return None;
+        }
+        let bytes = read_bytes(at, len, crate::pieces::Reader::Header);
+        match bytes {
+            Some(_) => resting.was_read((at, len)),
+            None => resting.failed((at, len), now),
+        }
+        bytes
+    })
 }
 
 fn dword(b: &[u8], at: usize) -> u32 {
@@ -897,7 +1028,7 @@ fn positions(g: &Geo) -> Option<Vec<[f32; 3]>> {
     match g.vformat {
         6 | 10 | 13 => {
             let size = if g.vformat == 6 { 12 } else { 8 };
-            let Some(b) = read_bytes(g.vb, (n - 1) * g.stride + size, crate::pieces::Reader::Header) else {
+            let Some(b) = read_vertices(g.vb, (n - 1) * g.stride + size) else {
                 C[C_UNREADABLE_VERTICES].fetch_add(1, Relaxed);
                 return None;
             };
@@ -913,7 +1044,7 @@ fn positions(g: &Geo) -> Option<Vec<[f32; 3]>> {
         }
         16 => {
             const HEADER: u64 = 32;
-            let Some(b) = read_bytes(g.vb.checked_sub(HEADER)?, HEADER + (n - 1) * g.stride + 8, crate::pieces::Reader::Header) else {
+            let Some(b) = read_vertices(g.vb.checked_sub(HEADER)?, HEADER + (n - 1) * g.stride + 8) else {
                 C[C_UNREADABLE_VERTICES].fetch_add(1, Relaxed);
                 return None;
             };
@@ -1079,6 +1210,7 @@ pub(crate) fn report() {
         ms_a_grid = format_args!("{:.2}", take(C_FILL_US) as f64 / 1e3 / fills.max(1) as f64),
         cells_filled = now(C_OCCUPIED),
         of_cells = NX * NY * NZ,
+        see_through_cells = now(C_PANES),
         instances_placed = now(C_PLACED),
         instances_without_cells = now(C_MISSING),
         still_grids = take(C_STILLS),
@@ -1138,7 +1270,7 @@ mod tests {
         let q = |v: f32, k: usize| ((v - lo[k]) / step[k]).round().clamp(0.0, 65535.0) as u16;
         let tris = vec![std::array::from_fn(|i| q(c[i / 3][i % 3], i % 3))];
         let runs = runs_of(lo, step, &tris);
-        let b = Arc::new(Bottom { lo, step, tris, triangles: 1, centre: [0.0, 0.0, -1.2], radius: 7.1, runs });
+        let b = Arc::new(Bottom { lo, step, opaque: tris.len(), tris, triangles: 1, centre: [0.0, 0.0, -1.2], radius: 7.1, runs });
         let mut bottoms = HashMap::new();
         bottoms.insert(0x2000u64, b);
         let mut d = [0u32; 16];
@@ -1147,7 +1279,7 @@ mod tests {
         }
         d[12] = 0xFF << 24;
         d[14] = 0x2000;
-        let mut grid = vec![0u64; NX * NY * NZ / 64];
+        let mut grid = vec![0u64; 2 * WORDS];
         let origin = [-((NX / 2) as i32), -((NY / 2) as i32), -((NZ / 2) as i32)];
         assert_eq!(fill(&mut grid, origin, &[d], &bottoms), 1);
         let on = |x: i32, y: i32, z: i32| {
@@ -1161,13 +1293,62 @@ mod tests {
         assert!(!on(-4, -4, 0));
     }
 
+    /// A house of walls, a roof and a floor with a window in one wall: the sun goes through the pane and not
+    /// through the roof; and where nothing is called opaque all of it stands.
+    #[test]
+    fn the_sun_goes_through_a_pane_and_not_through_a_roof() {
+        let quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3], e: [f32; 3]| vec![[a, b, c], [b, e, c]];
+        let (w, h) = (6.0, 3.0);
+        let mut walls = quad([-w, -w, h], [w, -w, h], [-w, w, h], [w, w, h]);
+        walls.extend(quad([-w, -w, -1.5], [w, -w, -1.5], [-w, w, -1.5], [w, w, -1.5]));
+        for s in [-w, w] {
+            walls.extend(quad([s, -w, -1.5], [s, w, -1.5], [s, -w, h], [s, w, h]));
+        }
+        walls.extend(quad([-w, -w, -1.5], [w, -w, -1.5], [-w, -w, h], [w, -w, h]));
+        let pane = quad([-w, w, -1.5], [w, w, -1.5], [-w, w, h], [w, w, h]);
+        let place_of = |opaque: usize, flags: u32| {
+            let all: Vec<[[f32; 3]; 3]> = walls.iter().chain(&pane).copied().collect();
+            let (lo, step) = ([-w, -w, -1.5], [2.0 * w / 65535.0, 2.0 * w / 65535.0, 4.5 / 65535.0]);
+            let tris: Vec<[u16; 9]> = all.iter().map(|c| std::array::from_fn(|i| ((c[i / 3][i % 3] - lo[i % 3]) / step[i % 3]).round() as u16)).collect();
+            let runs = runs_of(lo, step, &tris);
+            let b = Bottom { lo, step, opaque, triangles: tris.len() as u64, tris, centre: [0.0; 3], radius: 20.0, runs };
+            let mut d = [0u32; 16];
+            for i in [0, 5, 10] {
+                d[i] = 1.0f32.to_bits();
+            }
+            (d[12], d[13], d[14]) = (0xFF << 24, flags << 24, 0x2000);
+            let mut grid = vec![0u64; 2 * WORDS];
+            fill(&mut grid, ORIGIN, &[d], &HashMap::from([(0x2000u64, Arc::new(b))]));
+            grid
+        };
+        let at = |grid: &[u64], p: [f32; 3]| {
+            let q: [usize; 3] = std::array::from_fn(|k| ((p[k] / CELL).floor() as i32 - ORIGIN[k]) as usize);
+            let i = (q[2] * NY + q[1]) * NX + q[0];
+            grid[i / 64] >> (i % 64) & 1 == 1
+        };
+        let eye = [0.0, 0.0, 0.2];
+        let grid = place_of(walls.len(), 0);
+        let (all, solid) = grid.split_at(WORDS);
+        let (window, roof) = ([0.0, w, 0.2], [0.0, 0.0, h]);
+        assert!(at(all, window) && at(all, roof) && !at(solid, window) && at(solid, roof));
+        assert!(roof_kept(all, solid, ORIGIN, eye));
+        // An instance that says all of it is opaque, or none, is taken at its word.
+        assert!(at(&place_of(walls.len(), 4)[WORDS..], window));
+        let none = place_of(walls.len(), 8);
+        assert!(filled(&none[WORDS..]) == 0 && !roof_kept(&none[..WORDS], &none[WORDS..], ORIGIN, eye));
+        // The roof alone not opaque: the sun stays out.
+        let mut bare = grid.clone();
+        (0..WORDS).filter(|i| i * 64 / (NX * NY) >= 38).for_each(|i| bare[WORDS + i] = 0);
+        assert!(!roof_kept(&bare[..WORDS], &bare[WORDS..], ORIGIN, eye));
+    }
+
     /// Boxes of a metre on a floor: each a bottom level of its own, 300 of them, and the camera's
     /// space: the instances less `eye`.
     fn scene(eye: [f32; 3], car: [f32; 3]) -> (Vec<[u32; 16]>, HashMap<u64, Arc<Bottom>>) {
         let tris: Vec<[u16; 9]> = vec![[0, 0, 0, 65535, 0, 0, 0, 65535, 0], [0, 0, 65535, 65535, 0, 65535, 0, 65535, 65535]];
         let (lo, step) = ([-0.5f32; 3], [1.0 / 65535.0f32; 3]);
         let runs = runs_of(lo, step, &tris);
-        let b = Arc::new(Bottom { lo, step, tris, triangles: 2, centre: [0.0; 3], radius: 0.87, runs });
+        let b = Arc::new(Bottom { lo, step, opaque: tris.len(), tris, triangles: 2, centre: [0.0; 3], radius: 0.87, runs });
         let mut instances = Vec::new();
         let mut bottoms = HashMap::new();
         let mut put = |n: u64, at: [f32; 3]| {
@@ -1213,8 +1394,8 @@ mod tests {
     #[test]
     fn what_stands_still_is_placed_once_and_what_moves_each_time() {
         let mut layers = Layers::new();
-        let mut grid = vec![0u64; NX * NY * NZ / 64];
-        let mut whole = vec![0u64; NX * NY * NZ / 64];
+        let mut grid = vec![0u64; 2 * WORDS];
+        let mut whole = vec![0u64; 2 * WORDS];
         let mut stills = 0;
         for step in 0..40 {
             // The camera drives 1.5 m a top level along x, a car ahead of it.
@@ -1247,7 +1428,7 @@ mod tests {
     #[test]
     fn what_leaves_its_place_is_not_left_behind() {
         let mut layers = Layers::new();
-        let mut grid = vec![0u64; NX * NY * NZ / 64];
+        let mut grid = vec![0u64; 2 * WORDS];
         let eye = [1010.0, 2020.0, 0.0];
         let parked = [1012.25, 2020.75, 0.25];
         for _ in 0..3 {
@@ -1261,7 +1442,7 @@ mod tests {
         // A second on, the still grid is made without it.
         layers.made = layers.made.map(|t| t - std::time::Duration::from_millis(1100));
         let (_, made) = layers.top(&mut grid, ORIGIN, &instances, eye, &bottoms);
-        let mut whole = vec![0u64; NX * NY * NZ / 64];
+        let mut whole = vec![0u64; 2 * WORDS];
         fill(&mut whole, ORIGIN, &instances, &bottoms);
         assert_eq!(cells_about(&grid, made), cells_about(&whole, eye));
     }
@@ -1286,12 +1467,12 @@ mod tests {
             })
             .collect();
         let runs = runs_of(lo, step, &tris);
-        let b = Arc::new(Bottom { lo, step, tris, triangles: 1500, centre: [0.0; 3], radius: 2.6, runs });
+        let b = Arc::new(Bottom { lo, step, opaque: tris.len(), tris, triangles: 1500, centre: [0.0; 3], radius: 2.6, runs });
         let spots: Vec<[f32; 3]> = (0..1200).map(|_| [random() * 120.0 - 60.0, random() * 120.0 - 60.0, random() * 8.0]).collect();
         let bottoms: HashMap<u64, Arc<Bottom>> = (0..1200u64).map(|n| (0x1000 + n, b.clone())).collect();
         for speed in [0.0f32, 1.0, 3.0, 6.0] {
             let mut layers = Layers::new();
-            let mut grid = vec![0u64; NX * NY * NZ / 64];
+            let mut grid = vec![0u64; 2 * WORDS];
             let mut spent = [0.0f64; 2];
             for t in 0..30 {
                 let x = speed * t as f32;
@@ -1324,11 +1505,21 @@ mod tests {
     #[test]
     fn small_processors_place_fewer_grids() {
         assert_eq!((pace_of(8), pace_of(12), pace_of(16)), (PACE_SMALL, PACE_SMALL, PACE));
+        assert_eq!((spaced(200, 20), spaced(200, 150), spaced(200, 600)), (200, 600, 1500));
+    }
+
+    /// Half a second under a sign leaves a street a street; the same light at any rate of calls.
+    #[test]
+    fn the_place_changes_slowly() {
+        let under = |calls: usize, s: f32| (0..calls).fold(1.0, |v, _| settle(v, 0.0, s / calls as f32));
+        assert!(under(1, 0.5) > 0.5);
+        assert!(under(1, 3.0) < 0.15);
+        assert!((under(1, 1.0) - under(60, 1.0)).abs() < 1e-4);
     }
 
     #[test]
     fn a_roof_hides_the_sky() {
-        let mut grid = vec![0u64; NX * NY * NZ / 64];
+        let mut grid = vec![0u64; 2 * WORDS];
         assert_eq!(open_above(&grid, ORIGIN, [0.3, 0.3, 0.3]), 1.0);
         // A floor under the camera changes nothing, a roof of 20 m across 2.5 m over it does.
         let mut slab = |z: usize, half: usize| {
@@ -1342,6 +1533,34 @@ mod tests {
         slab(NZ / 2 - 3, 60);
         slab(NZ / 2 + 5, 20);
         assert_eq!(open_above(&grid, ORIGIN, [0.3, 0.3, 0.3]), 0.0);
+    }
+
+    /// A bridge's deck, 6 m up and 40 m across, over open sides: none of the sky above, some
+    /// of it aside; walls round the same place shut it.
+    #[test]
+    fn a_bridge_is_open_at_its_sides() {
+        let mut grid = vec![0u64; 2 * WORDS];
+        let mut set = |x: usize, y: usize, z: usize| {
+            let i = (z * NY + y) * NX + x;
+            grid[i / 64] |= 1 << (i % 64);
+        };
+        for y in NY / 2 - 40..NY / 2 + 40 {
+            for x in NX / 2 - 40..NX / 2 + 40 {
+                set(x, y, NZ / 2 + 12);
+            }
+        }
+        let bridge = |grid: &[u64]| sky_open(grid, ORIGIN, [0.3, 0.3, 0.3]);
+        let open = bridge(&grid);
+        assert!(open_above(&grid, ORIGIN, [0.3, 0.3, 0.3]) == 0.0 && open > 0.3 && open <= 0.7, "{open}");
+        for z in NZ / 2..NZ / 2 + 12 {
+            for k in NX / 2 - 40..NX / 2 + 40 {
+                for (x, y) in [(k, NY / 2 - 40), (k, NY / 2 + 39), (NX / 2 - 40, k), (NX / 2 + 39, k)] {
+                    let i = (z * NY + y) * NX + x;
+                    grid[i / 64] |= 1 << (i % 64);
+                }
+            }
+        }
+        assert_eq!(bridge(&grid), 0.0);
     }
 
     #[test]

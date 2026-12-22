@@ -672,6 +672,8 @@ function renderPathSettingRow(key: keyof Paths): string {
           value="${esc(val)}" placeholder="${esc(help)}" title="${esc(val)}">
         ${clearBtn}
         ${field.key === 'cacheDir' ? `<button type="button" class="btn sm" id="open-cache" data-action="open-cache">${tx('Open shader cache')}</button>` : ''}
+        ${field.key === 'cacheDir' ? `<button type="button" class="btn sm" id="clear-loading-cache" data-action="clear-loading-cache">${tx('Clear loading cache')}</button>
+        <button type="button" class="btn sm" id="rebuild-shaders" data-action="rebuild-shaders">${tx('Rebuild shaders')}</button>` : ''}
         ${file ? `<button type="button" class="btn sm" data-runner-action="gameFile">${tx('Choose file')}</button>` : ''}
         ${fixed ? (status.invalid && facts.runtimeDir ? `<button type="button" class="btn sm" data-runner-action="repair">${tx('Use bundled core')}</button>` : '')
           : `<button type="button" class="btn sm" id="browse-${field.key}" data-pick="${field.key}">${icons.folder}<span>${file ? tx('Choose folder') : tx('Browse')}</span></button>`}

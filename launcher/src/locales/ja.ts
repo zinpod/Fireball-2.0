@@ -1624,5 +1624,16 @@ export default {
   "Safe settings: frame generation off": "安全な設定: フレーム生成オフ",
   "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "RTX 20/30 シリーズでは、DLSS フレーム生成はアンロッカー経由で動作するため、カクつくことがあります。通常は FSR フレーム生成の方が滑らかです。",
   "Use FSR": "FSR を使う",
-  "Frame generation: FSR": "フレーム生成: FSR"
+  "Frame generation: FSR": "フレーム生成: FSR",
+  "Clear loading cache": "読み込みキャッシュを消去",
+  "Rebuild shaders": "シェーダーを再構築",
+  "There is nothing to clear.": "消去するものはありません。",
+  "This frees {0} GB.": "{0} GB の空きができます。",
+  "Use this only for broken or missing graphics. Every shader must be prepared again, and the game stutters until that is done.": "グラフィックの破損や欠落がある場合にのみ使用してください。すべてのシェーダーを準備し直す必要があり、完了するまでゲームがカクつきます。",
+  "The game fills this cache again as you play, so the first loads can take longer. It does not change the frame rate.": "このキャッシュはプレイ中に再び作成されるため、最初の読み込みが長くなることがあります。フレームレートは変わりません。",
+  "Shader cache cleared. Prepare shaders before you play.": "シェーダーキャッシュを消去しました。プレイする前にシェーダーを準備してください。",
+  "Loading cache cleared.": "読み込みキャッシュを消去しました。",
+  "Some cache files are in use. Close the game and try again.": "一部のキャッシュファイルが使用中です。ゲームを終了してもう一度お試しください。",
+  "Smooth frame pacing": "フレーム間隔の安定化",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "フレームレートが上限に届かないとき、フレームの間隔を均等に保ちます。入力遅延がわずかに増えることがあります。",
 } satisfies Record<string, string>

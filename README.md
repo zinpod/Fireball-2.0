@@ -51,7 +51,7 @@ If Windows says the Microsoft Edge WebView2 Runtime is missing, install the Ever
 3. Click **Prepare Shaders** and let it finish. This takes a while the first time; later starts are much faster. If it stops, click it again: finished shaders are kept.
 4. Press **Play**.
 
-**After updating to 0.9.0:** keep your shader cache. The first launch prepares the changed shaders once, so expect a short wait.
+**After updating to 0.9.2:** keep your shader cache. The first launch prepares the changed shaders once, so expect a short wait.
 
 ## The launcher
 

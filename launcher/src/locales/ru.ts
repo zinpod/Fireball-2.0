@@ -1712,5 +1712,16 @@ export default {
   "Safe settings: frame generation off": "Безопасные настройки: генерация кадров выключена",
   "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "На видеокартах RTX 20 и 30 серии генерация кадров DLSS работает через анлокер и может подтормаживать. Генерация кадров FSR обычно плавнее.",
   "Use FSR": "Использовать FSR",
-  "Frame generation: FSR": "Генерация кадров: FSR"
+  "Frame generation: FSR": "Генерация кадров: FSR",
+  "Clear loading cache": "Очистить кэш загрузки",
+  "Rebuild shaders": "Пересобрать шейдеры",
+  "There is nothing to clear.": "Очищать нечего.",
+  "This frees {0} GB.": "Это освободит {0} ГБ.",
+  "Use this only for broken or missing graphics. Every shader must be prepared again, and the game stutters until that is done.": "Используйте только при повреждённой или пропавшей графике. Все шейдеры придётся подготовить заново, а до этого игра будет подтормаживать.",
+  "The game fills this cache again as you play, so the first loads can take longer. It does not change the frame rate.": "Игра снова заполнит этот кэш по ходу игры, поэтому первые загрузки могут занять больше времени. На частоту кадров это не влияет.",
+  "Shader cache cleared. Prepare shaders before you play.": "Кэш шейдеров очищен. Подготовьте шейдеры перед игрой.",
+  "Loading cache cleared.": "Кэш загрузки очищен.",
+  "Some cache files are in use. Close the game and try again.": "Некоторые файлы кэша используются. Закройте игру и повторите попытку.",
+  "Smooth frame pacing": "Равномерная подача кадров",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "Выравнивает интервалы между кадрами, когда игра не достигает предела частоты кадров. Может немного увеличить задержку ввода.",
 } satisfies Record<string, string>

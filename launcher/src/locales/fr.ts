@@ -1699,5 +1699,16 @@ export default {
   "Safe settings: frame generation off": "Réglages sûrs : génération d’images désactivée",
   "On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. FSR Frame Generation is usually smoother.": "Sur les cartes RTX série 20 et 30, la génération d’images DLSS passe par le déverrouilleur et peut saccader. La génération d’images FSR est généralement plus fluide.",
   "Use FSR": "Utiliser FSR",
-  "Frame generation: FSR": "Génération d’images : FSR"
+  "Frame generation: FSR": "Génération d’images : FSR",
+  "Clear loading cache": "Vider le cache de chargement",
+  "Rebuild shaders": "Reconstruire les shaders",
+  "There is nothing to clear.": "Il n’y a rien à vider.",
+  "This frees {0} GB.": "Cela libère {0} Go.",
+  "Use this only for broken or missing graphics. Every shader must be prepared again, and the game stutters until that is done.": "À utiliser uniquement si des graphismes sont cassés ou manquants. Tous les shaders devront être préparés à nouveau et le jeu saccadera d’ici là.",
+  "The game fills this cache again as you play, so the first loads can take longer. It does not change the frame rate.": "Le jeu remplit à nouveau ce cache pendant que vous jouez, les premiers chargements peuvent donc être plus longs. La fréquence d’images ne change pas.",
+  "Shader cache cleared. Prepare shaders before you play.": "Cache de shaders vidé. Préparez les shaders avant de jouer.",
+  "Loading cache cleared.": "Cache de chargement vidé.",
+  "Some cache files are in use. Close the game and try again.": "Des fichiers du cache sont en cours d’utilisation. Fermez le jeu et réessayez.",
+  "Smooth frame pacing": "Cadence d’images régulière",
+  "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.": "Espace régulièrement les images quand le jeu tourne sous le plafond de fréquence d’images. Peut augmenter légèrement la latence d’entrée.",
 } satisfies Record<string, string>

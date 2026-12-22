@@ -1,5 +1,5 @@
-//! The decoded-result store keeps file-backed BCPack and large plain zlib
-//! results across runs. Set `LARP_DSTORAGE_STORE_ZLIB=0` for BCPack only.
+//! The decoded-result store keeps file-backed BCPack results across runs.
+//! Large plain zlib results are opt-in with `LARP_DSTORAGE_STORE_ZLIB=1`.
 //!
 //! An entry is keyed by what decides its bytes: the file as the title
 //! opened it (its path, size and modification time), the source offset and
@@ -264,7 +264,13 @@ fn current_store() -> Option<&'static Store> {
 
 fn store_zlib_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("LARP_DSTORAGE_STORE_ZLIB").as_deref() != Ok("0"))
+    *ENABLED.get_or_init(|| zlib_store_asked(std::env::var("LARP_DSTORAGE_STORE_ZLIB").ok().as_deref()))
+}
+
+/// Off unless asked for: writing the inflated records during play caused freezes of
+/// several seconds, at the budget and while an empty store filled (VODKA fd610c0d, #4993).
+fn zlib_store_asked(raw: Option<&str>) -> bool {
+    matches!(raw.unwrap_or_default().trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes")
 }
 
 fn parse_cap_bytes(raw: Option<&str>) -> u64 {
@@ -1284,7 +1290,7 @@ mod tests {
         assert!(wanted(&Request { options: ZLIB | MEMORY_SOURCE, ..req }, file).is_none());
         assert!(wanted(&req, None).is_none());
         assert!(wanted(&Request { options: 2, ..req }, file).is_some());
-        if std::env::var("LARP_DSTORAGE_STORE_ZLIB").as_deref() == Ok("0") {
+        if !store_zlib_enabled() {
             assert!(wanted(&req, file).is_none());
             LOCAL_STORE.set(None);
             return;
@@ -1434,6 +1440,16 @@ mod tests {
             ..fake_request(offset, payload.len() as u32)
         });
         entry
+    }
+
+    #[test]
+    fn plain_zlib_is_kept_only_when_asked_for() {
+        for raw in [None, Some(""), Some("0"), Some("auto"), Some("off"), Some("2")] {
+            assert!(!zlib_store_asked(raw), "{raw:?}");
+        }
+        for raw in ["1", " ON ", "true", "Yes"] {
+            assert!(zlib_store_asked(Some(raw)), "{raw}");
+        }
     }
 
     #[test]

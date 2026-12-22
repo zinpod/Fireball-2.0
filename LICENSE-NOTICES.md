@@ -60,6 +60,15 @@ Fireball keeps each piece behind its own switch, so starts without low-end mode 
 
 Two start-up fixes in Fireball 0.9.1 are also ported from AURA: asking Windows again for up to 10 seconds when it refuses memory for the card's device, queues or fences (`9e62925`, in `larp-gpu` `host.rs`), and waiting for the game to lay out its frame memory before the loading picture binds it (`0d6b93b`, in `apps/larp` `hooks.rs`).
 
+## Fireball 0.9.2
+
+All of the sources below are GPL-3.0 or GPL-3.0-or-later.
+
+- **AURA** 1.1.5 (nogueiraaaabb/aura, `b6a6f64`): the newer low-end lighting, its shader edits, grid pacing and FSR ghosting changes, kept to low-end mode.
+- **VODKA** (skuza-oss/vodka, up to `e71f45ab`): adaptive frame pacing (**MiB119**, #2566), frame timers, the lighting part gates (**Baboi2**, #5123), distant window barrier (**BUZZARDGTA**, **Obuk0**, #4360), view slot, probe buffer and reflection tile fixes (**HabibX34**, **man4red**), frame job pool (**notgoodatstocks** #4882, **switchboy** #1428, **BigBungus1234** #3402, Vilocity), texture reader deferral and refunds (**lixonik** #2796, **andrewpozdnakov7-jpg**, **Agellar**, **Nik1313132** #4678), heap waits (**Ibn-batutta** #5121), raw mouse (**Gaetarra** #4069), hair tables, clothing, shadow, material mask, derivative, Radeon ray tracing, weather, input, streaming and stability fixes. Part C's wait for Part A1 adapts #3666 and `larp-more-better` #245 (**iPixzl**, **ZakME**).
+- **larp-more-better**: the 16-bit depth bias correction and the waits in the game's locks, queues and frame heap (`larp-loader` `spin_fixes`).
+- **PengVIn** 0.3.1: the small texture page fix.
+
 ## Mesh records (RX 5000 and other cards without mesh shaders)
 
 Fireball 0.9.1 runs the game's mesh programs as a compute pass and a draw ("mesh records") on cards without mesh shaders. The design and the first implementation are from **gabztoo**'s **LumeGX-RDNA1** (GPL-3.0-or-later), https://github.com/gabztoo/LumeGX-RDNA1 (from `6a6555b`), adapted to Fireball's layer in `larp-shader` (`emit/mesh_records.rs`) and `larp-gpu` (`meshrecords.rs`).
