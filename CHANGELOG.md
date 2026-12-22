@@ -9,7 +9,7 @@
 - **Fewer freezes while loading.** Fireball no longer writes unpacked game data to disk while you play. On a full or busy drive that could stall the game for seconds. Existing files can be removed with the new launcher button below.
 - **Long sessions.** Small textures now give their memory back when the game is done with them, and some effects no longer take a new graphics slot on every draw.
 - **Busy processors.** Several of the game's own waits now yield instead of spinning, so other threads get the time.
-- **Stutters when the processor falls behind.** A drawing thread that holds up a frame for more than 5 ms now gets extra priority until it is done, and the game's worker threads are woken together once their work is queued. Texture reads the game is waiting on also go ahead of background ones.
+- **Stutters when the processor falls behind.** A drawing thread that holds up a frame for more than 5 ms now gets extra priority until it is done. Texture reads the game is waiting on also go ahead of background ones.
 - **Less processor work while driving.** Fireball now keeps the texture tables that are still correct when new parts of the city load, instead of rebuilding all of them. Large drawing jobs also start earlier, so they are less likely to finish last.
 - **Crash after a long hitch.** The game's pool of frame jobs is larger, and a job that finds it empty waits for a free one instead of closing the game.
 - **Night scenes.** Glass no longer flickers, and distant windows no longer stay white or flash.
