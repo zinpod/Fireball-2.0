@@ -56,12 +56,12 @@ fn control(view: &SettingsView, index: usize) -> Rect {
 #[test]
 fn pointer_hits_controls_before_their_rows() {
     let view = page();
-    // Fireball: the tabs run down the rail, under the mark and above the live card.
-    let mut bottom = LOGO.bottom();
+    // Fireball: the tabs run down the rail, under the name and above the live card.
+    let mut bottom = NAME.bottom();
     for (i, rect) in tabs(&view) {
         assert!(rect.y >= bottom && rect.bottom() <= VRAM.y && rect.right() <= RAIL.right());
         assert!(rect.height >= 24.0);
-        assert!(measure(&view.tabs[i], TAB) <= rect.width - 36.0);
+        assert!(measure(&view.tabs[i].to_uppercase(), TAB) <= rect.width - TAB_LABEL - TAB_PAD);
         assert_eq!(view.target(rect.center()), Some(Target::Tab(i)));
         bottom = rect.bottom();
     }

@@ -1,11 +1,13 @@
 use super::layout::*;
 use super::{Control, Row, Setting, SettingsView, Target, SIZE};
 use crate::text::{baseline, fit, measure, Face, TextStyle};
-use crate::widgets::{self, ButtonLook, Stepper};
-use crate::{Canvas, Picture, Point, Rect, Rgb, Theme};
+use crate::widgets::{self, ButtonLook, Icon, Stepper};
+use crate::theme::RED;
+use crate::{Canvas, Picture, Point, Rect, Rgb, Size, Theme};
 
 pub(super) fn panel(view: &SettingsView, theme: &Theme, scale: f32, opacity: u32) -> Picture {
     let mut canvas = Canvas::panel(SIZE, scale, theme.bg, opacity);
+    page(&mut canvas, theme);
     rail(&mut canvas, theme, view);
     lead(&mut canvas, theme, view);
     list(&mut canvas, theme, view);
@@ -14,8 +16,8 @@ pub(super) fn panel(view: &SettingsView, theme: &Theme, scale: f32, opacity: u32
         info(&mut canvas, theme, view);
     }
     footer(&mut canvas, theme, view);
-    canvas.outline(PANEL, 10.0, 1.0, theme.line);
-    canvas.finish(10.0)
+    canvas.outline(PANEL, CORNER, 1.0, theme.card_line());
+    canvas.finish(CORNER)
 }
 
 fn text(c: &mut Canvas, x: f32, y: f32, s: &str, style: TextStyle, colour: Rgb) -> f32 {
@@ -27,50 +29,68 @@ fn centred(c: &mut Canvas, rect: Rect, s: &str, style: TextStyle, colour: Rgb) {
     text(c, rect.center().x - measure(&s, style) / 2.0, rect.center().y, &s, style, colour);
 }
 
-/// Fireball: the rail: the mark and name, then a pill a tab (the open one filled with the accent).
+/// Fireball: the page beside the rail, raised from it like the launcher's,
+/// with ember light in its far corner.
+fn page(c: &mut Canvas, t: &Theme) {
+    // Past the panel's edge, so only the corner by the rail shows its curve.
+    let page = Rect::new(PAGE_RECT.x, PAGE_RECT.y, PAGE_RECT.width + CORNER, PAGE_RECT.height + CORNER);
+    c.surface(page, CORNER, t.panel);
+    c.glow(PAGE_RECT, 0.0, Point::new(PAGE_RECT.right(), -24.0), Size::new(520.0, 230.0), RED, 0.11);
+    c.outline(page, CORNER, 1.0, t.card_line());
+}
+
+fn tab_icon(name: &str) -> Icon {
+    match name {
+        "Graphics" => Icon::Picture,
+        "Display" => Icon::Screen,
+        "Controls" => Icon::Pad,
+        "Key bindings" => Icon::Keyboard,
+        _ => Icon::Sliders,
+    }
+}
+
+/// Fireball: the rail, as in the launcher: the badge and name, then the tabs.
 fn rail(c: &mut Canvas, t: &Theme, view: &SettingsView) {
-    c.surface(RAIL, 0.0, t.panel);
-    c.fill(Rect::new(RAIL.right() - 1.0, 0.0, 1.0, RAIL.height), t.line);
-    widgets::logo(c, t, Point::new(LOGO.x, LOGO.y), LOGO.width);
-    let brand = TextStyle::new(Face::ItalicBlack, 19.0);
-    let x = LOGO.right() + 9.0;
-    text(c, x, LOGO.center().y, &fit("FIREBALL", brand, RAIL.right() - x - 12.0), brand, t.fg);
+    let middle = LOGO.center();
+    c.glow(RAIL, 0.0, middle, Size::new(72.0, 72.0), RED, 0.34);
+    widgets::logo(c, Point::new(LOGO.x, LOGO.y), LOGO.width);
+    centred(c, NAME, "FIREBALL", BRAND, t.fg);
     for (i, rect) in tabs(view) {
-        let radius = rect.height / 2.0;
         let colour = if i == view.tab {
-            c.rounded(rect, radius, t.accent);
-            t.on_accent
+            widgets::chosen(c, t, rect, TAB_RADIUS, 0.3);
+            t.accent
         } else if view.hover == Some(Target::Tab(i)) {
-            c.rounded(rect, radius, t.surface);
+            c.surface(rect, TAB_RADIUS, t.surface);
             t.fg
         } else {
             t.muted
         };
-        let label = fit(&view.tabs[i], TAB, (rect.width - 36.0).max(0.0));
-        text(c, rect.x + 18.0, rect.center().y, &label, TAB, colour);
+        let y = rect.center().y;
+        widgets::icon(c, tab_icon(&view.tabs[i]), Point::new(rect.x + TAB_PAD, y - TAB_ICON / 2.0), TAB_ICON, colour);
+        let label = fit(&view.tabs[i].to_uppercase(), TAB, (rect.width - TAB_LABEL - TAB_PAD).max(0.0));
+        text(c, rect.x + TAB_LABEL, y, &label, TAB, colour);
+    }
+    let version = fit(&format!("v{}", view.version), SMALL, VERSION.width);
+    centred(c, VERSION, &version, SMALL, t.subtle);
+}
+
+/// Fireball: the page's header: the open tab's name, the limiter's warning
+/// under it, and the way out.
+fn lead(c: &mut Canvas, t: &Theme, view: &SettingsView) {
+    if let Some(name) = view.tabs.get(view.tab) {
+        let name = fit(&name.to_uppercase(), PAGE, CLOSE.x - LEAD.x - 16.0);
+        text(c, LEAD.x, CLOSE.center().y + 2.0, &name, PAGE, t.fg);
     }
     let hover = view.hover == Some(Target::Close);
     if hover {
         c.rounded(CLOSE, 7.0, t.surface);
     }
-    let style = TextStyle::new(Face::SemiBold, 15.0);
+    let style = TextStyle::new(Face::SemiBold, 14.0);
     let y = CLOSE.center().y;
     let x = CLOSE.x + 10.0;
     let width = text(c, x, y, "Close", style, if hover { t.fg } else { t.muted });
     widgets::key_cap(c, t, Point::new(x + width + 8.0, y), "Esc");
-}
-
-/// Fireball: the page's header: the open tab's name with an ember underline, and the limiter's
-/// warning under it.
-fn lead(c: &mut Canvas, t: &Theme, view: &SettingsView) {
-    let width = CLOSE.x - LEAD.x - 16.0;
-    let middle = CLOSE.center().y;
-    if let Some(name) = view.tabs.get(view.tab) {
-        let name = fit(name, PAGE, width);
-        let end = text(c, LEAD.x, middle, &name, PAGE, t.fg);
-        c.rounded(Rect::new(LEAD.x, middle + 17.0, end.min(56.0), 3.0), 1.5, t.accent);
-    }
-    c.fill(rule(LEAD.x, LEAD.bottom() - 1.0, LEAD.right()), t.line);
+    c.fill(rule(LEAD.x, LEAD.bottom() - 1.0, LEAD.right()), t.card_line());
     if let Some(limit) = &view.limiter {
         let mut detail = String::new();
         for s in [&limit.figure, &limit.tip].into_iter().flatten().filter(|s| !s.is_empty()) {
@@ -97,7 +117,8 @@ fn list(c: &mut Canvas, t: &Theme, view: &SettingsView) {
         for (i, rect, line) in list.visible_rows() {
             match &view.rows[i] {
                 Row::Heading { title, major, .. } => {
-                    let style = if *major { TITLE } else { TextStyle::new(Face::Bold, 15.0) };
+                    let style = if *major { TITLE } else { GROUP };
+                    let title = title.to_uppercase();
                     // Wait until the heading clears the footer, including descenders.
                     let y = rect.y + line.title_middle;
                     if y + NOTE_HEIGHT / 2.0 > LIST.bottom() {
@@ -105,16 +126,24 @@ fn list(c: &mut Canvas, t: &Theme, view: &SettingsView) {
                     }
                     let right = rect.right() - (LABEL_X - rect.x);
                     if *major {
-                        c.fill(rule(LABEL_X, rect.y, right), t.line);
+                        c.fill(rule(LABEL_X, rect.y, right), t.card_line());
                     }
-                    text(c, LABEL_X, y, &fit(title, style, right - LABEL_X), style, t.fg);
+                    text(c, LABEL_X, y, &fit(&title, style, right - LABEL_X), style, t.fg);
                     let mut y = rect.y + line.note_top;
                     for note in &line.notes {
                         text(c, LABEL_X, y + NOTE_HEIGHT / 2.0, note, NOTE, t.muted);
                         y += NOTE_HEIGHT;
                     }
                 }
-                Row::Setting(setting) => row(c, t, view, i, rect, setting),
+                Row::Setting(setting) => {
+                    // A hairline between neighbours, as in the launcher's
+                    // groups. The selected row has its own edge.
+                    let after = i > 0 && matches!(view.rows[i - 1], Row::Setting(_));
+                    if after && view.selected != i && view.selected + 1 != i {
+                        c.fill(rule(LABEL_X, rect.y, rect.right() - 8.0), t.card_line());
+                    }
+                    row(c, t, view, i, rect, setting);
+                }
             }
         }
     });
@@ -127,7 +156,7 @@ fn list(c: &mut Canvas, t: &Theme, view: &SettingsView) {
 fn row(c: &mut Canvas, t: &Theme, view: &SettingsView, i: usize, rect: Rect, setting: &Setting) {
     let selected = view.selected == i;
     if selected {
-        c.surface(rect, 8.0, t.surface);
+        widgets::chosen(c, t, rect, 10.0, 0.2);
     }
     let y = rect.center().y;
     let control = control_rect(&setting.control, y);
@@ -153,7 +182,7 @@ fn row(c: &mut Canvas, t: &Theme, view: &SettingsView, i: usize, rect: Rect, set
             };
             let stepper = Stepper {
                 value, pips: (*index, *count), previous: *index > 0, next: *index < count.saturating_sub(1),
-                hover, selected,
+                hover,
             };
             widgets::stepper(c, t, control, &stepper);
         }
@@ -182,8 +211,8 @@ fn row(c: &mut Canvas, t: &Theme, view: &SettingsView, i: usize, rect: Rect, set
 }
 
 fn card(c: &mut Canvas, t: &Theme, rect: Rect) {
-    c.surface(rect, 10.0, t.panel);
-    c.outline(rect, 10.0, 1.0, t.line);
+    c.surface(rect, CORNER, t.card());
+    c.outline(rect, CORNER, 1.0, t.card_line());
 }
 
 /// Fireball: the live card at the foot of the rail: the frame rate, then the card's memory.
@@ -192,12 +221,11 @@ fn live(c: &mut Canvas, t: &Theme, view: &SettingsView) {
     if fps.is_none() && view.vram.is_none() {
         return;
     }
-    c.surface(VRAM, 14.0, t.surface);
-    c.outline(VRAM, 14.0, 1.0, t.line);
+    card(c, t, VRAM);
     let x = VRAM.x + 14.0;
     if let Some(fps) = fps {
-        let number = TextStyle::new(Face::ItalicBlack, 34.0);
-        let unit = TextStyle::new(Face::ItalicBold, 14.0);
+        let number = TextStyle::new(Face::Display, 42.0);
+        let unit = TextStyle::new(Face::Heading, 18.0).spaced(0.06);
         let digits = format!("{:.0}", fps.min(9999.0));
         let y = baseline(VRAM.y + 32.0, number);
         let advance = c.text(Point::new(x, y), &digits, number, t.fg);
@@ -225,7 +253,7 @@ fn info(c: &mut Canvas, t: &Theme, view: &SettingsView) {
     let x = layout.rect.x + INSET;
     let mut y = layout.title_y + TITLE_HEIGHT / 2.0;
     for title in &layout.title {
-        text(c, x, y, title, TITLE, t.fg);
+        text(c, x, y, title, CARD_TITLE, t.fg);
         y += TITLE_HEIGHT;
     }
     y = layout.notice_y + NOTE_HEIGHT / 2.0;
@@ -253,12 +281,10 @@ fn info(c: &mut Canvas, t: &Theme, view: &SettingsView) {
 }
 
 fn footer(c: &mut Canvas, t: &Theme, view: &SettingsView) {
-    c.surface(FOOT, 0.0, t.panel);
-    c.fill(rule(FOOT.x, FOOT.y, FOOT.right()), t.line);
+    c.fill(rule(FOOT.x + 1.0, FOOT.y, FOOT.right()), t.card_line());
     let style = TextStyle::new(Face::SemiBold, 14.0);
     let y = FOOT.center().y;
-    let version = fit(&format!("Fireball {}", view.version), style, 240.0);
-    let left = EDGE + text(c, EDGE, y, &version, style, t.muted) + 22.0;
+    let left = LABEL_X;
     let mut x = FOOT.right() - EDGE;
     for hint in view.hints.iter().rev() {
         let start = x - widgets::key_hint_width(hint);

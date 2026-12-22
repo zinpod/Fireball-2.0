@@ -151,6 +151,7 @@ test('finishing a PC fix unlocks imports if the player switched to Saves', async
 test('Manage profiles opens Settings, focuses the selector and removes the bar when leaving', async () => {
   const s = fixture()
   const bar = {}
+  s.closeAbout = () => {}
   const el = s.el
   s.el = id => id === 'settings-profile-bar' ? bar : el(id)
   await s.runAction('manage-profiles')

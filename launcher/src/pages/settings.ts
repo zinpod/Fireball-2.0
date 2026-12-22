@@ -151,9 +151,9 @@ function renderSettings(): string {
     </div>
     <div class="settings-layout">
       <div class="settings-sections" role="tablist" aria-orientation="vertical" aria-label="${tx('Settings categories')}">
-        ${settingsTabs.map(({ id, label }) => `<button type="button" role="tab" id="category-${id}"
+        ${settingsTabs.map(({ id, label, icon }) => `<button type="button" role="tab" id="category-${id}"
           aria-controls="settings-content" data-settings-tab="${id}">
-          <span>${tx(label)}${id === 'experimental' ? ' <small id="experimental-count"></small>' : ''}</span>
+          ${icons[icon]}<span>${tx(label)}${id === 'experimental' ? ' <small id="experimental-count"></small>' : ''}</span>
           <b id="changed-${id}"></b>
         </button>`).join('')}
       </div>

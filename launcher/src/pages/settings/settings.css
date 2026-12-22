@@ -34,7 +34,7 @@
 .sync-pill.is-error .link-btn { color: var(--fg); text-decoration: underline; }
 .settings-layout {
   display: grid;
-  grid-template-columns: clamp(146px, 16.5vw, 180px) minmax(0, 1fr);
+  grid-template-columns: clamp(160px, 19vw, 212px) minmax(0, 1fr);
   gap: clamp(14px, 2vw, 24px);
   align-items: start;
 }

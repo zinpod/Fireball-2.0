@@ -1,4 +1,4 @@
-//! Archivo, the launcher's typeface: measuring, wrapping and drawing.
+//! Inter and Barlow Condensed, the launcher's typefaces: measuring, wrapping and drawing.
 
 use crate::canvas::Canvas;
 use crate::geometry::Point;
@@ -8,21 +8,20 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::sync::LazyLock;
 
-/// The instances of Archivo the overlays use (weight, width).
+/// The faces the overlays share with the launcher: Inter for text, Barlow
+/// Condensed for what the launcher sets in its display face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Face {
-    /// 500, 100%: running text.
+    /// Inter 480: running text.
     Regular,
-    /// 600, 100%: values.
+    /// Inter 650: values.
     SemiBold,
-    /// 700, 100%: group titles.
+    /// Inter 750: small capitals and warnings.
     Bold,
-    /// 800, 108%: headings.
+    /// Barlow Condensed 700: tabs, group titles and units.
     Heading,
-    /// Italic 800, 112%: tabs and units.
-    ItalicBold,
-    /// Italic 900, 118%: the mark and the large figures.
-    ItalicBlack,
+    /// Barlow Condensed 800: page titles, the name and the large figures.
+    Display,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -30,28 +29,37 @@ pub struct TextStyle {
     pub face: Face,
     /// The em size, in design units.
     pub size: f32,
+    /// Extra room after each letter, in ems: CSS `letter-spacing`.
+    pub tracking: f32,
 }
 
 impl TextStyle {
     pub const fn new(face: Face, size: f32) -> Self {
-        Self { face, size }
+        Self { face, size, tracking: 0.0 }
+    }
+
+    pub const fn spaced(self, tracking: f32) -> Self {
+        Self { tracking, ..self }
     }
 }
 
-// Verified against every instance by make-fonts.py.
-const EM: f32 = 1000.0;
-const CAP_HEIGHT: f32 = 686.0;
-
 impl Face {
+    // Units per em and capital height, verified by make-fonts.py.
+    const fn metrics(self) -> (f32, f32) {
+        match self {
+            Self::Regular | Self::SemiBold | Self::Bold => (2048.0, 1490.0),
+            Self::Heading | Self::Display => (1000.0, 700.0),
+        }
+    }
+
     fn font(self) -> &'static FontRef<'static> {
-        static FONTS: LazyLock<[FontRef<'static>; 6]> = LazyLock::new(|| {
-            let files: [&[u8]; 6] = [
+        static FONTS: LazyLock<[FontRef<'static>; 5]> = LazyLock::new(|| {
+            let files: [&[u8]; 5] = [
                 include_bytes!("../assets/Regular.ttf"),
                 include_bytes!("../assets/SemiBold.ttf"),
                 include_bytes!("../assets/Bold.ttf"),
                 include_bytes!("../assets/Heading.ttf"),
-                include_bytes!("../assets/ItalicBold.ttf"),
-                include_bytes!("../assets/ItalicBlack.ttf"),
+                include_bytes!("../assets/Display.ttf"),
             ];
             files.map(|bytes| FontRef::try_from_slice(bytes).expect("embedded overlay font"))
         });
@@ -69,6 +77,7 @@ enum Mark {
 #[derive(Clone, Copy)]
 struct Pen {
     font: &'static FontRef<'static>,
+    em: f32,
     unit: f32,
     tracking: f32,
     previous: Option<GlyphId>,
@@ -77,10 +86,12 @@ struct Pen {
 
 impl Pen {
     fn new(style: TextStyle) -> Self {
+        let (em, _) = style.face.metrics();
         Self {
             font: style.face.font(),
-            unit: style.size.max(0.0) / EM,
-            tracking: if style.face == Face::ItalicBlack { -0.01 * EM } else { 0.0 },
+            em,
+            unit: style.size.max(0.0) / em,
+            tracking: style.tracking * em,
             previous: None,
             advance: 0.0,
         }
@@ -94,7 +105,7 @@ impl Pen {
         if matches!(c, '←' | '→') {
             let x = self.width();
             self.previous = None;
-            self.advance += EM;
+            self.advance += self.em;
             return (Mark::Arrow { left: c == '←' }, x);
         }
         let mut id = self.font.glyph_id(c);
@@ -179,9 +190,15 @@ pub fn fit(text: &str, style: TextStyle, width: f32) -> String {
     cut.map(|end| format!("{}…", text[..end].trim_end())).unwrap_or_default()
 }
 
+// Half a capital's height, in ems.
+fn half_capital(face: Face) -> f32 {
+    let (em, capital) = face.metrics();
+    capital / em * 0.5
+}
+
 /// The baseline that centres capitals and digits of `style` on `middle`.
 pub fn baseline(middle: f32, style: TextStyle) -> f32 {
-    middle + style.size * (CAP_HEIGHT / EM * 0.5)
+    middle + style.size * half_capital(style.face)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -204,7 +221,7 @@ impl Mask {
     fn rasterize(key: Key) -> Self {
         let font = key.face.font();
         // ab_glyph's scale is ascent minus descent, not the em size.
-        let scale = f32::from_bits(key.size_bits) * font.height_unscaled() / EM;
+        let scale = f32::from_bits(key.size_bits) * font.height_unscaled() / key.face.metrics().0;
         let glyph = key.glyph.with_scale_and_position(scale, point(f32::from(key.quarter) * 0.25, 0.0));
         let Some(outline) = font.outline_glyph(glyph) else {
             return Self::default(); // Spaces.
@@ -274,13 +291,14 @@ thread_local! {
     static CACHE: RefCell<Cache> = RefCell::default();
 }
 
-// Archivo Latin has ↑ and ↓ only. Match their shaft and flared tip.
-fn arrow(canvas: &mut Canvas, at: Point, size: f32, left: bool, colour: Rgb) {
+// The launcher's Latin Inter has ↑ and ↓ only, so draw the other two.
+fn arrow(canvas: &mut Canvas, at: Point, style: TextStyle, left: bool, colour: Rgb) {
+    let size = style.size;
     let shape = [(0.04, -0.04), (0.77, -0.04), (0.71, -0.18), (0.76, -0.18),
                  (0.96, 0.0), (0.76, 0.18), (0.71, 0.18), (0.77, 0.04), (0.04, 0.04)];
     let points = shape.map(|(x, y)| {
         let x = if left { 1.0 - x } else { x };
-        Point::new(at.x + x * size, at.y + (y - CAP_HEIGHT / EM * 0.5) * size)
+        Point::new(at.x + x * size, at.y + (y - half_capital(style.face)) * size)
     });
     canvas.polygon(&points, colour);
 }
@@ -310,7 +328,7 @@ pub(crate) fn draw(canvas: &mut Canvas, at: Point, text: &str, style: TextStyle,
                     };
                     cache.paint(key, canvas, quarters.div_euclid(4), y, colour);
                 }
-                Mark::Arrow { left } => arrow(canvas, Point::new(x, at.y), style.size, left, colour),
+                Mark::Arrow { left } => arrow(canvas, Point::new(x, at.y), style, left, colour),
             }
         }
     });
@@ -323,7 +341,7 @@ mod tests {
     use crate::Size;
     use Face::*;
 
-    const FACES: [Face; 6] = [Regular, SemiBold, Bold, Heading, ItalicBold, ItalicBlack];
+    const FACES: [Face; 5] = [Regular, SemiBold, Bold, Heading, Display];
     const BODY: TextStyle = TextStyle::new(Regular, 14.5);
     const WHITE: Rgb = Rgb([255; 3]);
 
@@ -335,9 +353,21 @@ mod tests {
                 assert_eq!(measure(&format!("1{digit}.7 ms"), style), measure("10.7 ms", style));
             }
             assert!(measure("To", style) < measure("T", style) + measure("o", style));
-            for c in "×°…’“”–↑↓".chars() {
+            for c in "×°…’“”–".chars() {
                 assert_ne!(face.font().glyph_id(c).0, 0);
             }
+        }
+        for c in "↑↓".chars() {
+            assert_ne!(SemiBold.font().glyph_id(c).0, 0);
+        }
+    }
+
+    #[test]
+    fn letter_spacing_adds_the_same_room_between_every_pair() {
+        for face in FACES {
+            let plain = TextStyle::new(face, 20.0);
+            let wide = measure("HOME", plain.spaced(0.1)) - measure("HOME", plain);
+            assert!((wide - 3.0 * 0.1 * 20.0).abs() < 0.01, "{wide}");
         }
     }
 

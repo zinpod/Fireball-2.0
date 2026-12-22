@@ -8,28 +8,43 @@ use crate::{widgets, Point, Rect};
 pub(super) const EDGE: f32 = 26.0;
 pub(super) const PANEL: Rect = Rect::new(0.0, 0.0, SIZE.width, SIZE.height);
 const FOOT_HEIGHT: f32 = 52.0;
-pub(super) const FOOT: Rect = Rect::new(0.0, SIZE.height - FOOT_HEIGHT, SIZE.width, FOOT_HEIGHT);
-/// Fireball: the side rail holds the mark, the pill tabs and the live card.
-pub(super) const RAIL: Rect = Rect::new(0.0, 0.0, 188.0, SIZE.height - FOOT_HEIGHT);
-const MARK: f32 = 28.0;
-pub(super) const LOGO: Rect = Rect::new(20.0, 22.0, MARK, MARK);
-const CLOSE_WIDTH: f32 = 102.0;
-const TAB_HEIGHT: f32 = 40.0;
+pub(super) const FOOT: Rect = Rect::new(RAIL.width, SIZE.height - FOOT_HEIGHT, SIZE.width - RAIL.width, FOOT_HEIGHT);
+/// The launcher's `--radius-md`.
+pub(super) const CORNER: f32 = 14.0;
+/// Fireball: the side rail holds the badge, the tabs, the live card and the version.
+pub(super) const RAIL: Rect = Rect::new(0.0, 0.0, 188.0, SIZE.height);
+/// What the launcher calls its workspace: the page beside the rail.
+pub(super) const PAGE_RECT: Rect = Rect::new(RAIL.width, 0.0, SIZE.width - RAIL.width, SIZE.height);
+const MARK: f32 = 76.0;
+pub(super) const LOGO: Rect = Rect::new((RAIL.width - MARK) / 2.0, 18.0, MARK, MARK);
+pub(super) const NAME: Rect = Rect::new(8.0, 104.0, RAIL.width - 16.0, 22.0);
+pub(super) const BRAND: TextStyle = TextStyle::new(Face::Display, 23.0).spaced(0.14);
+pub(super) const VERSION: Rect = Rect::new(8.0, SIZE.height - 27.0, RAIL.width - 16.0, 16.0);
+pub(super) const SMALL: TextStyle = TextStyle::new(Face::SemiBold, 12.0);
+const CLOSE_WIDTH: f32 = 98.0;
+const TAB_HEIGHT: f32 = 42.0;
 const TAB_GAP: f32 = 6.0;
 const TAB_INSET: f32 = 14.0;
-const TABS_TOP: f32 = 78.0;
+pub(super) const TAB_RADIUS: f32 = 10.0;
+pub(super) const TAB_PAD: f32 = 13.0;
+pub(super) const TAB_ICON: f32 = 18.0;
+pub(super) const TAB_LABEL: f32 = TAB_PAD + TAB_ICON + 11.0;
+const TABS_TOP: f32 = 142.0;
 pub(super) const CLOSE: Rect = Rect::new(SIZE.width - 16.0 - CLOSE_WIDTH, 14.0, CLOSE_WIDTH, 36.0);
 /// The page's own header: its title, and the limiter's warning under it.
-pub(super) const LEAD: Rect = Rect::new(RAIL.width + EDGE, 0.0, SIZE.width - RAIL.width - 2.0 * EDGE, 84.0);
-pub(super) const TAB: TextStyle = TextStyle::new(Face::ItalicBold, 17.0);
-pub(super) const PAGE: TextStyle = TextStyle::new(Face::ItalicBlack, 26.0);
-pub(super) const TITLE: TextStyle = TextStyle::new(Face::Heading, 18.0);
-pub(super) const NOTE: TextStyle = TextStyle::new(Face::Regular, 14.0);
-pub(super) const VALUE: TextStyle = TextStyle::new(Face::SemiBold, 15.5);
-pub(super) const BODY: TextStyle = TextStyle::new(Face::Regular, 14.5);
+pub(super) const LEAD: Rect = Rect::new(RAIL.width + 20.0, 0.0, SIZE.width - RAIL.width - 20.0 - EDGE, 84.0);
+pub(super) const TAB: TextStyle = TextStyle::new(Face::Heading, 17.0).spaced(0.06);
+pub(super) const PAGE: TextStyle = TextStyle::new(Face::Display, 34.0).spaced(0.02);
+/// A part of the page, and the smaller groups in it.
+pub(super) const TITLE: TextStyle = TextStyle::new(Face::Display, 22.0).spaced(0.04);
+pub(super) const GROUP: TextStyle = TextStyle::new(Face::Heading, 16.0).spaced(0.08);
+pub(super) const CARD_TITLE: TextStyle = TextStyle::new(Face::Bold, 16.0);
+pub(super) const NOTE: TextStyle = TextStyle::new(Face::Regular, 13.5);
+pub(super) const VALUE: TextStyle = TextStyle::new(Face::SemiBold, 14.5);
+pub(super) const BODY: TextStyle = TextStyle::new(Face::Regular, 14.0);
 pub(super) const RESET: &str = "Reset to default";
 
-/// Fireball: one pill a tab, down the rail.
+/// Fireball: one row a tab, down the rail.
 pub(super) fn tabs(view: &SettingsView) -> impl Iterator<Item = (usize, Rect)> + '_ {
     let room = VRAM.y - TAB_GAP - TABS_TOP;
     let count = view.tabs.len().max(1) as f32;
@@ -44,7 +59,7 @@ const CARD_WIDTH: f32 = 244.0;
 const SIDE: f32 = SIZE.width - EDGE - CARD_WIDTH;
 const TOP: f32 = LEAD.y + LEAD.height;
 /// Fireball: the live card at the foot of the rail: the frame rate and the card's memory.
-pub(super) const VRAM: Rect = Rect::new(TAB_INSET, RAIL.height - TAB_INSET - 112.0, RAIL.width - 2.0 * TAB_INSET, 112.0);
+pub(super) const VRAM: Rect = Rect::new(TAB_INSET, VERSION.y - 8.0 - 112.0, RAIL.width - 2.0 * TAB_INSET, 112.0);
 pub(super) const INSET: f32 = 18.0;
 pub(super) const INNER: f32 = CARD_WIDTH - 2.0 * INSET;
 pub(super) const BAR: Rect = Rect::new(VRAM.x + 14.0, VRAM.y + VRAM.height - 24.0, VRAM.width - 28.0, 8.0);
@@ -169,8 +184,8 @@ pub(super) fn slider_value(track: Rect) -> Rect {
     Rect::new(x, track.y, VALUE_RIGHT - x, track.height)
 }
 
-pub(super) const TAG: TextStyle = TextStyle::new(Face::SemiBold, 12.5);
-pub(super) const LABEL: TextStyle = TextStyle::new(Face::Regular, 15.5);
+pub(super) const TAG: TextStyle = TextStyle::new(Face::SemiBold, 12.0);
+pub(super) const LABEL: TextStyle = TextStyle::new(Face::Regular, 14.5);
 
 pub(super) struct Label {
     pub text: String,
@@ -267,7 +282,7 @@ impl InfoCard {
         const FACT_MARGINS: f32 = BEFORE_FACTS + 12.0 - (FACT_HEIGHT - NOTE_HEIGHT);
         let Info { title, notice, about, facts, reset } = &view.info;
         let y = TOP + 6.0;
-        let title = wrap(title, TITLE, INNER, 2);
+        let title = wrap(title, CARD_TITLE, INNER, 2);
         let title_y = y + 14.0;
         let notice_y = title_y + title.len() as f32 * TITLE_HEIGHT + 5.0;
         let reset_height = if *reset { BUTTON_HEIGHT } else { 0.0 };

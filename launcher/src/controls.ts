@@ -360,17 +360,19 @@ export const launchFields: LaunchFieldMeta[] = [
   },
 ]
 
-export const settingsTabs: { id: SettingsTab; label: string }[] = [
-  { id: 'graphics', label: 'Display' },
-  { id: 'upscaling', label: 'Upscaling & Frame Gen' },
-  { id: 'quality', label: 'Quality & World' },
-  { id: 'effects', label: 'Effects & Camera' },
-  { id: 'keybinds', label: 'Mouse & Keyboard' },
-  { id: 'controller', label: 'Controller' },
-  { id: 'game', label: 'Game & Launcher' },
-  { id: 'folders', label: 'Folders' },
-  { id: 'advanced', label: 'Advanced' },
-  { id: 'experimental', label: 'Experimental' },
+type SettingsIcon = 'tabScreen' | 'tabBolt' | 'tabPicture' | 'tabCamera' | 'tabKeyboard' | 'tabPad' | 'tabFlame' | 'folder' | 'tabSliders' | 'tabFlask'
+
+export const settingsTabs: { id: SettingsTab; label: string; icon: SettingsIcon }[] = [
+  { id: 'graphics', label: 'Display', icon: 'tabScreen' },
+  { id: 'upscaling', label: 'Upscaling & Frame Gen', icon: 'tabBolt' },
+  { id: 'quality', label: 'Quality & World', icon: 'tabPicture' },
+  { id: 'effects', label: 'Effects & Camera', icon: 'tabCamera' },
+  { id: 'keybinds', label: 'Mouse & Keyboard', icon: 'tabKeyboard' },
+  { id: 'controller', label: 'Controller', icon: 'tabPad' },
+  { id: 'game', label: 'Game & Launcher', icon: 'tabFlame' },
+  { id: 'folders', label: 'Folders', icon: 'folder' },
+  { id: 'advanced', label: 'Advanced', icon: 'tabSliders' },
+  { id: 'experimental', label: 'Experimental', icon: 'tabFlask' },
 ]
 
 export interface KeybindActionMeta {
@@ -785,6 +787,14 @@ export const icons = {
   github: `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>`,
   tabFlame: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 18c3.3 0 5.5-2.3 5.5-5.4 0-3.6-3-5.6-3.6-9.1-1.9 1.3-3 3.3-2.8 5.4-1.1-.6-1.8-1.7-2-3C5.4 7.5 4.5 9.7 4.5 12.6 4.5 15.7 6.7 18 10 18Z"/><path d="M10 18c-1.4 0-2.4-1-2.4-2.4 0-1.5 1.2-2.4 1.8-3.8.9.7 1.4 1.6 1.4 2.4.5-.3.9-.8 1.1-1.3.4.7.5 1.3.5 2.7 0 1.4-1 2.4-2.4 2.4Z"/></svg>`,
   tabSliders: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h4M12 5h4M4 10h8M4 15h2M10 15h6"/><circle cx="10" cy="5" r="2"/><circle cx="14" cy="10" r="2"/><circle cx="8" cy="15" r="2"/></svg>`,
+  // The F10 menu draws these too: larp-overlay's `Icon`.
+  tabPicture: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.2"/><path d="m5 14 3.4-4.5 2.8 3 1.8-1.8L15.5 14"/><circle cx="13.2" cy="7" r=".6"/></svg>`,
+  tabScreen: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="10" rx="1.8"/><path d="M10 13.5V17M6.5 17h7"/></svg>`,
+  tabPad: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="5.5" width="16.4" height="9.2" rx="4.6"/><path d="M6.2 8.3v3.6M4.4 10.1H8"/><path d="M12.4 11.4h.01M14.9 8.9h.01" stroke-width="2.4"/></svg>`,
+  tabKeyboard: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="4.8" width="16.4" height="10.4" rx="1.8"/><path d="M5 8.4h.01M8.4 8.4h.01M11.6 8.4h.01M15 8.4h.01" stroke-width="2.1"/><path d="M6.3 12h7.4"/></svg>`,
+  tabBolt: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 2.5 4.5 11.2H9.6L9 17.5l6.5-8.7h-5.1L11 2.5Z"/></svg>`,
+  tabCamera: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.8 6.2h2.6L7.8 4h4.4l1.4 2.2h2.6A1.3 1.3 0 0 1 17.5 7.5v7a1.3 1.3 0 0 1-1.3 1.3H3.8a1.3 1.3 0 0 1-1.3-1.3v-7a1.3 1.3 0 0 1 1.3-1.3Z"/><circle cx="10" cy="10.7" r="2.7"/></svg>`,
+  tabFlask: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.8h4M8.6 2.8v5L4.2 15a1.5 1.5 0 0 0 1.3 2.2h9a1.5 1.5 0 0 0 1.3-2.2l-4.4-7.2v-5M6.5 12.8h7"/></svg>`,
   tabDisk: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3.5h9.5L16.5 6.5V15.5a1 1 0 0 1-1 1H4.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 .5-1Z"/><path d="M6.5 3.5v4h6v-4M6.5 16.5v-5h7v5"/></svg>`,
   tabPuzzle: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3a2 2 0 1 1 4 0h3v3a2 2 0 1 1 0 4v3H4v-3a2 2 0 1 0 0-4V7Z"/></svg>`,
   tabChip: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1.5"/><path d="M8 2.5v2.5M12 2.5v2.5M8 15v2.5M12 15v2.5M2.5 8h2.5M2.5 12h2.5M15 8h2.5M15 12h2.5"/></svg>`,

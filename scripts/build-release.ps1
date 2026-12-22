@@ -400,7 +400,7 @@ $copies = [ordered]@{
     'README.md' = 'README.md'
     'CHANGELOG.md' = 'CHANGELOG.md'
     'scripts/get-runtimes.ps1' = 'scripts\get-runtimes.ps1'
-    'licenses/Archivo-OFL.txt' = 'crates\larp-overlay\assets\OFL.txt'
+    'licenses/Archivo-OFL.txt' = 'launcher\src\fonts\OFL.txt'
     'licenses/D3D12MA-LICENSE.txt' = 'crates\larp-gpu\d3d12ma\LICENSE.txt'
     'licenses/D3D12MA-NOTICES.txt' = 'crates\larp-gpu\d3d12ma\NOTICES.txt'
     'licenses/NIS-LICENSE.txt' = 'crates\larp-gpu\src\nis\LICENSE.txt'
@@ -463,6 +463,8 @@ try {
     $notices = Join-Path $payload 'licenses/D3D12MA-NOTICES.txt'
     $archivo = [IO.File]::ReadAllText((Join-Path $payload 'licenses/Archivo-OFL.txt'))
     [IO.File]::AppendAllText($notices, "`r`n`r`nArchivo`r`n`r`n$archivo")
+    $barlow = [IO.File]::ReadAllText((Join-Path $repo 'launcher\src\fonts\OFL-BarlowCondensed.txt'))
+    [IO.File]::AppendAllText($notices, "`r`n`r`nBarlow Condensed`r`n`r`n$barlow")
     $nis = [IO.File]::ReadAllText((Join-Path $payload 'licenses/NIS-LICENSE.txt'))
     $nis = $nis -replace '(?m)^// ?', ''
     [IO.File]::AppendAllText($notices, "`r`n`r`nNVIDIA Image Scaling (NIS)`r`n`r`n$nis")

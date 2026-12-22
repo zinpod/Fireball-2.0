@@ -307,7 +307,10 @@ function updateComputerCard(): void {
 }
 
 function renderHomeCards(): string {
-  return `<div class="fb-home-grid">
+  return `<section class="fb-card fb-computer-card" aria-labelledby="fb-computer-title">
+      <h2 class="section-title" id="fb-computer-title">${tx('Your computer')}</h2>
+      <div id="fb-computer-body">${renderComputerInner()}</div>
+    </section>
     <details class="fb-card fb-logs-card" id="fb-logs-card">
       <summary><span class="section-title">${tx('Fireball logs')}</span><span class="fb-summary-hint">${tx('Show')}</span></summary>
       <pre class="fb-home-log" id="fb-home-log" tabindex="0" aria-label="${tx('Fireball logs')}"></pre>
@@ -316,12 +319,7 @@ function renderHomeCards(): string {
         <button type="button" class="btn sm" data-action="open-logs">${icons.folder}<span>${tx('Open Logs Folder')}</span></button>
         <button type="button" class="btn sm primary" data-action="save-report">${icons.download}<span>${tx('Save report')}</span></button>
       </div>
-    </details>
-    <section class="fb-card fb-computer-card" aria-labelledby="fb-computer-title">
-      <h2 class="section-title" id="fb-computer-title">${tx('Your computer')}</h2>
-      <div id="fb-computer-body">${renderComputerInner()}</div>
-    </section>
-  </div>`
+    </details>`
 }
 
 function renderPlay(): string {
@@ -352,33 +350,26 @@ function renderPlay(): string {
         </dl>
       </div>
 
+      <section class="fb-card fb-quick-card" aria-label="${tx('Quick graphics settings')}">
+        <div class="section-head">
+          <h2 class="section-title">${tx('Graphics')}</h2>
+          <span id="settings-sync-pill" class="sync-pill" role="status" hidden></span>
+          <button type="button" class="link-btn" data-jump-settings="graphics">
+            <span>${tx('All settings')}</span>${icons.arrowRight}
+          </button>
+        </div>
+        <div class="quick-item">
+          <div class="quick-copy">
+            <label class="quick-label" for="play-profile">${tx('Settings profile')}</label>
+            <button type="button" class="link-btn" data-action="manage-profiles">${tx('Manage profiles')}</button>
+          </div>
+          <div class="quick-pair">${renderProfileSelect('play-profile')}</div>
+        </div>
+        ${!setup ? `<div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
+        <p class="quick-hint fb-quick-note">${tx('Most players change graphics in game with F10.')}</p>` : ''}
+      </section>
+
       ${renderHomeCards()}
-
-      <details class="fb-card fb-more-card">
-        <summary><span class="section-title">${tx('Launch profile and quick graphics')}</span><span class="fb-summary-hint">${tx('Show')}</span></summary>
-        <section class="quick-card" aria-label="${tx('Settings profile')}">
-          <div class="section-head">
-            <label class="section-title" for="play-profile">${tx('Settings profile')}</label>
-            <button type="button" class="link-btn" data-action="manage-profiles">${tx('Manage profiles')}${icons.arrowRight}</button>
-          </div>
-          <div class="quick-item">
-            <small class="quick-copy quick-hint">${tx('Choose the settings to use next time you play.')}</small>
-            <div class="quick-pair">${renderProfileSelect('play-profile')}</div>
-          </div>
-        </section>
-
-        ${!setup ? `<section class="quick-card" aria-label="${tx('Quick graphics settings')}">
-          <div class="section-head">
-            <h2 class="section-title">${tx('Graphics')}</h2>
-            <span id="settings-sync-pill" class="sync-pill" role="status" hidden></span>
-            <button type="button" class="link-btn" data-jump-settings="graphics">
-              <span>${tx('All settings')}</span>${icons.arrowRight}
-            </button>
-          </div>
-          <p class="quick-hint">${tx('Most players change graphics in game with F10.')}</p>
-          <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
-        </section>` : ''}
-      </details>
     </div>`
 }
 

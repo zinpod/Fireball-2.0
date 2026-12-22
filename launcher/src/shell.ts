@@ -88,11 +88,10 @@ const pageTitles: Record<Tab, string> = {
   Play: 'Home', Settings: 'Settings', Saves: 'Files', Mods: 'Mods', System: 'Settings', Logs: 'Fireball logs',
 }
 
-/** Settings sub-tabs: Preferences and Folders are settings sections, Tools is System. */
+/** Settings views: every setting by category, then Tools (the System page) and About. */
 function renderSettingsNav(): string {
   return `<nav class="fb-subnav" id="fb-subnav" aria-label="${tx('Settings')}" hidden>
-    <button type="button" data-fb-view="prefs" data-jump-settings="game">${tx('Preferences')}</button>
-    <button type="button" data-fb-view="folders" data-jump-settings="folders">${tx('Folders')}</button>
+    <button type="button" data-fb-view="prefs" data-jump-settings="graphics">${tx('All settings')}</button>
     <button type="button" data-fb-view="tools" data-tab="System">${tx('Tools')}</button>
     <button type="button" data-fb-view="about" data-action="fb-about">${tx('About')}</button>
   </nav>`
@@ -102,7 +101,7 @@ function updateSettingsNav(): void {
   const nav = el('fb-subnav')
   if (!nav || typeof nav.querySelectorAll !== 'function') return
   nav.hidden = state.tab !== 'Settings' && state.tab !== 'System'
-  const view = state.tab === 'System' ? 'tools' : state.fbAbout ? 'about' : state.settingsTab === 'folders' ? 'folders' : 'prefs'
+  const view = state.tab === 'System' ? 'tools' : state.fbAbout ? 'about' : 'prefs'
   for (const btn of nav.querySelectorAll<HTMLButtonElement>('[data-fb-view]')) {
     btn.setAttribute('aria-current', String(btn.dataset.fbView === view))
   }
@@ -489,9 +488,17 @@ function normalizeTab(value: string): Tab {
   }
 }
 
+/** About stands in for the settings, their search and the profile bar. */
+export function closeAbout(): void {
+  if (!state.fbAbout) return
+  state.fbAbout = false
+  if (state.tab === 'Settings') renderPane()
+}
+
 function selectTab(destination: string, focus = false): void {
   const next = normalizeTab(destination)
   if (state.tab !== next) {
+    if (state.tab === 'Settings') state.fbAbout = false
     state.tab = next
     if (state.tab === 'Mods') state.mods = undefined
     if (state.notice && !state.notice.error) setNotice()
@@ -516,6 +523,7 @@ function selectTab(destination: string, focus = false): void {
 
 async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<void> {
   if (name === 'manage-profiles') {
+    closeAbout()
     selectTab('Settings')
     el('settings-profile')?.focus()
     return
@@ -811,6 +819,7 @@ function mountShell(): void {
             <button type="button" class="fb-github" data-action="open-link" data-link="discord" title="${tx('Discord support')}">
               ${icons.chat}<span>${tx('Discord support')}</span>
             </button>
+            <div class="fb-version">${updateMenu()}</div>
           </div>
         </aside>
 
@@ -833,7 +842,6 @@ function mountShell(): void {
         </div>
       </div>
 
-      <div class="fb-version fb-lockable">${updateMenu()}</div>
       ${actionbar()}
       <div class="update-banner" id="update-progress" role="status" hidden></div>
     </div>

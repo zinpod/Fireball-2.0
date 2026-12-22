@@ -553,11 +553,53 @@ fn give_back_to(mut streams: impl AsMut<[Vec<u64>]>, pool: &Mutex<Pool>) {
 struct ReadyQueue {
     queue: VecDeque<Arc<Recording>>,
     idle: usize,
+    early_large: EarlyLarge,
+}
+
+/// Shared by all workers, so even concurrent picks alternate under READY.
+#[derive(Clone, Copy)]
+enum EarlyLarge {
+    Off,
+    Scan,
+    Front,
 }
 
 impl ReadyQueue {
     const fn new() -> Self {
-        Self { queue: VecDeque::new(), idle: 0 }
+        Self { queue: VecDeque::new(), idle: 0, early_large: EarlyLarge::Off }
+    }
+
+    /// Adapted from @Anon0ne (#3164). Only inspect atomics here: workers
+    /// can already hold a recording's inner lock when they try READY.
+    fn pick(&mut self, submitting: bool, by_size: bool) -> Option<Arc<Recording>> {
+        if submitting || !by_size || matches!(self.early_large, EarlyLarge::Off) {
+            return take_ready(&mut self.queue, submitting, by_size);
+        }
+        if matches!(self.early_large, EarlyLarge::Front) || self.queue.len() < 2 {
+            self.early_large = EarlyLarge::Scan;
+            return self.queue.pop_front();
+        }
+
+        let mut best = 0;
+        let mut front = 0;
+        let mut largest = 0;
+        for (i, r) in self.queue.iter().take(8).enumerate() {
+            if r.demanded() {
+                return self.queue.pop_front();
+            }
+            let words = r.remaining_work();
+            if i == 0 {
+                front = words;
+            } else if words >= 1536 && words / 2 >= front && words > largest && !r.abandoned.load(Acquire) {
+                best = i;
+                largest = words;
+            }
+        }
+        if best == 0 {
+            return self.queue.pop_front();
+        }
+        self.early_large = EarlyLarge::Front;
+        self.queue.remove(best)
     }
 }
 
@@ -565,7 +607,7 @@ impl ReadyQueue {
 static READY: Mutex<ReadyQueue> = Mutex::new(ReadyQueue::new());
 static WORK: Condvar = Condvar::new();
 
-// Ordinary hand-offs stay FIFO. When a blocking submission is waiting, a worker
+// Ordinary hand-offs default to FIFO. When a blocking submission is waiting, a worker
 // draining a non-required background list yields at the very next chunk boundary
 // (1 chunk) so required work never waits behind multi-chunk future-frame lists.
 const WORKER_QUANTUM: usize = 1;
@@ -951,10 +993,28 @@ fn duplicate_current_thread_handle() -> usize {
 
 #[cfg(windows)]
 fn set_thread_priority_os(handle: usize, is_self: bool, above_normal: bool) -> bool {
+    use windows_sys::Win32::System::Threading::{THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL};
+    let level = if above_normal { THREAD_PRIORITY_ABOVE_NORMAL } else { THREAD_PRIORITY_NORMAL };
+    set_thread_level_os(handle, is_self, level)
+}
+
+#[cfg(windows)]
+fn set_tail_priority_os(handle: usize, raise: bool) -> bool {
+    use windows_sys::Win32::System::Threading::{THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST};
+    let level = if raise { THREAD_PRIORITY_HIGHEST } else { THREAD_PRIORITY_ABOVE_NORMAL };
+    // The submitter raises a live duplicate. Only the worker restores itself.
+    set_thread_level_os(handle, !raise, level)
+}
+
+#[cfg(not(windows))]
+fn set_tail_priority_os(_handle: usize, _raise: bool) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn set_thread_level_os(handle: usize, is_self: bool, level: i32) -> bool {
     use windows_sys::Win32::Foundation::HANDLE;
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL,
-    };
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
     let target: HANDLE = if handle != 0 {
         handle as HANDLE
     } else if is_self {
@@ -963,7 +1023,6 @@ fn set_thread_priority_os(handle: usize, is_self: bool, above_normal: bool) -> b
     } else {
         return false;
     };
-    let level = if above_normal { THREAD_PRIORITY_ABOVE_NORMAL } else { THREAD_PRIORITY_NORMAL };
     // SAFETY: `target` is either this thread's pseudo-handle or a live worker handle.
     unsafe { SetThreadPriority(target, level) != 0 }
 }
@@ -991,6 +1050,8 @@ impl Drop for WorkerRegistration<'_> {
 struct WorkerCtrl {
     handle: usize,
     boosted: bool,
+    compiling: bool,
+    tail: Option<TailPermit>,
 }
 
 /// Per-worker priority-inheritance slot.
@@ -1011,7 +1072,7 @@ impl WorkerSlot {
         Self {
             epoch: AtomicU64::new(0),
             boosted: AtomicBool::new(false),
-            ctrl: Mutex::new(WorkerCtrl { handle: 0, boosted: false }),
+            ctrl: Mutex::new(WorkerCtrl { handle: 0, boosted: false, compiling: false, tail: None }),
         }
     }
 
@@ -1117,13 +1178,20 @@ impl WorkerSlot {
         if !restored {
             // Keep the boost recorded for a later work cycle. The idle path
             // must still park even if the OS keeps rejecting both handles.
+            let tail = ctrl.tail.is_some();
             drop(ctrl);
-            static WARNED: std::sync::Once = std::sync::Once::new();
-            WARNED.call_once(|| {
-                tracing::warn!("could not restore worker priority")
-            });
+            if tail {
+                static TAIL_WARNED: std::sync::Once = std::sync::Once::new();
+                TAIL_WARNED.call_once(|| tracing::warn!("could not lower tail priority, retaining permit until priority recovers"));
+            } else {
+                static WARNED: std::sync::Once = std::sync::Once::new();
+                WARNED.call_once(|| tracing::warn!("could not restore worker priority"));
+            }
             return false;
         }
+        // This also releases a +2 donation on a mid-recording budget
+        // demotion or a successful retry after a failed restore.
+        ctrl.tail = None;
         ctrl.boosted = false;
         self.boosted.store(false, Release);
         true
@@ -1131,6 +1199,156 @@ impl WorkerSlot {
 }
 
 static WORKER_SLOTS: [WorkerSlot; MOST_THREADS] = [const { WorkerSlot::new() }; MOST_THREADS];
+
+/// A narrower experiment than @VGLALALA's #3604: one existing demand
+/// donation may go from +1 to +2 after a full 5 ms submission timeout on
+/// the same required recording. Only translators qualify, and they
+/// relinquish +2 for inline compiles and streaming budget demotions.
+#[derive(Default)]
+struct TailBoost {
+    owner: Arc<AtomicU64>,
+    grants: AtomicU64,
+    writers: AtomicUsize,
+}
+
+// Installed and released under the worker's priority lock. Keep ownership
+// through failed OS calls so a second worker can never acquire +2 as well.
+struct TailPermit(Arc<AtomicU64>);
+
+impl Drop for TailPermit {
+    fn drop(&mut self) {
+        self.0.store(0, Release);
+    }
+}
+
+struct InlineCompile<'a>(&'a WorkerSlot);
+
+impl Drop for InlineCompile<'_> {
+    fn drop(&mut self) {
+        held(&self.0.ctrl).compiling = false;
+    }
+}
+
+pub(crate) fn inline_compile() -> Option<impl Drop> {
+    let worker = WORKER_SLOTS.get(SHARD.get())?;
+    tail_boost()?;
+    worker.inline_compile_with(set_tail_priority_os, || worker.ensure_normal())
+}
+
+impl WorkerSlot {
+    fn inline_compile_with(
+        &self, set: impl FnMut(usize, bool) -> bool, normal: impl FnOnce() -> bool,
+    ) -> Option<InlineCompile<'_>> {
+        let mut ctrl = held(&self.ctrl);
+        if ctrl.compiling {
+            return None; // nested compile, still covered by the outer guard
+        }
+        ctrl.compiling = true;
+        let guard = InlineCompile(self);
+        Self::lower_tail(ctrl, set, normal);
+        Some(guard)
+    }
+
+    fn lower_tail(
+        mut ctrl: std::sync::MutexGuard<'_, WorkerCtrl>, mut set: impl FnMut(usize, bool) -> bool,
+        normal: impl FnOnce() -> bool,
+    ) {
+        if ctrl.tail.is_none() {
+            return;
+        }
+        // +2 to +1 keeps the ordinary donation and its budget accounting.
+        if set(ctrl.handle, false) || set(0, false) {
+            ctrl.tail = None;
+            return;
+        }
+        drop(ctrl);
+        // NORMAL accounts for the donation and releases the permit itself.
+        normal();
+    }
+}
+
+/// A global table rewrite may hold lanes which a translator needs at a
+/// draw. Exclude new upgrades until the writer has released those lanes.
+struct TailWriter<'a>(&'a TailBoost);
+
+impl Drop for TailWriter<'_> {
+    fn drop(&mut self) {
+        self.0.writers.fetch_sub(1, Release);
+    }
+}
+
+fn tail_boost() -> Option<&'static TailBoost> {
+    static TAIL: OnceLock<Option<TailBoost>> = OnceLock::new();
+    TAIL.get_or_init(|| {
+        let asked = std::env::var("LARP_THIN_TAIL_BOOST").ok();
+        TailBoost::requested(asked.as_deref(), priority_mode()).then(TailBoost::default)
+    }).as_ref()
+}
+
+impl TailBoost {
+    fn requested(asked: Option<&str>, mode: PriorityMode) -> bool {
+        mode == PriorityMode::Demand && crate::perf_flags::default_on_flag(asked)
+    }
+
+    fn writer(&self) -> TailWriter<'_> {
+        self.writers.fetch_add(1, SeqCst);
+        TailWriter(self)
+    }
+
+    // Paired with the upgrade's publication and writer check below. A
+    // rewrite either prevents the +2 or matches it before taking any lane.
+    fn writer_needs_highest(&self) -> bool {
+        self.owner.load(SeqCst) != 0
+    }
+
+    fn timed_out(
+        &self, rec: &Recording, token: u64, prefix: bool, slots: &[WorkerSlot],
+        set: impl FnOnce(usize, bool) -> bool,
+    ) -> bool {
+        let Some((slot, epoch)) = unpack_owner(token) else { return false };
+        let Some(worker) = slots.get(slot) else { return false };
+        if epoch & 1 == 0 || self.owner.load(Relaxed) != 0 || self.writers.load(Relaxed) != 0
+            || !rec.required.load(Acquire)
+        {
+            return false;
+        }
+        // Never wait for a worker to give up its priority lock on this path.
+        let Ok(mut ctrl) = worker.ctrl.try_lock() else { return false };
+        if !ctrl.boosted || ctrl.compiling || ctrl.handle == 0 || rec.owner.load(Acquire) != token
+            || rec.done() || (prefix && rec.cut.load(Acquire))
+            || self.owner.compare_exchange(0, token, SeqCst, Relaxed).is_err()
+        {
+            return false;
+        }
+        // As in boost_if_epoch_with: publish before the epoch check. Either
+        // the owner has already ended or its finish sees us and takes ctrl
+        // before it can start a successor, hand off, or park at +1.
+        if worker.epoch.load(SeqCst) != epoch || self.writers.load(SeqCst) != 0 || !set(ctrl.handle, true) {
+            self.owner.store(0, Release);
+            return false;
+        }
+        ctrl.tail = Some(TailPermit(self.owner.clone()));
+        self.grants.fetch_add(1, Relaxed);
+        true
+    }
+
+    /// Called after end_recording on the worker. If the streaming budget
+    /// already brought it to NORMAL there is nothing to restore. Never
+    /// adjust BOOSTED_WORKERS for the +1 <-> +2 transition.
+    fn finish(
+        &self, worker: &WorkerSlot, token: u64, set: impl FnMut(usize, bool) -> bool,
+        normal: impl FnOnce() -> bool,
+    ) {
+        if self.owner.load(SeqCst) != token {
+            return;
+        }
+        let ctrl = held(&worker.ctrl);
+        if self.owner.load(Acquire) != token {
+            return; // a failed or stale donation
+        }
+        WorkerSlot::lower_tail(ctrl, set, normal);
+    }
+}
 
 struct OwnerGuard<'a> {
     owner: &'a AtomicU64,
@@ -1143,6 +1361,9 @@ impl Drop for OwnerGuard<'_> {
         // Handoff or rescheduling can publish a successor before we unwind.
         let _ = self.owner.compare_exchange(self.token, 0, Release, Relaxed);
         self.worker.end_recording();
+        if let Some(tail) = tail_boost() {
+            tail.finish(self.worker, self.token, set_tail_priority_os, || self.worker.ensure_normal());
+        }
     }
 }
 
@@ -1430,6 +1651,13 @@ impl Recording {
         } else {
             self.handed.load(Relaxed).saturating_sub(self.translated.load(Relaxed))
         }
+    }
+
+    /// Whether a submission named it or a thread waits for it, so that its
+    /// translation is no longer speculative.
+    #[inline]
+    fn demanded(&self) -> bool {
+        self.required.load(Acquire) || self.waiters.load(Acquire) != 0
     }
 
     fn done(&self) -> bool {
@@ -1817,11 +2045,19 @@ pub(super) fn priority() -> i32 {
     priority_mode().peak_priority()
 }
 
+fn early_large_enabled(by_size: bool, asked: Option<&str>) -> bool {
+    by_size && default_on_flag(asked)
+}
+
 fn start() {
     let n = threads();
     let prio_mode = priority_mode();
     let fast_cores = fast_cores_enabled();
     let by_size = largest_first();
+    let early_large = early_large_enabled(by_size, std::env::var("LARP_THIN_EARLY_LARGE").ok().as_deref());
+    if early_large {
+        held(&READY).early_large = EarlyLarge::Scan;
+    }
     for i in 0..n {
         LIVE_WORKERS.fetch_add(1, AcqRel);
         let lifetime = WorkerLifetime;
@@ -1846,7 +2082,7 @@ fn start() {
                         let submitting = SUBMITTING.load(Acquire) != 0;
                         let capped = !ready.queue.is_empty() && !submitting
                             && ACTIVE_WORKERS.load(Acquire) >= background_limit(n, stream_pressure());
-                        if !capped && let Some(r) = take_ready(&mut ready.queue, submitting, by_size) {
+                        if !capped && let Some(r) = ready.pick(submitting, by_size) {
                             // Admissions are serialized by READY. Count calm work too so a
                             // pressure transition sees already-running background slices.
                             break (r, ActiveWorker::admit(slot));
@@ -1895,6 +2131,7 @@ fn start() {
         threads = n,
         early_priority = early_priority(),
         largest_first = by_size,
+        early_large,
         priority = prio_mode.label(),
         disable_throttling = prio_mode.disable_throttling(),
         cores = if fast_cores { "fast" } else { "all" },
@@ -2262,10 +2499,14 @@ fn submitted_prefix(lists: &[This], mut send: Option<impl FnOnce(&[This])>) -> V
             let target = gap.unwrap_or(&pending[0]);
             let inner = held(&target.inner);
             if !target.done() && !(gap.is_some() && target.cut.load(Acquire)) {
+                let candidate = tail_boost().map(|tail| (tail, target.owner.load(Acquire)));
                 let start = (threshold != 0).then(std::time::Instant::now);
                 let notified = target.wait_for_change(inner, true, std::time::Duration::from_millis(5));
                 if !notified {
                     check_ready = true;
+                    if let Some((tail, token)) = candidate {
+                        tail.timed_out(target, token, gap.is_some(), &WORKER_SLOTS, set_tail_priority_os);
+                    }
                 }
                 if let Some(start) = start {
                     sleep_us += start.elapsed().as_micros() as u64;
@@ -2348,12 +2589,16 @@ thread_local! {
 
 /// A rewrite of a global table under way on this thread (not `Send`: the locks
 /// it takes are the thread's).
-pub(crate) struct Rewriting(std::marker::PhantomData<*const ()>);
+pub(crate) struct Rewriting {
+    _thread: std::marker::PhantomData<*const ()>,
+    // Dropped after Rewriting::drop releases every lane and restores priority.
+    _tail: Option<TailWriter<'static>>,
+}
 
 impl Rewriting {
     fn begin() -> Self {
         REWRITING.set(true);
-        Rewriting(std::marker::PhantomData)
+        Rewriting { _thread: std::marker::PhantomData, _tail: tail_boost().map(TailBoost::writer) }
     }
 }
 
@@ -2380,10 +2625,17 @@ fn set_rewrite_priority(level: i32) -> bool {
 
 #[cfg(windows)]
 fn elevate_writer() {
-    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST,
+    };
+    let level = if tail_boost().is_some_and(TailBoost::writer_needs_highest) {
+        THREAD_PRIORITY_HIGHEST
+    } else {
+        THREAD_PRIORITY_ABOVE_NORMAL
+    };
     // SAFETY: synchronous query on this thread. The error sentinel is i32::MAX.
     let before = unsafe { GetThreadPriority(GetCurrentThread()) };
-    if before < THREAD_PRIORITY_ABOVE_NORMAL && set_rewrite_priority(THREAD_PRIORITY_ABOVE_NORMAL) {
+    if before < level && set_rewrite_priority(level) {
         REWRITE_PREV_PRIO.set(Some(before));
     }
 }
@@ -3450,6 +3702,75 @@ mod scheduler_tests {
         r
     }
 
+    fn backlog(words: u64) -> Arc<Recording> {
+        let r = job(false);
+        r.handed_words.store(words, Relaxed);
+        r
+    }
+
+    fn early(jobs: &[Arc<Recording>]) -> ReadyQueue {
+        ReadyQueue { queue: jobs.iter().cloned().collect(), early_large: EarlyLarge::Scan, ..ReadyQueue::new() }
+    }
+
+    #[test]
+    fn early_large_requires_size_ordering_and_honors_default_on_opt_outs() {
+        for asked in [None, Some(""), Some("yes"), Some("unknown")] {
+            assert!(early_large_enabled(true, asked));
+            assert!(!early_large_enabled(false, asked));
+        }
+        for asked in ["0", "OFF", "false", "no", " No "] {
+            assert!(!early_large_enabled(true, Some(asked)));
+        }
+    }
+
+    #[test]
+    fn early_large_needs_both_the_word_threshold_and_double_the_front() {
+        for (front, words, first) in [(1, 1535, false), (768, 1536, true), (900, 1799, false), (900, 1800, true)] {
+            let jobs = [backlog(front), backlog(words)];
+            let picked = early(&jobs).pick(false, true).unwrap();
+            assert!(Arc::ptr_eq(&picked, &jobs[usize::from(first)]), "{front} vs {words}");
+        }
+    }
+
+    #[test]
+    fn early_large_scans_eight_breaks_ties_by_age_and_alternates_with_fifo() {
+        let jobs = [100, 100, 9000, 2000, 2000, 100, 100, 2500, 8000].map(backlog);
+        jobs[2].translated_words.store(8900, Relaxed);
+        let mut ready = early(&jobs);
+        // The eighth wins over earlier entries. The ninth must wait for the
+        // front, and the two ties each wait their turn.
+        for i in [7, 0, 8, 1, 3, 2, 4, 5, 6] {
+            let picked = ready.pick(false, true).unwrap();
+            assert!(Arc::ptr_eq(&picked, &jobs[i]), "expected job {i}");
+        }
+        assert!(ready.pick(false, true).is_none());
+    }
+
+    #[test]
+    fn early_large_preserves_fifo_when_disabled_and_never_bypasses_demand() {
+        for (mode, by_size, submitting) in [
+            (EarlyLarge::Off, true, false), (EarlyLarge::Scan, false, false), (EarlyLarge::Scan, true, true),
+        ] {
+            let jobs = [100, 2000, 8000].map(backlog);
+            let mut ready = ReadyQueue { early_large: mode, ..early(&jobs) };
+            for expected in &jobs {
+                assert!(Arc::ptr_eq(&ready.pick(submitting, by_size).unwrap(), expected));
+            }
+        }
+        for waited in [false, true] {
+            let [front, large, asked] = [100, 8000, 1].map(backlog);
+            if waited { asked.waiters.store(1, Release) } else { asked.required.store(true, Release) }
+            let picked = early(&[front.clone(), large, asked]).pick(false, true).unwrap();
+            assert!(Arc::ptr_eq(&picked, &front));
+        }
+        let [front, abandoned, urgent] = [100, 8000, 1].map(backlog);
+        abandoned.abandoned.store(true, Release);
+        urgent.required.store(true, Release);
+        let mut ready = early(&[front.clone(), abandoned, urgent.clone()]);
+        assert!(Arc::ptr_eq(&ready.pick(true, true).unwrap(), &urgent));
+        assert!(Arc::ptr_eq(&ready.pick(false, true).unwrap(), &front));
+    }
+
     #[test]
     fn submitted_keeps_direct_and_duplicate_slots_after_a_missing_back() {
         let direct = super::upload_tests::closed_list();
@@ -3808,7 +4129,7 @@ mod scheduler_tests {
             for r in expected {
                 assert!(Arc::ptr_eq(&take_required(&mut queue, by_size).unwrap(), r));
             }
-            let queue = Mutex::new(ReadyQueue { queue: VecDeque::from(pending.clone()), idle: 3 });
+            let queue = Mutex::new(ReadyQueue { queue: VecDeque::from(pending.clone()), idle: 3, ..ReadyQueue::new() });
             let (first, wake) = promote_pending(&mut pending, &queue, by_size, false);
             assert!(Arc::ptr_eq(&first.unwrap(), &compute));
             assert_eq!(wake, 3);
@@ -3855,7 +4176,7 @@ mod scheduler_tests {
             let mut pending = jobs.clone();
             pending.push(jobs[0].clone());
             let other = job(false);
-            let queue = Mutex::new(ReadyQueue { queue: jobs.iter().rev().cloned().collect(), idle: n });
+            let queue = Mutex::new(ReadyQueue { queue: jobs.iter().rev().cloned().collect(), idle: n, ..ReadyQueue::new() });
             held(&queue).queue.push_front(other.clone());
             let (first, wake) = promote_pending(&mut pending, &queue, true, true);
             assert!(first.is_none());
@@ -3913,6 +4234,7 @@ mod scheduler_tests {
             let queue = Mutex::new(ReadyQueue {
                 queue: VecDeque::from([other.clone(), tie.clone(), small.clone(), big.clone()]),
                 idle: 4,
+                ..ReadyQueue::new()
             });
             let (first, wake) = promote_pending(&mut pending, &queue, by_size, false);
             let first = first.unwrap();
@@ -3946,7 +4268,7 @@ mod scheduler_tests {
                     let mut pending: Vec<_> = (0..n).map(|_| jobs[random() % 60].clone()).collect();
                     let mut expected = VecDeque::from(jobs[8..].to_vec());
                     expected.rotate_left(random() % 60);
-                    let queue = Mutex::new(ReadyQueue { queue: expected.clone(), idle });
+                    let queue = Mutex::new(ReadyQueue { queue: expected.clone(), idle, ..ReadyQueue::new() });
                     let mut sorted = pending.clone();
                     sorted.sort_by_cached_key(|r| std::cmp::Reverse(work_key(r, by_size)));
                     let mut hits = VecDeque::new();
@@ -3968,7 +4290,7 @@ mod scheduler_tests {
     #[test]
     fn racing_promotions_and_worker_claim_each_entry_once() {
         let jobs: Vec<_> = (0..64).map(|_| job(true)).collect();
-        let queue = Mutex::new(ReadyQueue { queue: jobs.clone().into(), idle: 1 });
+        let queue = Mutex::new(ReadyQueue { queue: jobs.clone().into(), idle: 1, ..ReadyQueue::new() });
         let gate = std::sync::Barrier::new(3);
         let mut claims = std::thread::scope(|scope| {
             let submit = || {
@@ -4002,6 +4324,7 @@ mod scheduler_tests {
         let queue = Mutex::new(ReadyQueue {
             queue: VecDeque::from([tiny_one_chunk.clone(), heavy_one_chunk.clone(), multi_chunk.clone()]),
             idle: 1,
+            ..ReadyQueue::new()
         });
         let (first, wake) = promote_pending(&mut pending, &queue, true, false);
         assert!(Arc::ptr_eq(&first.unwrap(), &multi_chunk));
@@ -4169,6 +4492,246 @@ mod scheduler_tests {
         drop(incoming);
         assert_eq!(owner.load(Acquire), 0);
         assert_eq!(next.epoch.load(Acquire), 2);
+    }
+
+    #[test]
+    fn tail_boost_defaults_on_only_in_demand_mode() {
+        for mode in [PriorityMode::Normal, PriorityMode::NormalUnthrottled, PriorityMode::AboveNormal, PriorityMode::Demand] {
+            for value in ["0", "off", "false", "no", " NO "] {
+                assert!(!TailBoost::requested(Some(value), mode));
+            }
+            for value in [None, Some(""), Some("1"), Some(" on "), Some("invalid")] {
+                assert_eq!(TailBoost::requested(value, mode), mode == PriorityMode::Demand);
+            }
+        }
+        let value = std::env::var("LARP_THIN_TAIL_BOOST").ok();
+        assert_eq!(tail_boost().is_some(), TailBoost::requested(value.as_deref(), priority_mode()));
+    }
+
+    fn tail_candidate(slots: &[WorkerSlot], index: usize) -> (Recording, u64) {
+        let worker = &slots[index];
+        held(&worker.ctrl).handle = 10 + index;
+        let epoch = worker.begin_recording();
+        assert!(worker.boost_if_epoch_with(epoch, false, |_, _, _| true));
+        let rec = Recording::new(0);
+        let token = pack_owner(index, epoch);
+        rec.required.store(true, Release);
+        rec.owner.store(token, Release);
+        (rec, token)
+    }
+
+    #[test]
+    fn a_timeout_needs_the_same_live_donated_worker_and_an_unfinished_gap() {
+        let tail = TailBoost::default();
+        let slots = [WorkerSlot::new()];
+        let worker = &slots[0];
+        let (rec, token) = tail_candidate(&slots, 0);
+        let reject = |t| tail.timed_out(&rec, t, true, &slots, |_, _| unreachable!());
+        reject(0);
+        reject(pack_owner(0, 2));
+        reject(pack_owner(1, 1));
+        rec.required.store(false, Release);
+        reject(token);
+        rec.required.store(true, Release);
+        rec.owner.store(0, Release);
+        reject(token);
+        rec.owner.store(token, Release);
+        rec.done.store(true, Release);
+        reject(token);
+        rec.done.store(false, Release);
+        rec.cut.store(true, Release);
+        reject(token);
+        rec.cut.store(false, Release);
+        held(&worker.ctrl).handle = 0;
+        reject(token);
+        held(&worker.ctrl).handle = 10;
+        {
+            let _busy = held(&worker.ctrl);
+            reject(token);
+        }
+        tail.timed_out(&rec, token, false, &slots, |_, _| false);
+        assert_eq!(tail.owner.load(Acquire), 0);
+        assert_eq!(tail.grants.load(Relaxed), 0);
+        worker.end_recording();
+        let next = worker.begin_recording();
+        reject(token); // the old recording still names it
+        assert_eq!(tail.owner.load(Acquire), 0);
+        assert!(worker.ensure_normal_with(|_, _, _| true));
+        let new_token = pack_owner(0, next);
+        rec.owner.store(new_token, Release);
+        reject(new_token); // no existing donation to upgrade
+        worker.end_recording();
+    }
+
+    #[test]
+    fn a_table_rewrite_blocks_new_upgrades_and_matches_an_existing_one() {
+        let tail = TailBoost::default();
+        let slots = [WorkerSlot::new()];
+        let (rec, token) = tail_candidate(&slots, 0);
+        let reject = || tail.timed_out(&rec, token, false, &slots, |_, _| unreachable!());
+        let writer = tail.writer();
+        assert!(!tail.writer_needs_highest());
+        assert!(!reject());
+        assert_eq!(tail.owner.load(Acquire), 0);
+        drop(writer);
+        assert!(tail.timed_out(&rec, token, false, &slots, |_, up| up));
+        assert_eq!(tail.grants.load(Relaxed), 1);
+        let writer = tail.writer();
+        assert!(tail.writer_needs_highest());
+        slots[0].end_recording();
+        tail.finish(&slots[0], token, |_, up| !up, || unreachable!());
+        assert!(!tail.writer_needs_highest());
+        let next = pack_owner(0, slots[0].begin_recording());
+        rec.owner.store(next, Release);
+        tail.timed_out(&rec, next, false, &slots, |_, _| unreachable!());
+        drop(writer);
+        assert_eq!(tail.writers.load(Acquire), 0);
+        assert_eq!(tail.owner.load(Acquire), 0);
+        slots[0].end_recording();
+    }
+
+    #[test]
+    fn tail_boost_is_exclusive_and_does_not_follow_a_successor_or_undo_a_budget_demotion() {
+        let tail = TailBoost::default();
+        let slots = [WorkerSlot::new(), WorkerSlot::new()];
+        let candidates = [tail_candidate(&slots, 0), tail_candidate(&slots, 1)];
+        let gate = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let (gate, tail, workers) = (&gate, &tail, &slots[..]);
+            for (rec, token) in &candidates {
+                scope.spawn(move || {
+                    gate.wait();
+                    tail.timed_out(rec, *token, false, workers, |handle, raise| {
+                        assert!(raise);
+                        assert_eq!(handle, 10 + unpack_owner(*token).unwrap().0);
+                        true
+                    });
+                });
+            }
+        });
+        let winner = tail.owner.load(Acquire);
+        let (index, _) = unpack_owner(winner).unwrap();
+        let other = 1 - index;
+        assert_eq!(tail.grants.load(Relaxed), 1);
+        tail.timed_out(&candidates[index].0, winner, false, &slots, |_, _| unreachable!());
+        slots[index].end_recording();
+        let mut attempts = Vec::new();
+        tail.finish(&slots[index], winner, |handle, raise| {
+            assert!(!raise);
+            attempts.push(handle);
+            handle == 0
+        }, || unreachable!());
+        assert_eq!(attempts, [10 + index, 0]);
+        assert!(slots[index].is_boosted(), "retain the ordinary +1 donation");
+        assert_eq!(tail.owner.load(Acquire), 0);
+        let (rec, token) = &candidates[other];
+        tail.timed_out(rec, *token, false, &slots, |_, raise| raise);
+        assert_eq!(tail.owner.load(Acquire), *token);
+        tail.finish(&slots[index], winner, |_, _| unreachable!(), || unreachable!());
+        assert!(slots[other].ensure_normal_with(|_, _, above| !above));
+        slots[other].end_recording();
+        tail.finish(&slots[other], *token, |_, _| unreachable!(), || unreachable!());
+        assert_eq!(tail.owner.load(Acquire), 0);
+        assert!(!slots[other].is_boosted());
+    }
+
+    #[test]
+    fn inline_compile_drops_tail_priority_and_blocks_upgrades_until_exit() {
+        let tail = TailBoost::default();
+        let slots = [WorkerSlot::new()];
+        let worker = &slots[0];
+        let (rec, token) = tail_candidate(&slots, 0);
+        let raise = || tail.timed_out(&rec, token, false, &slots, |_, up| up);
+        {
+            let _guard = worker.inline_compile_with(|_, _| unreachable!(), || unreachable!()).unwrap();
+            assert!(!raise());
+        }
+        assert!(raise());
+        {
+            let _guard = worker.inline_compile_with(|handle, up| {
+                assert_eq!((handle, up), (10, false));
+                true
+            }, || unreachable!()).unwrap();
+            assert!(worker.is_boosted());
+            assert!(!tail.writer_needs_highest());
+            assert!(worker.inline_compile_with(|_, _| unreachable!(), || unreachable!()).is_none());
+            assert!(!raise());
+        }
+        assert!(raise());
+        worker.end_recording();
+        tail.finish(worker, token, |_, up| !up, || unreachable!());
+        assert!(!tail.writer_needs_highest());
+    }
+
+    #[test]
+    fn budget_demotion_releases_tail_permit_before_recording_ends() {
+        let tail = TailBoost::default();
+        let slots = [WorkerSlot::new(), WorkerSlot::new()];
+        let (rec, token) = tail_candidate(&slots, 0);
+        let (next, other) = tail_candidate(&slots, 1);
+        let count = AtomicUsize::new(2);
+        assert!(tail.timed_out(&rec, token, false, &slots, |_, up| up));
+        slots[0].demote_excess(&count, 1, |_, _, _| false);
+        assert!(tail.writer_needs_highest());
+        assert_eq!(count.load(Acquire), 2);
+        slots[0].demote_excess(&count, 1, |_, _, above| !above);
+        assert!(!tail.writer_needs_highest());
+        assert_eq!(count.load(Acquire), 1);
+        assert!(!slots[0].is_boosted());
+        assert!(tail.timed_out(&next, other, false, &slots, |_, up| up));
+        slots[0].end_recording();
+        tail.finish(&slots[0], token, |_, _| unreachable!(), || unreachable!());
+        assert_eq!(tail.owner.load(Acquire), other);
+        slots[1].end_recording();
+        tail.finish(&slots[1], other, |_, up| !up, || unreachable!());
+    }
+
+    #[test]
+    fn finishing_waits_out_an_in_progress_tail_raise_and_reports_failed_restores() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        for (succeeds, restored) in [(true, true), (true, false), (false, false)] {
+            let tail = TailBoost::default();
+            let slots = [WorkerSlot::new()];
+            let (rec, token) = tail_candidate(&slots, 0);
+            let (entered, started) = mpsc::channel();
+            let (resume, paused) = mpsc::channel();
+            let limit = Duration::from_secs(5);
+            std::thread::scope(|scope| {
+                let raise = move |handle, up| {
+                    assert_eq!((handle, up), (10, true));
+                    entered.send(()).unwrap();
+                    paused.recv_timeout(limit).unwrap();
+                    succeeds
+                };
+                let request = scope.spawn(|| tail.timed_out(&rec, token, false, &slots, raise));
+                started.recv_timeout(limit).unwrap();
+                let writer = tail.writer();
+                assert!(tail.writer_needs_highest(), "a raise in the OS already counts");
+                slots[0].end_recording();
+                let finish = scope.spawn(|| {
+                    tail.finish(&slots[0], token, |_, _| false, || {
+                        assert!(succeeds);
+                        slots[0].ensure_normal_with(|_, _, _| restored)
+                    });
+                });
+                resume.send(()).unwrap();
+                assert_eq!(request.join().unwrap(), succeeds);
+                finish.join().unwrap();
+                drop(writer);
+            });
+            assert_eq!(tail.owner.load(Acquire), if succeeds && !restored { token } else { 0 });
+            assert_eq!(tail.grants.load(Relaxed), u64::from(succeeds));
+            assert_eq!(slots[0].is_boosted(), !restored);
+            if succeeds && !restored {
+                // A later work cycle has a different epoch, but this slot
+                // still owns the failed restore.
+                slots[0].begin_recording();
+                assert!(slots[0].ensure_normal_with(|_, _, above| !above));
+                assert!(!tail.writer_needs_highest());
+                slots[0].end_recording();
+            }
+        }
     }
 
     #[test]

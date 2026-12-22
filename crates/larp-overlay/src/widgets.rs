@@ -3,8 +3,10 @@
 use crate::canvas::Canvas;
 use crate::geometry::{Point, Rect};
 use crate::text::{self, Face, TextStyle};
-use crate::theme::{Rgb, Theme};
+use crate::theme::{RED, Rgb, Theme};
 use crate::{KeyHint, Vram};
+
+mod logo;
 
 const CONTROL_RADIUS: f32 = 7.0;
 const BORDER: f32 = 1.0;
@@ -18,30 +20,144 @@ fn centered(canvas: &mut Canvas, rect: Rect, label: &str, style: TextStyle, colo
     canvas.text(Point::new(x, y), &label, style, colour);
 }
 
-/// The VODKA mark, a rounded square `size` wide.
-/// Fireball's mark: the ember disc with the fireball and its tail, after the launcher's badge.
-pub fn logo(canvas: &mut Canvas, theme: &Theme, at: Point, size: f32) {
-    const FIRE: Rgb = Rgb::hex(0xc8232b);
+enum Ink {
+    Gold,
+    Red,
+}
+
+enum Part {
+    Disc(Ink, (i16, i16), i16),
+    Shape(Ink, &'static [&'static [(i16, i16)]]),
+    /// The name around the badge's edge.
+    Word(&'static [&'static [(i16, i16)]]),
+}
+
+/// Fireball's badge, as the launcher draws it, `size` wide. Too small for
+/// its lettering, the fireball fills the disc instead.
+pub fn logo(canvas: &mut Canvas, at: Point, size: f32) {
+    const GOLD: Rgb = Rgb::hex(0xf5a800);
+    const INK: Rgb = Rgb::hex(0x141414);
+    /// Quarters of a 512-unit square.
+    const SQUARE: f32 = 2048.0;
     if !size.is_finite() || size <= 0.0 {
         return;
     }
-    let r = size / 2.0;
-    let centre = Point::new(at.x + r, at.y + r);
-    canvas.circle(centre, r, theme.accent);
-    let ball = Point::new(centre.x + 0.26 * r, centre.y + 0.12 * r);
-    let radius = 0.4 * r;
-    let p = |x: f32, y: f32| Point::new(centre.x + x * r, centre.y + y * r);
-    // Three flames trailing to the left, then the ball over them.
-    for (tip, half) in [((-0.74, -0.38), 0.22), ((-0.82, 0.12), 0.24), ((-0.62, 0.56), 0.18)] {
-        let (x, y) = tip;
-        canvas.polygon(&[p(x, y), Point::new(ball.x, ball.y + (y - 0.12) * 0.55 * r - half * r),
-                         Point::new(ball.x, ball.y + (y - 0.12) * 0.55 * r + half * r)], FIRE);
+    let lettered = size * canvas.scale() >= 56.0;
+    // The fireball's own middle, and how much larger it is drawn alone.
+    let (from, zoom) = if lettered { ((1024.0, 1024.0), 1.0) } else { ((916.0, 1170.0), 1.22) };
+    let place = |x: f32, y: f32, zoom: f32, from: (f32, f32)| Point::new(
+        at.x + (1024.0 + (x - from.0) * zoom) / SQUARE * size,
+        at.y + (1024.0 + (y - from.1) * zoom) / SQUARE * size,
+    );
+    let mut points = Vec::new();
+    let mut ends = Vec::new();
+    for (i, part) in logo::PARTS.iter().enumerate() {
+        let (ink, contours) = match part {
+            // The badge's own disc stays put; the fireball moves as one.
+            Part::Disc(ink, (x, y), r) => {
+                let (zoom, from) = if i == 0 { (1.0, (1024.0, 1024.0)) } else { (zoom, from) };
+                let radius = f32::from(*r) * zoom / SQUARE * size;
+                canvas.circle(place(f32::from(*x), f32::from(*y), zoom, from), radius, ink.colour(GOLD));
+                continue;
+            }
+            Part::Word(_) if !lettered => continue,
+            Part::Word(contours) => (INK, contours),
+            Part::Shape(ink, contours) => (ink.colour(GOLD), contours),
+        };
+        points.clear();
+        ends.clear();
+        for contour in contours.iter() {
+            points.extend(contour.iter().map(|&(x, y)| place(f32::from(x), f32::from(y), zoom, from)));
+            ends.push(points.len());
+        }
+        canvas.shape(&points, &ends, ink);
     }
-    canvas.circle(ball, radius, FIRE);
-    canvas.circle(Point::new(ball.x - 0.12 * r, ball.y - 0.1 * r), 0.17 * r, theme.accent);
 }
 
-const CAP_STYLE: TextStyle = TextStyle::new(Face::SemiBold, 12.0);
+impl Ink {
+    fn colour(&self, gold: Rgb) -> Rgb {
+        match self {
+            Self::Gold => gold,
+            Self::Red => RED,
+        }
+    }
+}
+
+/// The settings' tabs, drawn like the launcher's own icons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Icon {
+    Picture,
+    Screen,
+    Pad,
+    Keyboard,
+    Sliders,
+}
+
+/// `icon` in a square at `at`, `size` wide.
+pub fn icon(canvas: &mut Canvas, icon: Icon, at: Point, size: f32, colour: Rgb) {
+    // The launcher's icons: a 20-unit square and 1.8 thick lines.
+    let unit = size / 20.0;
+    let stroke = 1.8 * unit;
+    let p = |x: f32, y: f32| Point::new(at.x + x * unit, at.y + y * unit);
+    let frame = |c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, r: f32| {
+        let corner = p(x, y);
+        c.outline(Rect::new(corner.x, corner.y, w * unit, h * unit), r * unit, stroke, colour);
+    };
+    let dot = |c: &mut Canvas, x: f32, y: f32, r: f32| c.circle(p(x, y), r * unit, colour);
+    let line = |c: &mut Canvas, points: &[(f32, f32)]| {
+        let points: Vec<_> = points.iter().map(|&(x, y)| p(x, y)).collect();
+        c.line(&points, stroke, colour);
+    };
+    match icon {
+        Icon::Picture => {
+            frame(canvas, 1.6, 2.6, 16.8, 14.8, 3.0);
+            line(canvas, &[(4.6, 14.0), (8.2, 9.4), (11.0, 12.4), (12.8, 10.6), (15.4, 14.0)]);
+            dot(canvas, 13.2, 6.8, 1.3);
+        }
+        Icon::Screen => {
+            frame(canvas, 1.6, 2.6, 16.8, 11.8, 2.6);
+            line(canvas, &[(10.0, 14.2), (10.0, 17.0)]);
+            line(canvas, &[(6.5, 17.0), (13.5, 17.0)]);
+        }
+        Icon::Pad => {
+            frame(canvas, 0.9, 4.6, 18.2, 11.0, 5.4);
+            line(canvas, &[(6.2, 8.2), (6.2, 12.0)]);
+            line(canvas, &[(4.3, 10.1), (8.1, 10.1)]);
+            dot(canvas, 12.4, 11.3, 1.2);
+            dot(canvas, 14.9, 8.8, 1.2);
+        }
+        Icon::Keyboard => {
+            frame(canvas, 0.9, 4.0, 18.2, 12.0, 2.6);
+            for x in [5.0, 8.4, 11.6, 15.0] {
+                dot(canvas, x, 8.2, 1.0);
+            }
+            line(canvas, &[(6.2, 12.2), (13.8, 12.2)]);
+        }
+        Icon::Sliders => {
+            for (y, knob) in [(5.0, 10.0), (10.0, 14.0), (15.0, 8.0)] {
+                line(canvas, &[(3.4, y), (knob - 2.6, y)]);
+                if knob + 2.6 < 16.6 {
+                    line(canvas, &[(knob + 2.6, y), (16.6, y)]);
+                }
+                frame(canvas, knob - 2.9, y - 2.9, 5.8, 5.8, 2.9);
+            }
+        }
+    }
+}
+
+/// The launcher's mark of what is open: ember shading that fades to the
+/// right, a hairline and a gold bar at the left edge.
+pub fn chosen(canvas: &mut Canvas, theme: &Theme, rect: Rect, radius: f32, strength: f32) {
+    const BAR_WIDTH: f32 = 3.0;
+    const BAR_INSET: f32 = 9.0;
+    canvas.surface(rect, radius, theme.surface);
+    canvas.fade(rect, radius, RED, strength, 0.0);
+    canvas.outline(rect, radius, BORDER, theme.surface.mix(RED, 0.35 + strength * 0.65));
+    let bar = Rect::new(rect.x, rect.y + BAR_INSET, BAR_WIDTH, (rect.height - 2.0 * BAR_INSET).max(0.0));
+    canvas.rounded(bar, BAR_WIDTH / 2.0, theme.accent);
+}
+
+const CAP_STYLE: TextStyle = TextStyle::new(Face::SemiBold, 11.5);
 const CAP_HEIGHT: f32 = 20.0;
 const CAP_MIN: f32 = 22.0;
 const CAP_PADDING: f32 = 6.0;
@@ -50,7 +166,7 @@ const ARROW_LENGTH: f32 = 10.0;
 const ARROW_HEAD: f32 = 2.2;
 const ARROW_STROKE: f32 = 1.1;
 const CAP_LABEL_MAX: f32 = 120.0;
-const HINT_STYLE: TextStyle = TextStyle::new(Face::Regular, 14.0);
+const HINT_STYLE: TextStyle = TextStyle::new(Face::Regular, 13.5);
 const HINT_GAP: f32 = 3.0;
 const ACTION_MAX: f32 = 240.0;
 
@@ -109,16 +225,8 @@ pub fn key_hint_width(hint: &KeyHint) -> f32 {
     caps + text::measure(&text::fit(&hint.action, HINT_STYLE, ACTION_MAX), HINT_STYLE)
 }
 
-const SLAB_RADIUS: f32 = 5.0;
-const SLAB_HIGHLIGHT: f32 = 0.24;
-
-/// A leaning accent slab, the mark of what is chosen.
-pub fn accent_slab(canvas: &mut Canvas, theme: &Theme, rect: Rect) {
-    canvas.slab(rect, SLAB_RADIUS, theme.accent.mix(WHITE, SLAB_HIGHLIGHT), theme.accent);
-}
-
 const STEP_ARROW: f32 = 34.0;
-const STEP_STYLE: TextStyle = TextStyle::new(Face::SemiBold, 15.0);
+const STEP_STYLE: TextStyle = TextStyle::new(Face::SemiBold, 14.0);
 const CHEVRON_SCALE: f32 = 14.0 / 16.0;
 const PIP_WIDTH: f32 = 12.0;
 const PIP_HEIGHT: f32 = 3.0;
@@ -155,14 +263,13 @@ pub struct Stepper<'a> {
     pub next: bool,
     /// The arrow under the pointer: -1, 1 or neither.
     pub hover: i8,
-    /// Drawn on the selected row.
-    pub selected: bool,
 }
 
 pub fn stepper(canvas: &mut Canvas, theme: &Theme, rect: Rect, stepper: &Stepper) {
     let parts = stepper_parts(rect);
-    let bg = if stepper.selected { theme.bg } else { theme.surface };
+    let bg = theme.bg;
     canvas.rounded(rect, CONTROL_RADIUS, bg);
+    canvas.outline(rect, CONTROL_RADIUS, BORDER, theme.card_line());
     for (part, enabled, direction) in [(parts.previous, stepper.previous, -1), (parts.next, stepper.next, 1)] {
         let colour = if !enabled {
             bg.mix(theme.muted, 0.28)
@@ -255,20 +362,21 @@ pub enum ButtonLook {
     Listening,
 }
 
-const BUTTON_STYLE: TextStyle = TextStyle::new(Face::SemiBold, 15.5);
+const BUTTON_STYLE: TextStyle = TextStyle::new(Face::SemiBold, 14.0);
 const BUTTON_PADDING: f32 = 14.0;
 const KEY_PADDING: f32 = 12.0;
-const SLAB_STOP: f32 = 0.6;
+const SHADE_STOP: f32 = 0.6;
+const SHADE_TOP: f32 = 0.24;
 
 fn listening(canvas: &mut Canvas, theme: &Theme, rect: Rect) {
-    // The listening key has the same highlight as a tab, without the lean.
+    // The launcher's Play button: gold, lighter at the top.
     let scale = canvas.scale();
-    let top = theme.accent.mix(WHITE, SLAB_HIGHLIGHT);
+    let top = theme.accent.mix(WHITE, SHADE_TOP);
     let first = (rect.y * scale).floor() as i32;
     let last = (rect.bottom() * scale).ceil() as i32;
     for row in first..last {
         let y = row as f32 / scale;
-        let t = (y + 0.5 / scale - rect.y) / (rect.height * SLAB_STOP);
+        let t = (y + 0.5 / scale - rect.y) / (rect.height * SHADE_STOP);
         let strip = Rect::new(rect.x, y, rect.width, 1.0 / scale);
         canvas.clipped(strip, |canvas| canvas.rounded(rect, CONTROL_RADIUS, top.mix(theme.accent, unit(t))));
     }
@@ -281,7 +389,7 @@ pub fn button(
         listening(canvas, theme, rect);
         theme.on_accent
     } else {
-        let bg = if hover { theme.hover } else if selected { theme.bg } else { theme.surface };
+        let bg = if hover { theme.hover } else if selected || look == ButtonLook::Key { theme.bg } else { theme.surface };
         canvas.rounded(rect, CONTROL_RADIUS, bg);
         if look == ButtonLook::Key {
             canvas.outline(rect, CONTROL_RADIUS, BORDER, theme.line_strong);

@@ -296,7 +296,13 @@ impl Canvas {
 
     /// A filled shape, even-odd, its edges smoothed.
     pub fn polygon(&mut self, points: &[Point], colour: Rgb) {
-        if points.len() < 3 {
+        self.shape(points, &[points.len()], colour);
+    }
+
+    /// Closed contours filled together, even-odd, so one inside another
+    /// is a hole. `ends` has where each contour ends in `points`.
+    pub fn shape(&mut self, points: &[Point], ends: &[usize], colour: Rgb) {
+        if points.len() < 3 || ends.last() != Some(&points.len()) || !ends.is_sorted() {
             return;
         }
         let top = points.iter().map(|p| p.y).fold(f32::INFINITY, f32::min) * self.scale;
@@ -310,13 +316,18 @@ impl Canvas {
             for slice in 0..SLICES {
                 let scan = y.max(top) + (slice as f32 + 0.5) * step;
                 crossings.clear();
-                let mut a = path[path.len() - 1];
-                for &b in path {
-                    if (a.y > scan) != (b.y > scan) {
-                        let t = (scan - a.y) / (b.y - a.y);
-                        crossings.push(a.x + t * (b.x - a.x));
+                let mut start = 0;
+                for &end in ends {
+                    let contour = &path[start..end];
+                    start = end;
+                    let Some(&(mut a)) = contour.last() else { continue };
+                    for &b in contour {
+                        if (a.y > scan) != (b.y > scan) {
+                            let t = (scan - a.y) / (b.y - a.y);
+                            crossings.push(a.x + t * (b.x - a.x));
+                        }
+                        a = b;
                     }
-                    a = b;
                 }
                 crossings.sort_unstable_by(f32::total_cmp);
                 // Store changes in coverage so long spans cost two updates.
@@ -338,6 +349,53 @@ impl Canvas {
                 *cover = sum * step;
             }
         });
+    }
+
+    /// A shade that runs from `left` to `right` over a card already drawn in
+    /// `rect`: the launcher's highlight on what is open or selected.
+    pub fn fade(&mut self, rect: Rect, radius: f32, colour: Rgb, left: f32, right: f32) {
+        self.tint(rect, radius, colour, |x, _| left + (right - left) * (x - rect.x) / rect.width);
+    }
+
+    /// Light of `colour` around `centre`, inside `rect`, gone at `reach`.
+    pub fn glow(&mut self, rect: Rect, radius: f32, centre: Point, reach: Size, colour: Rgb, strength: f32) {
+        if reach.width > 0.0 && reach.height > 0.0 {
+            self.tint(rect, radius, colour, |x, y| {
+                let (u, v) = ((x - centre.x) / reach.width, (y - centre.y) / reach.height);
+                strength * (1.0 - (u * u + v * v).sqrt()).max(0.0)
+            });
+        }
+    }
+
+    // Shades what is there and keeps its opacity, so the scene shows
+    // through a tinted card as much as through a plain one.
+    fn tint(&mut self, rect: Rect, radius: f32, colour: Rgb, amount: impl Fn(f32, f32) -> f32) {
+        let s = self.scale;
+        let (l, t, r, b) = (rect.x * s, rect.y * s, rect.right() * s, rect.bottom() * s);
+        if ![l, t, r, b, radius].iter().all(|v| v.is_finite()) || l >= r || t >= b {
+            return;
+        }
+        let radius = (radius * s).max(0.0).min((r - l) * 0.5).min((b - t) * 0.5);
+        for y in self.rows.start.max(t.floor() as i32)..self.rows.end.min(b.ceil() as i32) {
+            let py = y as f32 + 0.5;
+            let dy = (t + radius - py).max(py - (b - radius));
+            let rows = overlap(t, b, y as f32);
+            for x in self.columns.start.max(l.floor() as i32)..self.columns.end.min(r.ceil() as i32) {
+                let px = x as f32 + 0.5;
+                let dx = (l + radius - px).max(px - (r - radius));
+                let cover = if dx > 0.0 && dy > 0.0 {
+                    (radius + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0)
+                } else {
+                    rows * overlap(l, r, x as f32)
+                };
+                let amount = amount(px / s, py / s).clamp(0.0, 1.0) * cover;
+                if amount > 0.0 {
+                    let i = y as usize * self.width as usize + x as usize;
+                    let ink = Rgb(premultiply(colour, self.alpha[i]));
+                    self.pixels[i] = Rgb(self.pixels[i]).mix(ink, amount).0;
+                }
+            }
+        }
     }
 
     /// A line through `points`, `width` thick, with round joins.
@@ -460,6 +518,41 @@ mod tests {
 
     fn canvas(scale: f32) -> Canvas {
         Canvas::new(Size::new(64.0, 48.0), scale, BLACK)
+    }
+
+    #[test]
+    fn a_contour_inside_another_is_a_hole() {
+        let square = |x: f32, y: f32, w: f32| [
+            Point::new(x, y), Point::new(x + w, y), Point::new(x + w, y + w), Point::new(x, y + w),
+        ];
+        let points = [square(4.0, 4.0, 20.0), square(10.0, 10.0, 8.0)].concat();
+        let mut c = canvas(1.0);
+        c.shape(&points, &[4, 8], WHITE);
+        let at = |x: usize, y: usize| c.pixels[y * 64 + x];
+        assert_eq!([at(3, 14), at(6, 14), at(14, 14), at(20, 14), at(24, 14)], [[0; 3], [255; 3], [0; 3], [255; 3], [0; 3]]);
+        let before = c.pixels.clone();
+        c.shape(&points, &[4, 7], WHITE);
+        c.shape(&points, &[], WHITE);
+        assert_eq!(c.pixels, before);
+    }
+
+    #[test]
+    fn shades_keep_the_opacity_the_corners_and_what_lies_outside() {
+        for percent in [40, 100] {
+            let mut c = Canvas::panel(Size::new(64.0, 48.0), 1.0, BLACK, percent);
+            let alpha = c.alpha[0];
+            let rect = Rect::new(8.0, 8.0, 40.0, 24.0);
+            c.fade(rect, 8.0, WHITE, 1.0, 0.0);
+            assert!(c.alpha.iter().all(|&a| a == alpha));
+            let row = &c.pixels[20 * 64..21 * 64];
+            assert!(row[..8].iter().chain(&row[48..]).all(|p| *p == [0; 3]));
+            assert!(row[8][0] > row[28][0] && row[28][0] > row[46][0] && row[8][0] <= alpha);
+            assert_eq!(c.pixels[8 * 64 + 8], [0; 3]);
+            let before = c.pixels.clone();
+            c.glow(rect, 0.0, Point::new(200.0, 200.0), Size::new(10.0, 10.0), WHITE, 1.0);
+            c.glow(rect, 0.0, rect.center(), Size::new(0.0, 0.0), WHITE, 1.0);
+            assert_eq!(c.pixels, before);
+        }
     }
 
     #[test]

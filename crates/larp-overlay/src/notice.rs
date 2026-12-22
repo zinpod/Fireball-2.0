@@ -32,7 +32,7 @@ impl Notice {
         let layout = self.layout(most);
         let Size { width, height } = layout.size;
         let mut canvas = Canvas::panel(layout.size, scale, theme.bg, opacity);
-        canvas.outline(Rect::new(0.0, 0.0, width, height), 10.0, 1.0, theme.line);
+        canvas.outline(Rect::new(0.0, 0.0, width, height), 14.0, 1.0, theme.card_line());
         if matches!(self, Self::Warning { .. }) {
             warning_icon(&mut canvas, theme, height);
         }
@@ -50,7 +50,7 @@ impl Notice {
         if let Some((rect, fraction)) = layout.meter {
             widgets::meter(&mut canvas, theme, rect, fraction, true);
         }
-        canvas.finish(10.0)
+        canvas.finish(14.0)
     }
 
     fn layout(&self, most: f32) -> Layout<'_> {
@@ -95,7 +95,7 @@ impl Layout<'_> {
 }
 
 const ICON_WIDTH: f32 = 56.0;
-const BODY: TextStyle = TextStyle::new(Face::Regular, 14.5);
+const BODY: TextStyle = TextStyle::new(Face::Regular, 14.0);
 
 fn warning_icon(canvas: &mut Canvas, theme: &Theme, height: f32) {
     let middle = height / 2.0;
@@ -115,7 +115,7 @@ fn warning_icon(canvas: &mut Canvas, theme: &Theme, height: f32) {
 }
 
 fn warning<'a>(headline: &str, detail: &str, keys: &'a [KeyHint], most: f32) -> Layout<'a> {
-    const TITLE: TextStyle = TextStyle::new(Face::Heading, 18.0);
+    const TITLE: TextStyle = TextStyle::new(Face::Display, 21.0).spaced(0.03);
     const LEFT: f32 = ICON_WIDTH + 15.0;
     const GAP: f32 = 15.0;
     let mut layout = Layout::default();
@@ -157,7 +157,7 @@ fn limiter(limit: &Limiter, most: f32) -> Layout<'_> {
     let mut x = 16.0;
     let title = if limit.urgent { Tone::Warning } else { Tone::Normal };
     for (part, style, tone) in [
-        (Some(limit.headline.as_str()), TextStyle::new(Face::Bold, 14.5), title),
+        (Some(limit.headline.as_str()), TextStyle::new(Face::Bold, 14.0), title),
         (limit.figure.as_deref(), BODY, Tone::Muted),
         (limit.tip.as_deref(), BODY, Tone::Muted),
     ] {
@@ -179,7 +179,7 @@ fn limiter(limit: &Limiter, most: f32) -> Layout<'_> {
 }
 
 fn progress(headline: &str, detail: Option<&str>, done: Option<(u64, u64)>, warning: Option<&str>) -> Layout<'static> {
-    const TITLE: TextStyle = TextStyle::new(Face::Heading, 17.0);
+    const TITLE: TextStyle = TextStyle::new(Face::Display, 20.0).spaced(0.03);
     const SMALL: TextStyle = TextStyle::new(Face::Regular, 14.0);
     const PAD: f32 = 18.0;
     const WIDTH: f32 = 400.0 - 2.0 * PAD;

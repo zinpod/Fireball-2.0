@@ -57,10 +57,10 @@ If Windows says the Microsoft Edge WebView2 Runtime is missing, install the Ever
 
 The sidebar has five places:
 
-- **Home**: Play, Prepare Shaders, the game's status and **Save report**.
+- **Home**: Play, Prepare Shaders, quick graphics, your settings profile and **Save report**.
 - **Mods**: optional mods.
 - **Files**: your saves and importing saves.
-- **Settings**: graphics, display, controls, folders, Low-end mode, and **Tools** (runtimes, system checks and logs).
+- **Settings**: every setting by category, with search (**Ctrl+K**) and a **Changed** filter, plus **Tools** (runtimes, system checks and logs) and **About**.
 - **GitHub**: this page.
 
 ## In game

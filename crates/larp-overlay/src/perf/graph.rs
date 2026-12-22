@@ -97,7 +97,8 @@ pub(super) fn spikes(frames: &[f32]) -> usize {
 pub(super) fn spark(c: &mut Canvas, t: &Theme, r: Rect, view: &PerfView) {
     const DOT: f32 = 3.2;
     const GLOW: f32 = 6.5;
-    c.surface(r, 12.0, t.panel);
+    c.surface(r, 10.0, t.panel);
+    c.outline(r, 10.0, 1.0, t.card_line());
     // The full card keeps its axis labels in a gutter at the left, clear of the trace.
     let gutter = if view.full.is_some() { crate::text::measure("60 fps", STYLE) + 8.0 } else { 0.0 };
     let plot = Rect::new(r.x + 8.0 + gutter, r.y + 9.0, r.width - 16.0 - gutter, r.height - 15.0);

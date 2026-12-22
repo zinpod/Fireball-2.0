@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.2 - Better lighting on older cards, steadier frames, fewer freezes and hangs
+## 0.9.2 - New menus, better lighting on older cards, steadier frames
 
 **All cards**
 
@@ -9,6 +9,8 @@
 - **Fewer freezes while loading.** Fireball no longer writes unpacked game data to disk while you play. On a full or busy drive that could stall the game for seconds. Existing files can be removed with the new launcher button below.
 - **Long sessions.** Small textures now give their memory back when the game is done with them, and some effects no longer take a new graphics slot on every draw.
 - **Busy processors.** Several of the game's own waits now yield instead of spinning, so other threads get the time.
+- **Stutters when the processor falls behind.** A drawing thread that holds up a frame for more than 5 ms now gets extra priority until it is done, and the game's worker threads are woken together once their work is queued. Texture reads the game is waiting on also go ahead of background ones.
+- **Less processor work while driving.** Fireball now keeps the texture tables that are still correct when new parts of the city load, instead of rebuilding all of them. Large drawing jobs also start earlier, so they are less likely to finish last.
 - **Crash after a long hitch.** The game's pool of frame jobs is larger, and a job that finds it empty waits for a free one instead of closing the game.
 - **Night scenes.** Glass no longer flickers, and distant windows no longer stay white or flash.
 - **Hair** no longer flashes grey, **roads and other fine textures** shimmer less, and headlights no longer leave speckles on the road.
@@ -30,8 +32,19 @@
 
 - Ray tracing scenes are rebuilt in full instead of patched, and RX 6000 cards build them in smaller groups. This targets card hangs during ray tracing.
 
+**One look: F9, F10 and the launcher**
+
+- **F10 and F9 are redrawn to match the launcher**: the same fonts, badge, red and gold, and your launcher theme. F10's side rail has an icon for each tab, and pop-up notices use the same look.
+- Every setting is where it was. Opacity, size and corner still work as before.
+
 **Launcher**
 
+- **All settings are easy to find again.** Settings now lists every category down the side, each with an icon and a count of what you changed. Display, Upscaling, Quality, Effects, Mouse & Keyboard, Controller, Advanced and Experimental were hidden before.
+- **Search is back.** Type in the search box, or press **Ctrl+K** on any page. **Changed** lists only what you changed, and **Reset section** puts one category back.
+- **Home** shows your graphics and settings profile straight away, instead of behind a closed panel.
+- The version and update button moved into the sidebar, so it no longer covers other buttons.
+- Small windows keep the names in the sidebar, and Play no longer covers the title. The banner is readable in the light themes.
+- Page names, folders, reports and several settings that were still in English are now translated in all 13 other languages.
 - **Clear loading cache** and **Rebuild shaders**, next to the cache folder in Settings. Both show how much space they free and what it costs before you confirm. Rebuilding shaders is a repair step, not a speed-up.
 
 **Shader and cache impact:** the translator and some replacement shaders changed, so the first start after updating prepares shaders once more. Keep your cache folder.

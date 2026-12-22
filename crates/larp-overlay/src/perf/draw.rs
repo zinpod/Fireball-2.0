@@ -1,11 +1,21 @@
 use super::layout::{Block, COLUMN_GAP, LABEL, LIMIT_INSET, Layout, POOL_GAP, POOL_LABEL_X, ROW, Status, TITLE, VALUE, gb, pool_rows};
 use super::{FrameGeneration, PerfView, Vram, graph};
 use crate::text::{Face, TextStyle, baseline, fit, measure};
-use crate::{Canvas, Picture, Point, Rect, Rgb, Theme, widgets};
+use crate::theme::RED;
+use crate::{Canvas, Picture, Point, Rect, Rgb, Size, Theme, widgets};
 
 /// Fireball: small capitals over figures and section names.
-const CAPS: TextStyle = TextStyle::new(Face::Bold, 10.5);
+const CAPS: TextStyle = TextStyle::new(Face::Heading, 13.0).spaced(0.08);
+const SECTION: TextStyle = TextStyle::new(Face::Heading, 15.0).spaced(0.08);
 const FIGURE: TextStyle = TextStyle::new(Face::SemiBold, 17.0);
+
+/// The launcher's `--radius-md`.
+const CORNER: f32 = 14.0;
+
+pub(super) fn card(c: &mut Canvas, t: &Theme, rect: Rect, radius: f32) {
+    c.surface(rect, radius, t.card());
+    c.outline(rect, radius, 1.0, t.card_line());
+}
 
 impl Layout<'_> {
     pub fn draw(self, t: &Theme, scale: f32, opacity: u32) -> Picture {
@@ -20,13 +30,13 @@ impl Layout<'_> {
                 Block::Trio(cells) => trio(&mut canvas, t, r, cells),
                 Block::Section(name) => {
                     let caps = name.to_uppercase();
-                    let end = left(&mut canvas, r.x, y, &caps, CAPS, t.accent) + 10.0;
+                    let end = left(&mut canvas, r.x, y, &caps, SECTION, t.fg) + 10.0;
                     if end < r.right() {
-                        canvas.fill(Rect::new(end, y - 0.5, r.right() - end, 1.0), t.line);
+                        canvas.fill(Rect::new(end, y - 0.5, r.right() - end, 1.0), t.card_line());
                     }
                 }
                 Block::Limiter { heading, tip, urgent } => {
-                    canvas.surface(r, 12.0, t.surface);
+                    card(&mut canvas, t, r, 10.0);
                     let stripe = if urgent { t.warn } else { t.accent };
                     canvas.rounded(Rect::new(r.x, r.y + 8.0, 3.0, r.height - 16.0), 1.5, stripe);
                     let x = r.x + LIMIT_INSET;
@@ -59,17 +69,17 @@ impl Layout<'_> {
                 Block::Footer(render, version) => footer(&mut canvas, t, r, render, version),
             }
         }
-        canvas.outline(Rect::new(0.0, 0.0, self.size.width, self.size.height), 16.0, 1.0, t.line);
-        canvas.finish(16.0)
+        canvas.outline(Rect::new(0.0, 0.0, self.size.width, self.size.height), CORNER, 1.0, t.card_line());
+        canvas.finish(CORNER)
     }
 }
 
 /// Fireball: the mark and name at the left, and how the frames went as a chip at the right.
 fn header(c: &mut Canvas, t: &Theme, r: Rect, status: Status) {
     let y = r.center().y;
-    widgets::logo(c, t, Point::new(r.x, y - ROW / 2.0), ROW);
-    let brand = TextStyle::new(Face::ItalicBlack, 15.0);
-    let end = left(c, r.x + ROW + 7.0, y, "FIREBALL", brand, t.fg);
+    widgets::logo(c, Point::new(r.x, r.y), r.height);
+    let brand = TextStyle::new(Face::Display, 19.0).spaced(0.14);
+    let end = left(c, r.x + r.height + 8.0, y, "FIREBALL", brand, t.fg);
     let colour = match status {
         Status::Measuring => t.muted,
         Status::Smooth => t.ok,
@@ -80,18 +90,29 @@ fn header(c: &mut Canvas, t: &Theme, r: Rect, status: Status) {
     let text = fit(&status.text(), LABEL, (r.right() - end - 40.0).max(0.0));
     let width = measure(&text, LABEL) + 2.0 * DOT + 26.0;
     let chip = Rect::new(r.right() - width, r.y, width, r.height);
-    c.rounded(chip, chip.height / 2.0, t.surface);
+    card(c, t, chip, chip.height / 2.0);
     c.circle(Point::new(chip.x + 10.0 + DOT, y), DOT, colour);
     left(c, chip.x + 16.0 + 2.0 * DOT, y, &text, LABEL, t.fg);
 }
 
-/// Fireball: the rate in its bubble: the big figure with an ember edge, "FPS" in the accent, and
-/// the title's own rate (with frame generation) or the frame time under it.
+/// Fireball: the rate on the launcher's Home banner: ember at the left and
+/// gold at the right over near-black, so its ink is white in every palette.
+/// "FPS" stands beside the figure, and under it the title's own rate (with
+/// frame generation) or the frame time.
 fn hero(c: &mut Canvas, t: &Theme, r: Rect, displayed: f32, real: Option<f32>, frame_ms: Option<f32>) {
-    c.surface(r, 16.0, t.surface);
-    c.rounded(Rect::new(r.x + 9.0, r.y + 16.0, 4.0, r.height - 32.0), 2.0, t.accent);
+    const RADIUS: f32 = 14.0;
+    const DARK: Rgb = Rgb::hex(0x160606);
+    const INK: Rgb = Rgb::hex(0xffffff);
+    const SOFT: Rgb = Rgb::hex(0xf2ece6);
+    const GOLD: Rgb = Rgb::hex(0xf5a800);
+    c.surface(r, RADIUS, DARK);
+    c.glow(r, RADIUS, Point::new(r.x + 0.18 * r.width, r.y + 0.3 * r.height),
+        Size::new(0.72 * r.width, 1.5 * r.height), RED, 0.72);
+    c.glow(r, RADIUS, Point::new(r.x + 0.92 * r.width, r.y + 0.4 * r.height),
+        Size::new(0.5 * r.width, 1.2 * r.height), GOLD, 0.3);
+    c.outline(r, RADIUS, 1.0, t.card_line());
     let digits = |fps: f32| format!("{:.0}", fps.clamp(0.0, 9999.0));
-    let units = TextStyle::new(Face::ItalicBold, 15.0);
+    let units = TextStyle::new(Face::Display, 21.0).spaced(0.08);
     let small = TextStyle::new(Face::SemiBold, 13.5);
     let under = match (real, frame_ms) {
         (Some(real), _) => Some(format!("{} real", digits(real))),
@@ -99,19 +120,19 @@ fn hero(c: &mut Canvas, t: &Theme, r: Rect, displayed: f32, real: Option<f32>, f
         _ => None,
     };
     let side = measure("FPS", units).max(under.as_ref().map_or(0.0, |s| measure(s, small)));
-    let x0 = r.x + 26.0;
-    let available = r.right() - 16.0 - side - 10.0 - x0;
+    let x0 = r.x + 18.0;
+    let available = r.right() - 16.0 - side - 12.0 - x0;
     let displayed = digits(displayed);
-    let mut style = TextStyle::new(Face::ItalicBlack, 52.0);
+    let mut style = TextStyle::new(Face::Display, 66.0);
     style.size *= (available / measure(&displayed, style)).min(1.0);
-    let x = left(c, x0, r.center().y, &displayed, style, t.fg) + 10.0;
+    let x = left(c, x0, r.center().y, &displayed, style, INK) + 12.0;
     match under {
         Some(under) => {
-            left(c, x, r.center().y - 10.0, "FPS", units, t.accent);
-            left(c, x, r.center().y + 11.0, &under, small, t.muted);
+            left(c, x, r.center().y - 11.0, "FPS", units, GOLD);
+            left(c, x, r.center().y + 12.0, &under, small, SOFT);
         }
         None => {
-            left(c, x, r.center().y, "FPS", units, t.accent);
+            left(c, x, r.center().y, "FPS", units, GOLD);
         }
     }
 }
@@ -187,8 +208,12 @@ fn pills(c: &mut Canvas, t: &Theme, r: Rect, view: &PerfView) {
         if text.is_empty() || x + pill > r.right() {
             break;
         }
-        let (fill, ink) = if filled { (t.accent, t.on_accent) } else { (t.surface, t.accent) };
-        c.rounded(Rect::new(x, y - height / 2.0, pill, height), height / 2.0, fill);
+        let (fill, ink) = if filled { (t.accent, t.on_accent) } else { (t.card(), t.accent) };
+        let rect = Rect::new(x, y - height / 2.0, pill, height);
+        c.rounded(rect, height / 2.0, fill);
+        if !filled {
+            c.outline(rect, height / 2.0, 1.0, t.card_line());
+        }
         left(c, x + PAD, y, &text, VALUE, ink);
         x += pill + GAP;
     }
@@ -242,7 +267,7 @@ fn memory(c: &mut Canvas, t: &Theme, r: Rect, vram: &Vram, legend: bool) {
 fn footer(c: &mut Canvas, t: &Theme, r: Rect, render: Option<([u32; 2], [u32; 2])>, version: &str) {
     let y = r.center().y;
     let small = TextStyle::new(Face::Regular, 12.5);
-    c.fill(Rect::new(r.x, r.y - 6.0, r.width, 1.0), t.line);
+    c.fill(Rect::new(r.x, r.y - 6.0, r.width, 1.0), t.card_line());
     let version = fit(&format!("v{version}"), small, r.width * 0.3);
     let start = if version == "v" { r.right() } else { right(c, r.right(), y, &version, small, t.subtle) };
     if let Some(([w, h], [ow, oh])) = render {
@@ -265,7 +290,7 @@ mod tests {
         for row in picture.pixels.chunks_exact(288) {
             assert!(row[..16].iter().chain(&row[272..]).all(|pixel| *pixel == theme.bg.0));
             // Nothing is written in the bubble's right padding.
-            assert!(row[260..272].iter().all(|pixel| *pixel != theme.fg.0 && *pixel != theme.accent.0));
+            assert!(row[260..272].iter().all(|pixel| *pixel != [255; 3] && *pixel != theme.accent.0));
         }
     }
 

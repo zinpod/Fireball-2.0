@@ -58,6 +58,7 @@ import { beginPreparation, finishPreparation } from './preparation'
 import { applyUiScale, writeUiScale } from './scale'
 import {
   app,
+  closeAbout,
   applyTokenColorChange,
   changeLanguage,
   checkForUpdates,
@@ -131,10 +132,7 @@ function wireEvents(): void {
       } else if (handleBindingClick(button)) {
         return
       } else if (button.dataset.jumpSettings || button.dataset.settingsTab) {
-        if (state.fbAbout) {
-          state.fbAbout = false
-          if (state.tab === 'Settings') renderPane()
-        }
+        closeAbout()
         selectSettingsSection((button.dataset.jumpSettings || button.dataset.settingsTab) as SettingsTab, selectTab, button.dataset.focusPath)
         if (button.hasAttribute('data-show-overrides')) {
           const pins = document.querySelector<HTMLDetailsElement>('.runner-pins')
@@ -385,6 +383,7 @@ function wireEvents(): void {
       if (handleSettingsShortcut(event)) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
+        closeAbout()
         if (state.tab !== 'Settings') selectTab('Settings')
         else drawSettingsTabContent()
         el<HTMLInputElement>('setting-search')?.focus()

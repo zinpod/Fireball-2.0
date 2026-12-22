@@ -77,7 +77,20 @@ pub struct Theme {
     pub danger: Rgb,
 }
 
+/// The launcher's `--fb-red`, the same in every palette.
+pub const RED: Rgb = Rgb::hex(0xc8232b);
+
 impl Theme {
+    /// The launcher's `--fb-card`: cards on a panel.
+    pub fn card(&self) -> Rgb {
+        self.panel.mix(self.surface, 0.3)
+    }
+
+    /// The launcher's `--fb-card-line`: the hairline around a card.
+    pub fn card_line(&self) -> Rgb {
+        self.panel.mix(self.fg, 0.08)
+    }
+
     /// As more of the scene shows through, move secondary ink towards
     /// the theme's foreground (darker on Paper). Keep captions distinct.
     pub fn for_opacity(self, percent: u32) -> Self {

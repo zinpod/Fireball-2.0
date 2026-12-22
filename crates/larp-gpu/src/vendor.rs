@@ -1529,6 +1529,11 @@ mod tests {
                 "if crate::vendor::Vendor::from(desc.VendorId) != crate::vendor::Vendor::Amd",
             ),
             ("host.rs", "if policy.vendor == crate::vendor::Vendor::Nvidia {"),
+            // A byte offset in a shader, not a card.
+            (
+                "shader/emit/by_hash/lowend_code.rs",
+                "Code { len: 30080, fnv: 0xc441e0906ffa5451, every_host: true, from: 0x7550, to: 0x7580, words: &[0xD507_007C, 0x0000_2612, 0x8491_1211, 0x8011_FF11, 0x0100_0000, 0xBF08_1110, 0x8511_F2FF, 0x3ECC_CCCD, 0x0ED8_D811, 0x0EDC_DC11, 0x0EF8_F811, 0xBF82_F664] },",
+            ),
             // Vendor-specific SDK eligibility and replay adapter verification.
             (
                 "dlss.rs",

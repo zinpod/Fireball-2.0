@@ -212,8 +212,8 @@ summary:focus-visible,
 
 .fb-brand-logo {
   display: block;
-  width: 104px;
-  height: 104px;
+  width: 88px;
+  height: 88px;
   filter: drop-shadow(0 0 18px color-mix(in srgb, var(--fb-red) 40%, transparent));
 }
 
@@ -261,6 +261,14 @@ summary:focus-visible,
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+/* Longer names in other languages fit in full. */
+html:not([lang="en"]) .fb-sidebar .nav-item {
+  gap: 10px;
+  padding: 0 11px;
+  font-size: 15px;
+  letter-spacing: 0.02em;
 }
 
 .fb-sidebar .nav-item > svg {
@@ -363,39 +371,53 @@ summary:focus-visible,
   padding-bottom: 40px;
 }
 
-/* version, small, bottom right */
-.fb-version {
-  position: absolute;
-  inset-inline-end: 14px;
-  bottom: 8px;
-  z-index: 4;
+/* version and updates, the last row of the sidebar */
+.fb-version .rail-update-btn {
+  justify-content: space-between;
+  width: 100%;
+  min-height: 34px;
+  height: 34px;
+  gap: 8px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
 }
 
-.fb-version .rail-update-btn {
-  width: auto;
-  height: 24px;
-  gap: 6px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg) 70%, transparent);
-  color: var(--fg-subtle);
-  font-size: 11px;
+.fb-version .rail-update-btn:hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.fb-version .rail-update-btn.has-update {
+  background: var(--accent);
+  color: var(--accent-fg);
 }
 
 .fb-version .rail-update-ver {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--fg-subtle);
+  font-size: 12px;
+  font-weight: 650;
+  color: inherit;
 }
 
-.fb-version .rail-update-label {
+/* the update button already names the new version */
+.fb-version .has-update .rail-update-ver {
   display: none;
 }
 
-.fb-version .rail-update-btn.has-update .rail-update-label {
+.fb-version .rail-update-label {
   display: inline;
-  color: var(--accent);
+  color: inherit;
+}
+
+.fb-version .has-update .rail-update-label {
+  margin-inline: auto;
+}
+
+#update-menu {
+  bottom: 56px;
 }
 
 .fb-version .compact-update {
@@ -444,31 +466,30 @@ summary:focus-visible,
   color: var(--accent-fg);
 }
 
-/* the sub-tabs always sit on their own row under the title */
+/* The views sit beside the title while there is room, then under it. */
 .page-head.page-head:has(> #fb-subnav:not([hidden])) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  column-gap: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
 }
 
-.page-head.page-head:has(> #fb-subnav:not([hidden])) > * {
-  grid-column: 1;
+.page-head.page-head:has(> #fb-subnav:not([hidden])) > .page-title {
+  margin-inline-end: auto;
 }
 
-.page-head.page-head:has(> #fb-subnav:not([hidden])) > #setup-recheck {
-  grid-column: 2;
-  grid-row: 1;
-  align-self: center;
+.page-head.page-head:has(> #fb-subnav:not([hidden])) > .page-meta:empty {
+  display: none;
+}
+
+.page-head.page-head:has(> #fb-subnav:not([hidden])) > .page-meta {
+  order: 3;
+  flex-basis: 100%;
+  margin-top: 0;
 }
 
 .page-head > .fb-subnav {
-  grid-column: 1 / -1;
-}
-
-/* keep the version pill clear of the profile buttons */
-#settings-profile-bar {
-  padding-inline-end: 84px;
+  margin-top: 0;
 }
 
 /* Mods: rows stay at the top instead of spreading over the page */
@@ -499,20 +520,6 @@ html[dir="rtl"] .card-title,
   text-transform: none;
 }
 
-/* the version pill must not cover the last row of a page */
-.fb-shell .canvas-inner {
-  padding-bottom: 56px;
-}
-
-/* Preferences and Folders show one section each: the sub-tabs replace the category list. */
-.fb-shell .settings-layout {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.fb-shell .settings-sections,
-.fb-shell .settings-tools {
-  display: none;
-}
 .page-title {
   font-family: var(--font-display);
   font-size: 34px;
@@ -701,7 +708,7 @@ html[dir="rtl"] .launch-group #launch-more {
 .fb-hero {
   position: relative;
   overflow: hidden;
-  min-height: 240px;
+  min-height: 210px;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -711,6 +718,15 @@ html[dir="rtl"] .launch-group #launch-more {
     radial-gradient(60% 90% at 78% 40%, color-mix(in srgb, var(--accent) 38%, transparent), transparent 70%),
     radial-gradient(70% 110% at 20% 30%, color-mix(in srgb, var(--fb-red) 70%, transparent), transparent 72%),
     linear-gradient(135deg, #3a0a0d, #160606 60%, #120e06);
+}
+
+/* The banner stays dark in a light theme, so it takes Ember's colors there. */
+:root:is([data-theme="paper"], [data-theme="chalk"]) .fb-hero {
+  --accent: #f5a800;
+  --accent-hi: #ffbe33;
+  --accent-fg: #1a0e00;
+  --ok: #3ddc84;
+  --warn: #ffb020;
 }
 
 .fb-hero-art {
@@ -845,13 +861,6 @@ html[dir="rtl"] .launch-group #launch-more {
   color: #fff;
 }
 
-.fb-home-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(250px, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-
 .fb-card > summary {
   display: flex;
   align-items: center;
@@ -911,40 +920,49 @@ html[dir="rtl"] .launch-group #launch-more {
 }
 
 .fb-specs {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  gap: 12px 18px;
   margin: 10px 0 0;
 }
 
 .fb-spec {
   display: flex;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--fb-card-line);
-  font-size: 12.5px;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 13px;
 }
 
-.fb-spec:last-child {
-  border-bottom: 0;
+/* the card's name is the longest */
+.fb-spec:first-child {
+  grid-column: span 2;
 }
 
 .fb-spec dt {
   color: var(--fg-muted);
+  font-size: 12px;
 }
 
 .fb-spec dd {
   margin: 0;
   font-weight: 650;
-  text-align: end;
   overflow-wrap: anywhere;
 }
 
-.fb-more-card .quick-card {
-  margin-top: 12px;
-  border: 0;
-  background: transparent;
+.fb-quick-card {
+  padding-bottom: 12px;
+}
+
+.fb-quick-card .quick-copy .link-btn {
+  align-self: flex-start;
+  min-height: 0;
   padding: 0;
+  font-size: 12.5px;
+}
+
+.fb-quick-note {
+  margin: 10px 0 0;
 }
 
 /* Files */
@@ -984,10 +1002,6 @@ html[dir="rtl"] .launch-group #launch-more {
 }
 
 @media (max-width: 900px) {
-  .fb-home-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .shell.fb-shell {
     grid-template-columns: 184px minmax(0, 1fr);
   }
@@ -995,6 +1009,62 @@ html[dir="rtl"] .launch-group #launch-more {
   .fb-brand-logo {
     width: 80px;
     height: 80px;
+  }
+
+  html .fb-sidebar .nav-item {
+    gap: 9px;
+    padding: 0 10px;
+    font-size: 16px;
+    letter-spacing: 0.02em;
+  }
+
+  html:not([lang="en"]) .fb-sidebar .nav-item {
+    gap: 8px;
+    font-size: 13px;
+    letter-spacing: 0;
+  }
+
+  /* The banner keeps its name clear of the Play button. */
+  .fb-hero-body {
+    gap: 14px;
+    padding-inline: 18px;
+  }
+
+  .fb-hero-badge {
+    width: 72px;
+    height: 72px;
+  }
+
+  .fb-hero-title {
+    font-size: 34px;
+  }
+
+  .fb-hero-actions .launch-group .btn-launch {
+    min-width: 170px;
+    padding-inline: 16px;
+    font-size: 26px;
+  }
+}
+
+/* This sidebar never shrinks to icons, so its names stay. */
+@media (max-width: 820px) {
+  .fb-shell :is(.nav-label, .rail-update-label) {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+
+  .fb-sidebar .nav-item {
+    justify-content: flex-start;
+  }
+
+  .fb-sidebar .nav-meta {
+    display: inline-flex;
+  }
+
+  .fb-shell .compact-update {
+    display: none;
   }
 }
 
@@ -1016,12 +1086,32 @@ html[dir="rtl"] .launch-group #launch-more {
 
 .settings-sections button {
   position: relative;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
   border-radius: var(--r-in);
+  font-size: 13px;
+}
+
+.settings-sections button > svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+.settings-sections button > b {
+  flex: none;
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+.settings-sections button[aria-selected="true"] > svg {
+  color: var(--accent);
 }
 
 .settings-sections button[aria-selected="true"] {
   color: var(--fg);
-  background: color-mix(in srgb, var(--fb-red) 16%, var(--surface));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--fb-red) 30%, var(--surface)), var(--surface));
 }
 
 .settings-sections button[aria-selected="true"]::before {
@@ -1031,7 +1121,7 @@ html[dir="rtl"] .launch-group #launch-more {
   inset-block: 7px;
   width: 3px;
   border-radius: 3px;
-  background: linear-gradient(180deg, var(--accent), var(--fb-red));
+  background: var(--accent);
 }
 
 .settings-sections button:is(#category-keybinds, #category-game, #category-advanced) {
@@ -1073,9 +1163,9 @@ html[dir="rtl"] .settings-group h2,
 .settings-group .setting-row.is-path-row {
   padding: 14px 16px;
   margin-block: 4px;
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  border: 1px solid var(--fb-card-line);
   border-radius: var(--r);
-  background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+  background: var(--bg);
 }
 
 .settings-group .setting-row.is-path-row .setting-label,
@@ -1145,5 +1235,30 @@ html[dir="rtl"] .settings-group h2,
   .fb-sidebar .nav-item[aria-selected="true"]::before,
   .settings-sections button[aria-selected="true"]::before {
     background: Highlight;
+  }
+}
+
+/* Item names read as text. The display face is for headings and tabs. */
+.runtime-title,
+.drawer-head-title {
+  font-family: var(--font-sans);
+  letter-spacing: 0;
+}
+
+/* A narrower select leaves its description a readable line length. */
+@container (max-width: 640px) {
+  .settings-group .setting-control-cell.wide:has(.select-wrap):not(:has(.seg-btn, #setting-upscaler_mode)) {
+    width: 200px;
+  }
+
+  .settings-group .setting-control-cell.wide:has(.select-wrap):has(.revert-btn):not(:has(.seg-btn, #setting-upscaler_mode)) {
+    width: 236px;
+  }
+}
+
+/* Small windows: the names need the room more than their icons do. */
+@media (max-width: 860px) {
+  .settings-sections button > svg {
+    display: none;
   }
 }

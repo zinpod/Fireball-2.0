@@ -73,6 +73,7 @@ pub(crate) struct IndexView {
 /// (`crate::host::HostList::uses`).
 const DEPTH_WRITE: u32 = 0x10;
 const DEPTH_READ: u32 = 0x20;
+const SHADER_READ: u32 = 0x40 | 0x80;
 
 thread_local! {
     /// While a stage's tables are walked (`State::bind`): whether that
@@ -828,6 +829,10 @@ pub(crate) struct State {
 /// Process-invariant runtime optimization flags cached directly on [`State`].
 #[derive(Clone, Copy)]
 struct DrawFlags {
+    carry_stream_isolate: bool,
+    transient_keep_on_stream: bool,
+    #[cfg(target_arch = "x86_64")]
+    stand_prefetch: bool,
     promoted_stage_cache: bool,
     bundle_record_cache: bool,
     bundle_runs: bool,
@@ -839,10 +844,20 @@ struct DrawFlags {
 
 impl Default for DrawFlags {
     fn default() -> Self {
+        static ISOLATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        static KEEP_ON_STREAM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        #[cfg(target_arch = "x86_64")]
+        static PREFETCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         static RUNS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         static SUBRANGES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         static ARRAYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         Self {
+            carry_stream_isolate: *ISOLATE.get_or_init(|| opt_flag("LARP_CARRY_STREAM_ISOLATE")),
+            transient_keep_on_stream: *KEEP_ON_STREAM.get_or_init(|| {
+                crate::perf_flags::env_default_on("LARP_TRANSIENT_KEEP_ON_STREAM", "retain transient tables across streaming")
+            }),
+            #[cfg(target_arch = "x86_64")]
+            stand_prefetch: *PREFETCH.get_or_init(|| crate::perf_flags::env_default_on("LARP_STAND_PREFETCH", "prefetch staged descriptors")),
             promoted_stage_cache: promoted_stage_cache_enabled(),
             bundle_record_cache: bundle_record_cache_enabled(),
             bundle_runs: *RUNS.get_or_init(|| opt_flag("LARP_BUNDLE_RUNS")),
@@ -3363,6 +3378,35 @@ struct StagedScope {
     published: u64,
 }
 
+impl StagedScope {
+    #[inline]
+    fn can_carry(self, built: &Built, moved: u64, isolate: bool) -> bool {
+        self.moved == moved && built.counts.moved == moved
+            && built.revision.1 == self.published && (isolate || built.revision.0 == self.seq)
+    }
+}
+
+#[inline]
+fn staged_slot_answers(record: &crate::descriptor::Record, slot: u32) -> bool {
+    crate::descriptor::stage::quick(record).is_some_and(|q| q.index == slot)
+}
+
+/// Inline heap offsets stand for the run. A staged word must still
+/// answer for the captured record, even if its old slot is pinned.
+/// Retry nulls, unindexed answers and private descriptors.
+#[inline]
+fn carry_after_streaming(own: Own, words: [u64; 4], slot: u32, region: Option<(u32, u32)>) -> bool {
+    match own {
+        Own::None => region.is_some_and(|(base, slots)| {
+            crate::descriptor::stage::numbered_in(base, slots, slot).is_some()
+                && matches!(crate::descriptor::record_from_words(words),
+                    Some(DecodedRecord::Staged(r)) if staged_slot_answers(&r, slot))
+        }),
+        Own::Place => true,
+        _ => false,
+    }
+}
+
 const TRANSIENT_SETS: usize = 32;
 const TRANSIENT_MAX_ENTRIES: usize = 32;
 // Bound sparse layouts too: words, at and owing grow with count, not entries.
@@ -3371,6 +3415,32 @@ const TABLE_SHAPE: u32 = crate::tablefill::INDEX | 3 << crate::tablefill::CLASS_
 
 static TRANSIENT_TABLE_HITS: AtomicU64 = AtomicU64::new(0);
 static TRANSIENT_TABLE_MISSES: AtomicU64 = AtomicU64::new(0);
+
+// Like hit counts, collect these only in diagnostics or explicit probe mode.
+// A reset invalidates the whole cache. A retained sequence change does not say
+// how many individual tables survived, so report revalidation separately.
+#[repr(usize)]
+enum TransientEvent {
+    Reset,
+    Scope,
+    Moved,
+    Published,
+    Stream,
+    Retained,
+    Revalidated,
+    Rejected,
+}
+
+const TRANSIENT_EVENT_COUNT: usize = TransientEvent::Rejected as usize + 1;
+static TRANSIENT_EVENTS: [AtomicU64; TRANSIENT_EVENT_COUNT] = [const { AtomicU64::new(0) }; TRANSIENT_EVENT_COUNT];
+
+impl TransientEvent {
+    fn note(self) {
+        if matches!(transient_mode(), TransientMode::Probe) {
+            TRANSIENT_EVENTS[self as usize].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 enum TransientMode {
@@ -3495,12 +3565,12 @@ struct TransientSet<T> {
 }
 
 impl<T> TransientSet<T> {
-    fn find(&mut self, generation: u32, hash: u64, matches: impl Fn(&T) -> bool) -> Option<&T> {
+    fn find(&mut self, generation: u32, hash: u64, matches: impl Fn(&mut T) -> bool) -> Option<&T> {
         for i in [self.mru, self.mru ^ 1] {
-            let way = &self.ways[i];
-            if way.generation == generation && way.hash == hash && matches(&way.built) {
+            let way = &mut self.ways[i];
+            if way.generation == generation && way.hash == hash && matches(&mut way.built) {
                 self.mru = i;
-                return Some(&way.built);
+                return Some(&self.ways[i].built);
             }
         }
         None
@@ -3556,26 +3626,43 @@ struct TransientTableCache {
 
 impl TransientTableCache {
     fn invalidate(&mut self) {
-        self.scope = None;
+        if self.scope.take().is_some() {
+            TransientEvent::Reset.note();
+        }
     }
 
     #[inline]
-    fn sync(&mut self, part: u64, scope: StagedScope) {
-        if self.scope != Some((part, scope)) {
-            self.scope = Some((part, scope));
-            self.generation = self.generation.wrapping_add(1);
-            // Allocate one slab at first use. Retain it across list resets.
-            // On wrap, stale ways must be discarded before reusing epoch 1.
-            if self.generation <= 1 {
-                match &mut self.storage {
-                    TransientStorage::Compact(sets) => {
-                        sets.clear();
-                        sets.resize_with(TRANSIENT_SETS, TransientSet::default);
-                    }
-                    TransientStorage::Legacy(sets) => sets.clear(),
+    fn sync(&mut self, part: u64, scope: StagedScope, keep_on_stream: bool) {
+        if self.scope == Some((part, scope)) {
+            return;
+        }
+        if let Some((old_part, old)) = self.scope.replace((part, scope)) {
+            if old_part == part && scope == (StagedScope { seq: scope.seq, ..old }) {
+                if keep_on_stream {
+                    TransientEvent::Retained.note();
+                    return;
                 }
-                self.generation = 1;
+                TransientEvent::Stream.note();
+            } else if old.moved != scope.moved {
+                TransientEvent::Moved.note();
+            } else if old.published != scope.published {
+                TransientEvent::Published.note();
+            } else {
+                TransientEvent::Scope.note();
             }
+        }
+        self.generation = self.generation.wrapping_add(1);
+        // Allocate one slab at first use. Retain it across list resets.
+        // On wrap, stale ways must be discarded before reusing epoch 1.
+        if self.generation <= 1 {
+            match &mut self.storage {
+                TransientStorage::Compact(sets) => {
+                    sets.clear();
+                    sets.resize_with(TRANSIENT_SETS, TransientSet::default);
+                }
+                TransientStorage::Legacy(sets) => sets.clear(),
+            }
+            self.generation = 1;
         }
     }
 
@@ -3590,8 +3677,40 @@ impl TransientTableCache {
         h ^ (h >> 32)
     }
 
-    fn lookup(&mut self, hash: u64, layout: u64, count: u32, entries: &[u32], records: &[[u64; 4]]) -> Option<TransientHit<'_>> {
-        self.scope?;
+    // A retained way can span several streaming changes. Stamp just this
+    // way, only after every word (including unread slots) still answers.
+    fn revalidate(
+        saved: &mut u64,
+        seq: u64,
+        region: (u32, u32),
+        entries: &[u32],
+        records: &[[u64; 4]],
+        word: impl Fn(usize, u32) -> u32,
+    ) -> bool {
+        if *saved == seq {
+            return true;
+        }
+        for (i, &entry) in entries.iter().enumerate() {
+            if !carry_after_streaming(Own::of(entry), records[i], word(i, entry), Some(region)) {
+                TransientEvent::Rejected.note();
+                return false;
+            }
+        }
+        *saved = seq;
+        TransientEvent::Revalidated.note();
+        true
+    }
+
+    fn lookup(
+        &mut self,
+        hash: u64,
+        layout: u64,
+        count: u32,
+        entries: &[u32],
+        records: &[[u64; 4]],
+        region: (u32, u32),
+    ) -> Option<TransientHit<'_>> {
+        let seq = self.scope?.1.seq;
         let index = hash as usize & (TRANSIENT_SETS - 1);
         let matches = |saved: &[u32], words: &[[u64; 4]]| {
             saved.len() == entries.len() && words.len() == records.len()
@@ -3602,9 +3721,12 @@ impl TransientTableCache {
             TransientStorage::Compact(sets) => sets.get_mut(index)?.find(self.generation, hash, |b| {
                 let n = usize::from(b.len);
                 b.layout == layout && b.count == count && matches(&b.entries[..n], &b.records[..n])
+                    && Self::revalidate(&mut b.revision.0, seq, region, &b.entries[..n], records, |i, _| b.words[i])
             }).map(TransientHit::Compact),
             TransientStorage::Legacy(sets) => sets.get_mut(index)?.find(self.generation, hash, |b| {
                 b.layout == layout && b.count == count && matches(&b.entries, &b.records)
+                    && Self::revalidate(&mut b.revision.0, seq, region, &b.entries, records,
+                        |_, entry| b.words[(entry & crate::tablefill::INDEX) as usize])
             }).map(TransientHit::Legacy),
         }
     }
@@ -3693,13 +3815,18 @@ impl Built {
     }
 }
 
-/// Live pins the descriptor and its shape/shift, even after its frame set
-/// ends or an idle shared view leaves its shard. SEQ covers later buffer
-/// changes and PUBLISHED covers mip exchanges after removal from the index.
-/// Never retain a Taken pointer or a readability decision here.
+/// Live pins a descriptor and its metadata. Its address can change
+/// after an ended frame set or idle shared view leaves the range index
+/// without advancing MOVED. On a SEQ-only change, revalidate each hit
+/// once against quick. Resolve unindexed answers again.
+/// MOVED, PUBLISHED and list/heap changes discard every answer. Never
+/// retain a Taken pointer or a readability decision here.
 struct StagedMemo {
     data: Box<StagedMemoData>,
     mru: [u64; STAGED_MEMO_SETS / 64],
+    // Entries before first_valid are dead. Entries between first_valid
+    // and epoch need a quick check. Wrap clears both ways in every set.
+    first_valid: u16,
     epoch: u16,
     scope: StagedScope,
     enabled: bool,
@@ -3714,6 +3841,7 @@ impl Default for StagedMemo {
                 details: [[[0; 5]; 2]; STAGED_MEMO_SETS],
             }),
             mru: [0; STAGED_MEMO_SETS / 64],
+            first_valid: 1,
             epoch: 1,
             scope: StagedScope::default(),
             enabled: *ON.get_or_init(|| opt_flag("LARP_STAGED_MEMO")),
@@ -3738,19 +3866,28 @@ impl StagedMemo {
     }
 
     #[inline]
-    fn sync(&mut self, scope: StagedScope) {
+    fn sync(&mut self, scope: StagedScope, isolate: bool) {
         if self.scope != scope {
+            let seq_only = isolate && scope == StagedScope { seq: scope.seq, ..self.scope };
             self.scope = scope;
-            self.invalidate();
+            self.advance(seq_only);
         }
     }
 
     #[inline]
     fn invalidate(&mut self) {
+        self.advance(false);
+    }
+
+    #[inline]
+    fn advance(&mut self, seq_only: bool) {
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 {
             self.data.entries.fill([StagedMemoEntry::default(); 2]);
             self.epoch = 1;
+            self.first_valid = 1;
+        } else if !seq_only {
+            self.first_valid = self.epoch;
         }
     }
 
@@ -3760,7 +3897,7 @@ impl StagedMemo {
     #[inline]
     fn observe_move(&mut self, moved: u64) {
         if moved != self.scope.moved {
-            self.sync(StagedScope { moved, ..self.scope });
+            self.sync(StagedScope { moved, ..self.scope }, false);
         }
     }
 
@@ -3772,6 +3909,22 @@ impl StagedMemo {
     #[inline]
     fn index(key: u64) -> usize {
         (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - STAGED_MEMO_SETS.ilog2())) as usize
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[inline]
+    fn prefetch_ahead(&self, records: &[[u64; 4]], i: usize) {
+        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+        // Only look at the coherent CPU snapshot. Do not read a title slot
+        // again, decode a resource, or mark a memo entry ready on a hint.
+        let Some(&words) = i.checked_add(3).and_then(|j| records.get(j)) else { return };
+        let Some(DecodedRecord::Staged(r)) = crate::descriptor::record_from_words(words) else { return };
+        if self.enabled {
+            let set = &self.data.entries[Self::index(Self::key(&r))];
+            // SAFETY: the addressed set is inside the memo owned by this state.
+            unsafe { _mm_prefetch::<_MM_HINT_T0>(std::ptr::from_ref(set).cast()) };
+        }
+        crate::descriptor::stage::prefetch_entry(&r);
     }
 
     #[inline]
@@ -3786,13 +3939,13 @@ impl StagedMemo {
         let ways = &mut self.data.entries[index];
         // Replace a changed carry for the same identity, never leave two
         // answers for it. Otherwise prefer an expired way, then the LRU.
-        let i = if ways[0].key == key && ways[0].epoch == self.epoch {
+        let i = if ways[0].key == key && ways[0].epoch >= self.first_valid {
             0
-        } else if ways[1].key == key && ways[1].epoch == self.epoch {
+        } else if ways[1].key == key && ways[1].epoch >= self.first_valid {
             1
-        } else if ways[0].epoch != self.epoch {
+        } else if ways[0].epoch < self.first_valid {
             0
-        } else if ways[1].epoch != self.epoch {
+        } else if ways[1].epoch < self.first_valid {
             1
         } else {
             lru
@@ -3836,19 +3989,23 @@ impl StagedMemo {
         let key = Self::key(record);
         let index = Self::index(key);
         let ways = &self.data.entries[index];
-        let i = usize::from(ways[0].key != key || ways[0].epoch != self.epoch);
+        let i = usize::from(ways[0].key != key || ways[0].epoch < self.first_valid);
         let e = ways[i];
         let c = record.carried;
         let rec_has_carried = (c[0] | c[1] | c[2] | c[3] | c[4]) != 0;
         let result = if key != 0
-            && e.epoch == self.epoch
+            && e.epoch >= self.first_valid
             && e.key == key
             && e.has_carried() == rec_has_carried
             && (!rec_has_carried || carried_eq(self.data.details[index][i], c))
             && shape.is_none_or(|expected| e.shape == expected)
             && let Some(n) = crate::descriptor::stage::numbered_in(base, slots, e.slot)
             && seen.named.test(n)
+            && (e.epoch == self.epoch || staged_slot_answers(record, e.slot))
         {
+            if e.epoch != self.epoch {
+                self.data.entries[index][i].epoch = self.epoch;
+            }
             let lasts = ready(seen, n, e.texture());
             self.set_mru(index, i);
             (lasts.is_some() || !read).then_some((e, lasts))
@@ -4525,7 +4682,13 @@ pub(crate) fn presented(drawn: u64) -> bool {
             let hits = TRANSIENT_TABLE_HITS.swap(0, Ordering::Relaxed);
             let misses = TRANSIENT_TABLE_MISSES.swap(0, Ordering::Relaxed);
             let rate = 100.0 * hits as f64 / (hits + misses).max(1) as f64;
-            tracing::info!("transient tables: hits={hits} misses={misses} repeat={rate:.2}%");
+            use TransientEvent::*;
+            let [reset, scope, moved, published, stream, retained, validated, rejected] =
+                [Reset, Scope, Moved, Published, Stream, Retained, Revalidated, Rejected]
+                    .map(|event| TRANSIENT_EVENTS[event as usize].swap(0, Ordering::Relaxed));
+            tracing::info!("transient tables: hits={hits} misses={misses} repeat={rate:.2}% \
+                flush_reset={reset} flush_scope={scope} flush_moved={moved} flush_published={published} \
+                flush_stream={stream} stream_kept={retained} stream_validated={validated} stream_rejected={rejected}");
         }
     }
     WORLD.presented(drawn)
@@ -7469,7 +7632,7 @@ impl State {
                     moved: crate::descriptor::stage::moved(),
                     seq: stage_seq,
                     published: crate::descriptor::stage::published(),
-                });
+                }, self.flags.carry_stream_isolate);
             }
             self.prepare_cbv_cache(refresh_key, indirect_epoch, buffer_seq);
             Some((refresh_key, indirect_epoch, stage_seq))
@@ -12256,7 +12419,7 @@ impl State {
             seq: crate::descriptor::stage::seq(),
             published: crate::descriptor::stage::published(),
         };
-        self.staged_memo.sync(scope);
+        self.staged_memo.sync(scope, self.flags.carry_stream_isolate);
         let revision = (scope.seq, scope.published);
         let mut insert = None;
         let mut hit = false;
@@ -12266,9 +12429,11 @@ impl State {
                 && count <= TRANSIENT_MAX_SLOTS && (1..=TRANSIENT_MAX_ENTRIES).contains(&built.entries.len())
                 && let Some((base, slots)) = staged_here
             {
-                self.transient_tables.sync(self.part, scope);
+                self.transient_tables.sync(self.part, scope, self.flags.transient_keep_on_stream);
                 let hash = TransientTableCache::hash(layout, count, &built.entries, &snapshot.entries);
-                if let Some(saved) = self.transient_tables.lookup(hash, layout, count, &built.entries, &snapshot.entries) {
+                if let Some(saved) = self.transient_tables.lookup(
+                    hash, layout, count, &built.entries, &snapshot.entries, (base, slots),
+                ) {
                     hit = true;
                     if matches!(mode, TransientMode::Reuse) {
                         saved.restore_into(built, host.title_null());
@@ -12304,13 +12469,12 @@ impl State {
             let from_before = prior
                 && layout != 0
                 && built.layout == layout
-                && built.revision == revision
-                && scope.moved == now.moved
+                && scope.can_carry(built, now.moved, self.flags.carry_stream_isolate)
                 && built.part == self.part
                 && built.list == list.id()
                 && built.live == self.live.serial()
-                && built.heap == heap_key
-                && built.counts.moved == now.moved;
+                && built.heap == heap_key;
+            let streaming_changed = built.revision.0 != scope.seq;
             let from_before = from_before
                 && count == built.count
                 && built.entries.len() == built.before.len()
@@ -12337,7 +12501,13 @@ impl State {
             let (mut carried, mut next_bytes) = (0u64, 0);
             let mut lasts_mask = 0u8;
             built.found.clear();
+            #[cfg(target_arch = "x86_64")]
+            let prefetch = self.flags.stand_prefetch && staged_here.is_some();
             for i in 0..built.entries.len() {
+                #[cfg(target_arch = "x86_64")]
+                if prefetch {
+                    self.staged_memo.prefetch_ahead(&snapshot.entries, i);
+                }
                 let e = built.entries[i];
                 let k = e & tablefill::INDEX;
                 let title = title(k);
@@ -12350,6 +12520,8 @@ impl State {
                 next_bytes += usize::from(was_bytes);
                 // Carried: a staged view's slot or the null slot, bytes'
                 // place, the place of constants the card reads in place.
+                let before = before.filter(|&old| !streaming_changed
+                    || carry_after_streaming(Own::of(old), record, built.words[k as usize], staged_here));
                 let carries = |old: u32| match Own::of(old) {
                     Own::None => true,
                     Own::Place => was_bytes || built.words[k as usize] & larp_shader::emit::CONSTANTS_IN_HEAP != 0,
@@ -14846,6 +15018,28 @@ fn depth_state(texture: &ID3D12Resource, desc: Option<&D3D12_DEPTH_STENCIL_VIEW_
     }
 }
 
+#[inline]
+fn depth_read_sticky() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| opt_flag("LARP_DEPTH_READ_STICKY"))
+}
+
+/// HostList::uses counts transitions out of the shared shader/depth
+/// read class into a write. A layer-owned texture can also transition
+/// in own_back at segment end without advancing that count. Only keep
+/// readiness across that transition if rest covers both shader stages.
+#[inline]
+fn steady_texture_read(
+    side: &crate::descriptor::host::TextureSide, placed: bool, flags: u32, rest: Option<u32>, sticky: bool,
+) -> bool {
+    const DEPTH_STENCIL: u32 = 0x2;
+    !placed && side.alias.is_none() && if sticky {
+        rest.is_none_or(|state| state & SHADER_READ == SHADER_READ) && !side.cast && side.twin.is_none()
+    } else {
+        flags & DEPTH_STENCIL == 0
+    }
+}
+
 /// `staged`: the staged view the list took for `view`. What its making
 /// resolved is used in place of resolving the view again: a buffer view's
 /// copy (`crate::descriptor::stage`'s `Answer`), and what a use of a texture
@@ -15044,15 +15238,9 @@ fn readable(
                     CAST_USE.with_borrow_mut(|c| c.read(*resource))
                 };
                 if !written_here {
-                    const SHADER_READ: u32 = 0x40 | 0x80;
                     list.uses(this, copy, SHADER_READ);
                 }
-                // Read again in the list, the note stands until a texture
-                // of the list is written: but a view placed by the title,
-                // an alias's copy, and a depth texture (a draw between may
-                // write it) are asked at every use.
-                const DEPTH_STENCIL: u32 = 0x2;
-                if placed.is_none() && alias.is_none() && copy.flags() & DEPTH_STENCIL == 0 {
+                if steady_texture_read(side, placed.is_some(), copy.flags(), copy.rest(), depth_read_sticky()) {
                     steady = Some(Steady::Texture);
                 }
             }
@@ -15601,6 +15789,7 @@ mod tests {
         seen.named.set(1);
         let mut built = Built {
             made: true, layout: 100, count: 2, chunk: 7, offset: 128, heap: 1, list: 2, live: 3,
+            revision: (scope.seq, scope.published),
             counts: Counts { moved: 4, ..Default::default() },
             entries: vec![((Lasts::Textures as u32) << LASTS_SHIFT) | (crate::tablefill::SRV << crate::tablefill::CLASS_SHIFT),
                           1 | (crate::tablefill::SRV << crate::tablefill::CLASS_SHIFT)],
@@ -15617,6 +15806,40 @@ mod tests {
         assert_eq!(matches!(state.transient_tables.storage, TransientStorage::Compact(_)),
             opt_flag("LARP_COMPACT_TRANSIENT_CACHE"));
         assert_eq!(state.staged_memo.enabled, opt_flag("LARP_STAGED_MEMO"));
+        assert_eq!(state.flags.transient_keep_on_stream,
+            crate::perf_flags::default_on_flag(std::env::var("LARP_TRANSIENT_KEEP_ON_STREAM").ok().as_deref()));
+        #[cfg(target_arch = "x86_64")]
+        assert_eq!(state.flags.stand_prefetch,
+            crate::perf_flags::default_on_flag(std::env::var("LARP_STAND_PREFETCH").ok().as_deref()));
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn stand_prefetch_leaves_snapshot_and_memo_untouched_at_the_tail() {
+        use crate::descriptor::stage;
+        if stage::run_isolated("draw::tests::stand_prefetch_leaves_snapshot_and_memo_untouched_at_the_tail") {
+            return;
+        }
+        let words = stage::indexed_test_record(10);
+        let Some(DecodedRecord::Staged(r)) = crate::descriptor::record_from_words(words) else { panic!() };
+        let records = [[0; 4], [0; 4], [0; 4], words, [u64::MAX; 4]];
+        let mut memo = StagedMemo { enabled: true, ..Default::default() };
+        memo.insert(&r, 10, false, 0, 0);
+        let before = (memo.epoch, memo.first_valid, memo.mru);
+        for enabled in [true, false] {
+            memo.enabled = enabled;
+            for len in 0..=records.len() {
+                for i in 0..=len {
+                    memo.prefetch_ahead(&records[..len], i);
+                }
+            }
+            memo.prefetch_ahead(&records, usize::MAX);
+            assert_eq!((memo.epoch, memo.first_valid, memo.mru), before);
+        }
+        memo.enabled = true;
+        let mut seen = Seen::default();
+        seen.named.set(0);
+        assert_eq!(memo.repeat(&r, (10, 2), &mut seen, false, None, |_, _, _| None).unwrap().0.slot, 10);
     }
 
     #[test]
@@ -15658,12 +15881,12 @@ mod tests {
             b.shifted.reverse();
             b.owe();
             for (cache, out) in [(&mut compact, &mut dst), (&mut legacy, &mut expected)] {
-                cache.sync(b.part, scope);
+                cache.sync(b.part, scope, false);
                 cache.remember(3, &b, (10, 2), 99, &seen);
                 out.prior = true;
                 out.found.push(1);
                 out.writes = 123;
-                cache.lookup(3, b.layout, count, &b.entries, &b.records).unwrap().restore_into(out, 99);
+                cache.lookup(3, b.layout, count, &b.entries, &b.records, (10, 2)).unwrap().restore_into(out, 99);
                 assert!(out.made && !out.prior && out.found.is_empty() && out.writes == 0);
                 assert_eq!((out.part, out.list, out.live, out.heap), (b.part, b.list, b.live, b.heap));
                 assert_eq!((out.count, out.layout, out.revision), (count, b.layout, b.revision));
@@ -15692,19 +15915,19 @@ mod tests {
             assert_eq!(sets.len(), TRANSIENT_SETS);
             (sets.as_ptr(), sets.capacity())
         };
-        state.transient_tables.sync(0, scope);
+        state.transient_tables.sync(0, scope, false);
         let initial = slab(&state);
         for hash in 0..(TRANSIENT_SETS * 4) as u64 {
             state.transient_tables.remember(hash, &b, (10, 2), 99, &seen);
         }
         let h = (TRANSIENT_SETS * 4 - 1) as u64;
-        let hit = |cache: &mut TransientTableCache| cache.lookup(h, b.layout, b.count, &b.entries, &b.records).is_some();
+        let hit = |cache: &mut TransientTableCache| cache.lookup(h, b.layout, b.count, &b.entries, &b.records, (10, 2)).is_some();
         assert!(hit(&mut state.transient_tables));
         state.clear();
         assert_eq!(slab(&state), initial);
         assert!(!hit(&mut state.transient_tables));
         state.transient_tables.generation = u32::MAX;
-        state.transient_tables.sync(0, scope);
+        state.transient_tables.sync(0, scope, false);
         assert_eq!(slab(&state), initial);
         assert!(!hit(&mut state.transient_tables));
     }
@@ -15713,14 +15936,14 @@ mod tests {
     fn transient_alternating_collision_chain_requires_exact_records_and_shape() {
         let (a, seen, scope) = transient_fixture();
         let mut cache = TransientTableCache::default();
-        cache.sync(0, scope);
+        cache.sync(0, scope, false);
         let h = TransientTableCache::hash(a.layout, a.count, &a.entries, &a.records);
         let mut b = Built::default();
         b.copy_standing(&a);
         b.offset = 256;
         b.records[1][3] ^= 1;
         let find = |cache: &mut TransientTableCache, built: &Built| {
-            cache.lookup(h, built.layout, built.count, &built.entries, &built.records).map(|hit| {
+            cache.lookup(h, built.layout, built.count, &built.entries, &built.records, (10, 2)).map(|hit| {
                 let mut dst = Built::default();
                 hit.restore_into(&mut dst, 99);
                 dst.offset
@@ -15755,10 +15978,10 @@ mod tests {
         let (a, seen, scope) = transient_fixture();
         let mut state = State::default();
         let prime = |cache: &mut TransientTableCache| {
-            cache.sync(0, scope);
+            cache.sync(0, scope, false);
             cache.remember(3, &a, (10, 2), 99, &seen);
         };
-        let hits = |cache: &mut TransientTableCache| cache.lookup(3, a.layout, a.count, &a.entries, &a.records).is_some();
+        let hits = |cache: &mut TransientTableCache| cache.lookup(3, a.layout, a.count, &a.entries, &a.records, (10, 2)).is_some();
         for (part, changed) in [
             (1, scope), (0, StagedScope { heap_key: 7, ..scope }), (0, StagedScope { list_id: 7, ..scope }),
             (0, StagedScope { live_serial: 7, ..scope }), (0, StagedScope { moved: 7, ..scope }),
@@ -15767,25 +15990,132 @@ mod tests {
             let cache = &mut state.transient_tables;
             prime(cache);
             assert!(hits(cache));
-            cache.sync(part, changed);
+            cache.sync(part, changed, false);
             assert!(!hits(cache));
-            cache.sync(0, scope);
+            cache.sync(0, scope, false);
             assert!(!hits(cache));
         }
         for reset in [State::tables_done, State::clear] {
             prime(&mut state.transient_tables);
             reset(&mut state);
-            state.transient_tables.sync(0, scope);
+            state.transient_tables.sync(0, scope, false);
             assert!(!hits(&mut state.transient_tables));
         }
         prime(&mut state.transient_tables);
         assert!(state.try_table_slots(|_| None).is_none());
-        state.transient_tables.sync(0, scope);
+        state.transient_tables.sync(0, scope, false);
         assert!(!hits(&mut state.transient_tables));
         prime(&mut state.transient_tables);
         state.transient_tables.generation = u32::MAX;
-        state.transient_tables.sync(1, scope);
+        state.transient_tables.sync(1, scope, false);
         assert!(!hits(&mut state.transient_tables));
+    }
+
+    #[test]
+    fn transient_keep_on_stream_only_preserves_sequence_changes() {
+        let (b, seen, scope) = transient_fixture();
+        let streamed = StagedScope { seq: scope.seq + 1, ..scope };
+        for storage in [TransientStorage::Compact(Vec::new()), TransientStorage::Legacy(Vec::new())] {
+            let mut cache = TransientTableCache { storage, ..Default::default() };
+            let prime = |cache: &mut TransientTableCache| {
+                cache.sync(0, scope, true);
+                cache.remember(3, &b, (10, 2), 99, &seen);
+                assert!(cache.lookup(3, b.layout, b.count, &b.entries, &b.records, (10, 2)).is_some());
+                cache.generation
+            };
+            for (part, next) in [
+                (1, streamed), (0, StagedScope { heap_key: 7, ..streamed }),
+                (0, StagedScope { list_id: 7, ..streamed }), (0, StagedScope { live_serial: 7, ..streamed }),
+                (0, StagedScope { moved: 7, ..streamed }), (0, StagedScope { published: 7, ..streamed }),
+            ] {
+                let generation = prime(&mut cache);
+                cache.sync(part, next, true);
+                assert_ne!(cache.generation, generation);
+                cache.sync(0, scope, true);
+                assert!(cache.lookup(3, b.layout, b.count, &b.entries, &b.records, (10, 2)).is_none());
+            }
+            let generation = prime(&mut cache);
+            cache.sync(0, streamed, true);
+            assert_eq!(cache.generation, generation);
+            cache.invalidate();
+            cache.sync(0, streamed, true);
+            assert_ne!(cache.generation, generation);
+            assert!(cache.lookup(3, b.layout, b.count, &b.entries, &b.records, (10, 2)).is_none());
+        }
+    }
+
+    #[test]
+    fn transient_stream_revalidates_each_way_and_unread_staged_word() {
+        use crate::descriptor::stage;
+        if stage::run_isolated("draw::tests::transient_stream_revalidates_each_way_and_unread_staged_word") {
+            return;
+        }
+        let mut live = stage::Live::default();
+        let live_serial = live.begin();
+        let range = (0x20000, 0x20040);
+        let (set, framed) = stage::framed_test_record(range);
+        let indexed = stage::indexed_test_record(10);
+        let (mut good, seen, fixture) = transient_fixture();
+        let sample = || StagedScope {
+            live_serial, moved: stage::moved(), seq: stage::seq(), published: stage::published(), ..fixture
+        };
+        let before = sample();
+        good.live = live_serial;
+        good.revision = (before.seq, before.published);
+        good.counts.moved = before.moved;
+        // Slot order differs from layout order. The first word is in-place,
+        // while the second needs a real indexed answer even when still owed.
+        good.words[1] = larp_shader::emit::CONSTANTS_IN_HEAP | 42;
+        good.entries[1] |= (Own::Place as u32) << OWN_SHIFT;
+        good.entries[0] |= OWED;
+        good.records[0] = indexed;
+        good.entries.reverse();
+        good.records.reverse();
+        good.at.reverse();
+        good.owe();
+        let mut stale = Built::default();
+        stale.copy_standing(&good);
+        stale.words[0] = 11;
+        stale.records[1] = framed;
+        let mut caches = [
+            TransientTableCache { storage: TransientStorage::Compact(Vec::new()), ..Default::default() },
+            TransientTableCache { storage: TransientStorage::Legacy(Vec::new()), ..Default::default() },
+        ];
+        let lookup = |cache: &mut TransientTableCache, b: &Built| {
+            cache.lookup(3, b.layout, b.count, &b.entries, &b.records, (10, 2)).map(|hit| {
+                let mut out = Built::default();
+                hit.restore_into(&mut out, 99);
+                assert_eq!(out.words, b.words);
+                assert!(out.owes(0));
+                out.revision
+            })
+        };
+        for cache in &mut caches {
+            cache.sync(0, before, true);
+            // Deliberately collide, so validating one way cannot bless the other.
+            cache.remember(3, &good, (10, 2), 99, &seen);
+            cache.remember(3, &stale, (10, 2), 99, &seen);
+            assert_eq!(lookup(cache, &stale), Some(stale.revision));
+        }
+        drop(set);
+        stage::changed(range.0, range.1);
+        stage::placed_texture_changed(0x40000);
+        let after = sample();
+        assert!(after == StagedScope { seq: before.seq + 2, ..before });
+        for cache in &mut caches {
+            cache.sync(0, after, true);
+            assert_eq!(lookup(cache, &good), Some((after.seq, after.published)));
+            assert_eq!(lookup(cache, &stale), None);
+            assert_eq!(lookup(cache, &stale), None);
+        }
+        // A different slot inside the very same staged region is also stale.
+        assert_eq!(stage::indexed_test_record(11), indexed);
+        stage::changed(range.0, range.1);
+        for cache in &mut caches {
+            cache.sync(0, sample(), true);
+            assert_eq!(lookup(cache, &good), None);
+        }
+        live.end();
     }
 
     #[test]
@@ -15848,6 +16178,97 @@ mod tests {
     }
 
     #[test]
+    fn carry_and_memo_isolate_only_unrelated_streaming() {
+        use crate::descriptor::stage;
+        if stage::run_isolated("draw::tests::carry_and_memo_isolate_only_unrelated_streaming") {
+            return;
+        }
+        let (mut built, mut seen, scope) = transient_fixture();
+        built.revision = (scope.seq, scope.published);
+        let words = stage::indexed_test_record(10);
+        let Some(DecodedRecord::Staged(record)) = crate::descriptor::record_from_words(words) else { panic!() };
+        let streamed = StagedScope { seq: 7, ..scope };
+        assert!(carry_after_streaming(Own::None, words, 10, Some((10, 2))));
+        assert!(!carry_after_streaming(Own::None, words, 11, Some((10, 2))));
+        for (next, isolate, expected) in [
+            (scope, false, true), (streamed, false, false), (streamed, true, true),
+            (StagedScope { moved: 9, ..streamed }, true, false),
+            (StagedScope { published: 9, ..streamed }, true, false),
+        ] {
+            let mut memo = StagedMemo { enabled: true, ..Default::default() };
+            memo.sync(scope, isolate);
+            memo.insert(&record, 10, false, 0, 0);
+            memo.sync(next, isolate);
+            assert_eq!(memo.repeat(&record, (10, 2), &mut seen, false, None, |_, _, _| None).is_some(), expected);
+            assert_eq!(next.can_carry(&built, next.moved, isolate), expected);
+        }
+        assert!(!streamed.can_carry(&built, scope.moved + 1, true));
+        assert_eq!(State::default().flags.carry_stream_isolate, opt_flag("LARP_CARRY_STREAM_ISOLATE"));
+    }
+
+    #[test]
+    fn ended_frame_range_change_rejects_both_carry_and_memo() {
+        use crate::descriptor::stage;
+        if stage::run_isolated("draw::tests::ended_frame_range_change_rejects_both_carry_and_memo") {
+            return;
+        }
+        let mut live = stage::Live::default();
+        let live_serial = live.begin();
+        let range = (0x20000, 0x20040);
+        let (set, words) = stage::framed_test_record(range);
+        let indexed = stage::indexed_test_record(10);
+        let decode = |words| match crate::descriptor::record_from_words(words) {
+            Some(DecodedRecord::Staged(r)) => r,
+            _ => panic!("expected staged record"),
+        };
+        let (framed, other) = (decode(words), decode(indexed));
+        let sample = || StagedScope {
+            heap_key: 1, list_id: 2, live_serial, moved: stage::moved(), seq: stage::seq(), published: stage::published(),
+        };
+        let before = sample();
+        let mut memo = StagedMemo { enabled: true, ..Default::default() };
+        memo.sync(before, true);
+        memo.insert(&framed, 11, false, 0, 0);
+        memo.insert(&other, 10, false, 0, 0);
+        let mut seen = Seen::default();
+        seen.named.set(0);
+        seen.named.set(1);
+        let mut hit = |memo: &mut StagedMemo, record| {
+            memo.repeat(record, (10, 2), &mut seen, false, None, |_, _, _| None).map(|(e, _)| e.slot)
+        };
+        assert_eq!(hit(&mut memo, &framed), Some(11));
+        drop(set);
+        assert!(sample() == before);
+        stage::changed(range.0, range.1);
+        let after = sample();
+        assert!(after == StagedScope { seq: before.seq + 1, ..before });
+        memo.sync(after, true);
+        // Revalidating one way must not bless a different pending hit.
+        assert_eq!(hit(&mut memo, &other), Some(10));
+        assert_eq!(hit(&mut memo, &framed), None);
+        assert!(!carry_after_streaming(Own::None, words, 11, Some((10, 2))));
+        assert!(carry_after_streaming(Own::None, indexed, 10, Some((10, 2))));
+        // A different valid slot in the same region is also a miss.
+        memo.insert(&other, 11, false, 0, 0);
+        stage::changed(range.0, range.1);
+        memo.sync(sample(), true);
+        assert_eq!(hit(&mut memo, &other), None);
+        // An ordinary invalidation must stay final through later SEQ changes.
+        memo.insert(&other, 10, false, 0, 0);
+        memo.invalidate();
+        stage::changed(range.0, range.1);
+        memo.sync(sample(), true);
+        assert_eq!(hit(&mut memo, &other), None);
+        memo.epoch = u16::MAX;
+        memo.insert(&other, 10, false, 0, 0);
+        stage::changed(range.0, range.1);
+        memo.sync(sample(), true);
+        assert_eq!((memo.epoch, memo.first_valid), (1, 1));
+        assert_eq!(hit(&mut memo, &other), None);
+        live.end();
+    }
+
+    #[test]
     fn staged_memo_invalidates_on_scope_changes_and_epoch_wrap() {
         let mut memo = StagedMemo { enabled: true, ..Default::default() };
         let scope = StagedScope { heap_key: 1, list_id: 2, live_serial: 3, moved: 4, seq: 5, published: 6 };
@@ -15870,13 +16291,13 @@ mod tests {
             StagedScope { seq: 7, ..scope },
             StagedScope { published: 7, ..scope },
         ] {
-            memo.sync(scope);
+            memo.sync(scope, false);
             memo.insert(&memo_record(key), 12, false, 11, 12);
-            memo.sync(scope);
+            memo.sync(scope, false);
             assert_eq!(hit(&mut memo, key, (10, 3)), Some((12, 11, 12)));
             assert_eq!(hit(&mut memo, key, (10, 2)), None);
             assert_eq!(hit(&mut memo, key, (13, 3)), None);
-            memo.sync(changed);
+            memo.sync(changed, false);
             assert_eq!(hit(&mut memo, key, (10, 3)), None);
             assert_eq!(memo.data.entries[StagedMemo::index(key)][0].key, key);
         }
@@ -16052,6 +16473,51 @@ mod tests {
         assert!(world.elapsed().is_some());
         assert!(!world.presented(0));
         assert_eq!(world.elapsed(), None);
+    }
+
+    #[test]
+    fn depth_srv_stands_through_read_only_depth_until_write_or_reset() {
+        use crate::host::use_class;
+        let side = crate::descriptor::host::TextureSide::default();
+        assert_eq!(depth_read_sticky(), opt_flag("LARP_DEPTH_READ_STICKY"));
+        assert!(!steady_texture_read(&side, false, 2, None, false));
+        assert!(steady_texture_read(&side, false, 2, None, true));
+        let mut seen = Seen::default();
+        seen.texture.set(3);
+        let read = |seen: &mut Seen, writes| {
+            seen.ready_with(3, ResourceType::Srv, true, |s| s.sync_textures(writes))
+        };
+        let shader = use_class(0x40 | 0x80);
+        assert_eq!(read(&mut seen, 0), Some(Lasts::Textures));
+        assert_eq!(use_class(DEPTH_READ), shader);
+        assert_eq!(read(&mut seen, 0), Some(Lasts::Textures));
+        assert_ne!(use_class(DEPTH_WRITE), shader);
+        assert_eq!(read(&mut seen, 1), None);
+        seen.texture.set(3);
+        assert_eq!(read(&mut seen, 1), Some(Lasts::Textures));
+        seen.clear();
+        assert_eq!(read(&mut seen, 0), None);
+    }
+
+    #[test]
+    fn segment_rest_and_special_reads_cannot_leave_texture_readiness() {
+        let mut side = crate::descriptor::host::TextureSide::default();
+        for flags in [0, 2] {
+            for rest in [0, DEPTH_WRITE, DEPTH_READ, 0x40, 0x80, D3D12_RESOURCE_STATE_COPY_SOURCE.0 as u32] {
+                assert!(!steady_texture_read(&side, false, flags, Some(rest), true));
+            }
+            for rest in [SHADER_READ, SHADER_READ | D3D12_RESOURCE_STATE_COPY_SOURCE.0 as u32] {
+                assert!(steady_texture_read(&side, false, flags, Some(rest), true));
+            }
+            assert!(!steady_texture_read(&side, true, flags, None, true));
+            side.cast = true;
+            assert!(!steady_texture_read(&side, false, flags, None, true));
+            side.cast = false;
+            side.alias = Some(1);
+            assert!(!steady_texture_read(&side, false, flags, None, true));
+            side.alias = None;
+        }
+        assert!(steady_texture_read(&side, false, 0, Some(0), false));
     }
 
     #[test]
