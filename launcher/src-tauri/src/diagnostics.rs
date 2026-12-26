@@ -2,6 +2,8 @@
 mod redact;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "tuning")]
+mod tuning;
 
 use crate::{
     Config, Launcher, Reply, budget, hardware,
@@ -279,7 +281,8 @@ fn write_report(
          diagnostics.txt: versions, PC summary, launch settings and recent log lines.\n\
          launcher.log: the launcher and game log.\n\
          crashes.log / prep-crashes.log: crash records, when there are any.\n\
-         drawn-pipelines.txt: codes of the graphics pipelines your game used, to cut stutter for everyone.\n\n\
+         drawn-pipelines.txt: codes of the graphics pipelines your game used, to cut stutter for everyone.\n\
+         fireball-tuning.profdata: from the speed-tuning release only, how often each part of Fireball ran.\n\n\
          Personal folders, user and computer names are replaced with placeholders such as <HOME>.\n\
          No game files or saves are included. Attach this ZIP to your bug report.\n"
             .to_owned(),
@@ -289,6 +292,16 @@ fn write_report(
         files.push(("launcher.log", log));
     }
     let runtime = process::runtime_dir(&config.paths.larp_exe).ok();
+    // The speed-tuning release: what its game core counted, next to fireball.exe.
+    #[cfg(feature = "tuning")]
+    let tuning = match runtime.as_deref().map(tuning::merged) {
+        Some(Ok(data)) => data,
+        Some(Err(error)) => {
+            files.push(("tuning-error.txt", scrub.line(&format!("{error:#}"))));
+            None
+        }
+        None => None,
+    };
     let crash = [Some(config.paths.data_dir.clone()), runtime]
         .into_iter()
         .flatten()
@@ -324,6 +337,11 @@ fn write_report(
     for (name, text) in &files {
         zip.start_file(*name, options)?;
         zip.write_all(text.as_bytes())?;
+    }
+    #[cfg(feature = "tuning")]
+    if let Some(data) = tuning {
+        zip.start_file("fireball-tuning.profdata", options)?;
+        zip.write_all(&data)?;
     }
     zip.finish().context("Writing the report file")?;
     Ok(path)

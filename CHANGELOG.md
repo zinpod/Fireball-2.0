@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.3 - Speed-tuning build, runs slower for this one release
+
+- This release records which parts of Fireball run while you play, so the next one can be made faster. It runs slower on purpose. Everything else is the same as 0.9.2.
+- Play for 10 to 15 minutes, quit from the game's menu, then click **Save report** in the launcher and send the zip on Discord. The recording is packed into it. It only counts which parts of Fireball's code ran, and nothing is sent on its own.
+- To go back to full speed at any time, choose 0.9.2 under **Previous versions** in Settings.
+
 ## 0.9.2 - New menus, better lighting on older cards, steadier frames
 
 **All cards**
