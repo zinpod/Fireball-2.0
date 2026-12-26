@@ -521,11 +521,11 @@ async fn install_update(
 /// Community links the launcher may open. Only these fixed URLs are accepted.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("sdk-license", "https://learn.microsoft.com/legal/windows-sdk/license"),
-    ("releases", "https://github.com/zinpod/Fireball-Next/releases"),
+    ("releases", "https://github.com/zinpod/Fireball-2.0/releases"),
     ("report-issue", diagnostics::ISSUE_URL),
     // Fireball: license and notices for the About entry in Settings.
-    ("license", "https://github.com/zinpod/Fireball-Next/blob/main/LICENSE-NOTICES.md"),
-    ("github", "https://github.com/zinpod/Fireball-Next"),
+    ("license", "https://github.com/zinpod/Fireball-2.0/blob/main/LICENSE-NOTICES.md"),
+    ("github", "https://github.com/zinpod/Fireball-2.0"),
     // Fireball: the official Discord support server.
     ("discord", "https://discord.gg/KvUDjP8DKW"),
     ("larpcity-releases", "https://github.com/larpcity/larp/releases"),

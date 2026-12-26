@@ -22,7 +22,7 @@ mod install;
 pub use history::previous_releases;
 
 // Fireball: updates come only from this repository's own GitHub releases.
-pub const REPO: &str = "zinpod/Fireball-Next";
+pub const REPO: &str = "zinpod/Fireball-2.0";
 
 /// Fireball: never fall back to upstream VODKA's mirror, so an update can not
 /// replace Fireball with an upstream build.
@@ -63,7 +63,7 @@ impl Source {
 
     fn api(self) -> &'static str {
         match self {
-            Source::GitHub => "https://api.github.com/repos/zinpod/Fireball-Next/releases",
+            Source::GitHub => "https://api.github.com/repos/zinpod/Fireball-2.0/releases",
             Source::Mirror => "https://git.gtahub.st/api/v1/repos/skuza/vodka/releases",
         }
     }

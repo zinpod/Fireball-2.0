@@ -5,7 +5,7 @@
 <h1 align="center">Fireball</h1>
 
 <p align="center">
-  <a href="https://github.com/zinpod/Fireball-Next/releases/latest"><b>Download the latest build</b></a> ·
+  <a href="https://github.com/zinpod/Fireball-2.0/releases/latest"><b>Download the latest build</b></a> ·
   <a href="https://discord.gg/KvUDjP8DKW"><b>Discord</b></a> ·
   <a href="CHANGELOG.md"><b>What's new</b></a>
 </p>
@@ -30,7 +30,7 @@ Fireball is a launcher and runtime for playing the Xbox Series version of the ga
 
 ## Install
 
-1. Open the [latest release](https://github.com/zinpod/Fireball-Next/releases/latest).
+1. Open the [latest release](https://github.com/zinpod/Fireball-2.0/releases/latest).
 2. Download **one** of these:
    - `Fireball-Setup.exe`: the installer. It installs for your Windows user and needs no admin rights.
    - `Fireball-win64.zip`: the portable version. Extract it to a folder of its own, outside the game folder.
@@ -99,7 +99,7 @@ These are starting points. Use F9 to see whether your card or your CPU is the li
 1. Close the game. In the launcher, click **Save report** (on Home, or in Settings → Tools → Logs) and keep the zip.
 2. Write down what happened, what you expected, and the steps to make it happen again.
 3. Add your CPU, graphics card, video memory, RAM, Windows version and driver version.
-4. Post it on [Discord](https://discord.gg/KvUDjP8DKW) or open an issue on the [Issues page](https://github.com/zinpod/Fireball-Next/issues).
+4. Post it on [Discord](https://discord.gg/KvUDjP8DKW) or open an issue on the [Issues page](https://github.com/zinpod/Fireball-2.0/issues).
 
 portwatch-verify-udokvdrbnr0e
 Do not attach game files or saves.
