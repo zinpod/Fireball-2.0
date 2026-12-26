@@ -2,7 +2,7 @@
 
 ## Fork notice
 
-Fireball is a fork of **VODKA** by **skuza** (https://github.com/skuza-oss/vodka), based on the VODKA v0.7.7 release. Changes in Fireball are listed in the Git history of https://github.com/zinpod/Fireball.
+Fireball is a fork of **VODKA** by **skuza** (https://github.com/skuza-oss/vodka), based on the VODKA v0.7.7 release. Changes in Fireball are listed in the Git history of https://github.com/zinpod/Fireball-Next.
 
 Fireball contains no game files, game code, game assets, saves, caches, or proprietary SDK binaries.
 
