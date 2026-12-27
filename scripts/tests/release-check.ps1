@@ -140,6 +140,23 @@ class Release(Offline):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"-Dist, -Evidence and -JsonOut together", result.stderr)
 
+    def test_package_files(self):
+        dist = self.root / "dist"
+        inspect_package(distribution(dist), f.REV, "0.7.8", True)
+        root = dist / "Fireball-win64"
+        extra = root / "notes.txt"
+        extra.write_text("not ours")
+        with self.assertRaisesRegex(ValueError, "package allowlist"):
+            inspect_package(pack(dist), f.REV, "0.7.8", True)
+        extra.unlink()
+        inspect_package(pack(dist), f.REV, "0.7.8", True)
+        for name in ("LICENSE-NOTICES.md", "pipeline-seed.txt"):
+            data = (root / name).read_bytes()
+            (root / name).unlink()
+            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "package allowlist"):
+                inspect_package(pack(dist), f.REV, "0.7.8", True)
+            (root / name).write_bytes(data)
+
     def test_installer(self):
         nsis = shutil.which("makensis.exe") or Path(os.environ["ProgramFiles(x86)"]) / "NSIS/makensis.exe"
         if not Path(nsis).is_file() or not shutil.which("7z"):

@@ -81,7 +81,7 @@ def report_path(name, protected, kind):
     return path
 
 TOOLS = {"fireball.exe", "fireball-launcher.exe"}
-STATIC = set("""LICENSE README.md CHANGELOG.md linux/README.md linux/run.sh linux/setup.sh
+STATIC = set("""LICENSE LICENSE-NOTICES.md README.md CHANGELOG.md pipeline-seed.txt linux/README.md linux/run.sh linux/setup.sh
 linux/common.sh scripts/get-runtimes.ps1 licenses/D3D12MA-LICENSE.txt
 licenses/D3D12MA-NOTICES.txt licenses/VI-Ultrawide-CREDITS.txt licenses/Inter-OFL.txt
 licenses/Archivo-OFL.txt licenses/NIS-LICENSE.txt""".split())
