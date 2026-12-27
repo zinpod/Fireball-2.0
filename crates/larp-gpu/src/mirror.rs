@@ -346,7 +346,7 @@ pub(crate) fn light(list: &HostList, lit: This, colour: This, rect: RECT) -> boo
         host.device.CreateShaderResourceView(source, Some(&srv), cpu);
         l.SetDescriptorHeaps(&[Some(pass.views.clone())]);
         l.SetGraphicsRootSignature(&pass.root);
-        l.SetPipelineState(&pipeline);
+        crate::pipeline::host::set_own_pipeline(l, &pipeline);
         l.SetGraphicsRoot32BitConstants(0, 4, words.as_ptr().cast(), 0);
         l.SetGraphicsRootDescriptorTable(1, gpu);
         l.SetGraphicsRootUnorderedAccessView(2, cells.GetGPUVirtualAddress());

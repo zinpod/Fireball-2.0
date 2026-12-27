@@ -244,7 +244,7 @@ pub(crate) fn figures() -> Option<Figures> {
 
 /// The texture detail the player asked for (`larp_game` `settings.rs`
 /// `Target::TextureDetail`): how many levels below the title's choice every
-/// streamed texture is asked for, 0 to 2. The title's own band choice is
+/// streamed texture is asked for, 0 to 2, or [`DISTANCE_ONLY`]. The title's own band choice is
 /// replaced whole by one that takes this many bands off its answer
 /// (`apps/larp` `hooks.rs` `stream_band`); the title then drops the
 /// levels through its own jobs and sets its own views. Textures loaded
@@ -254,11 +254,16 @@ static TEXTURE_DROP: AtomicU64 = AtomicU64::new(0);
 /// Whether the title's band choice is the layer's (`stream_band` placed).
 static TEXTURE_DROP_PLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The player's texture detail: `levels` below the title's choice.
-pub fn ask_texture_drop(levels: u32) {
-    let levels = levels.min(MOST_TEXTURE_DROP);
-    if TEXTURE_DROP.swap(u64::from(levels), Relaxed) != u64::from(levels) {
-        tracing::info!("card memory: streamed textures {levels} levels below the title's choice");
+/// [`TEXTURE_DROP`] for one level below the title's choice in every band but
+/// the nearest, which keeps all of its detail.
+const DISTANCE_ONLY: u32 = MOST_TEXTURE_DROP + 1;
+
+/// The player's texture detail: `levels` below the title's choice, 0.5 for
+/// one level below it in every band but the nearest.
+pub fn ask_texture_drop(levels: f64) {
+    let drop = if levels > 0.0 && levels < 1.0 { DISTANCE_ONLY } else { (levels as u32).min(MOST_TEXTURE_DROP) };
+    if TEXTURE_DROP.swap(u64::from(drop), Relaxed) != u64::from(drop) {
+        tracing::info!("card memory: streamed textures {levels} levels below the title's choice (0.5: all but the nearest)");
     }
 }
 
@@ -266,10 +271,9 @@ pub fn ask_texture_drop(levels: u32) {
 /// coarsest stays.
 const MOST_TEXTURE_DROP: u32 = 2;
 
-/// The levels below the title's choice; read at every band the title
-/// chooses.
-pub fn texture_drop() -> u32 {
-    TEXTURE_DROP.load(Relaxed) as u32
+/// The levels the player's texture detail takes off a texture in `band`.
+fn detail_drop(drop: u32, band: u32) -> u32 {
+    if drop == DISTANCE_ONLY { u32::from(band < 3) } else { drop }
 }
 
 /// The levels below the title's choice for a texture the title put in
@@ -281,7 +285,7 @@ pub fn texture_drop() -> u32 {
 /// (LarpCity PR #5691.)
 pub fn band_drop(band: u32) -> u32 {
     BAND_CALLS.fetch_add(1, Relaxed);
-    texture_drop().max(adaptive_drop(PRESSURE_LEVEL.load(Relaxed) as u32, band))
+    detail_drop(TEXTURE_DROP.load(Relaxed) as u32, band).max(adaptive_drop(PRESSURE_LEVEL.load(Relaxed) as u32, band))
 }
 
 /// Bands chosen since the start, for the pressure's periodic line.
@@ -776,22 +780,57 @@ impl Look {
             std::env::var("LARP_COPY_ADMIT_RESERVE_MB").ok()?.trim().parse::<u64>().ok()
                 .map(|mib| mib.saturating_mul(1 << 20))
         });
-        let upscaler = upscaler_on() || (*RESERVE != Some(0) && crate::xefg::presents());
-        let cap = copy_placement_cap(f.budget, upscaler, *RESERVE);
+        // Keep the configured floor through loading and pauses. Only stack
+        // reserves for live features, reading published state under LOOK.
+        let cap = if RESERVE.is_some() {
+            copy_placement_cap(f.budget, upscaler_on(), 0, *RESERVE)
+        } else {
+            let rr = crate::dlss::rr_resident();
+            let fg = crate::dlssfg::reserved_generated_each().max(crate::xefg::reserved_generated_each());
+            let features = feature_reserve_bytes(rr, crate::dlss::nr::reserve_active(), fg, crate::framewarp::reserve_active());
+            copy_placement_cap(f.budget, upscaler_on() || crate::xefg::presents(), features, None)
+        };
         let slabs = crate::ownedslab::reserved().saturating_sub(self.slabs);
         cap.saturating_sub(f.used).saturating_sub(self.placed).saturating_sub(slabs)
     }
 }
 
+const NR_ROOM: u64 = 768 << 20;
+const FG_BASE_ROOM: u64 = 512 << 20;
+const FG_EXTRA_FRAME_ROOM: u64 = 128 << 20;
+const FRAME_WARP_ROOM: u64 = 256 << 20;
+
+/// Combined VRAM reserve for initialized NGX/Streamline/XeFG/Frame Warp
+/// features whose internal runtime allocations are outside `hostmem` pools.
+/// Stacked features add up (e.g. RR + NR + 4x MFG + Frame Warp = 2,304 MiB)
+/// while idle/off runs reserve 0 bytes.
+fn feature_reserve_bytes(rr: bool, nr: bool, fg_generated_each: u32, frame_warp: bool) -> u64 {
+    let mut reserve = 0u64;
+    if rr {
+        reserve += UPSCALER_ROOM;
+    }
+    if nr {
+        reserve += NR_ROOM;
+    }
+    if fg_generated_each > 0 {
+        let extra = u64::from(fg_generated_each.saturating_sub(1).min(2));
+        reserve += FG_BASE_ROOM + extra * FG_EXTRA_FRAME_ROOM;
+    }
+    if frame_warp {
+        reserve += FRAME_WARP_ROOM;
+    }
+    reserve
+}
+
 /// Keep the placement reserve separate from texture pressure and compaction.
 /// An explicit zero restores the original cap, including its RR/FG allowance.
-fn copy_placement_cap(budget: u64, upscaler: bool, reserve: Option<u64>) -> u64 {
+fn copy_placement_cap(budget: u64, upscaler: bool, features: u64, reserve: Option<u64>) -> u64 {
     let room = match reserve {
         Some(0) => return placement_cap(budget, upscaler),
         Some(bytes) => bytes,
-        None if budget >= SHARE_UNDER => 0,
-        None if upscaler => 768 << 20,
-        None => 512 << 20,
+        None if budget >= SHARE_UNDER => features,
+        None if upscaler => features.max(768 << 20),
+        None => features.max(512 << 20),
     };
     (budget / 10 * 8).saturating_sub(room).max(budget / 2)
 }
@@ -978,6 +1017,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn distance_only_keeps_the_nearest_textures_whole() {
+        assert_eq!([0, 1, 2, 3].map(|band| detail_drop(DISTANCE_ONLY, band)), [1, 1, 1, 0]);
+        for levels in 0..=MOST_TEXTURE_DROP {
+            assert_eq!([0, 1, 2, 3].map(|band| detail_drop(levels, band)), [levels; 4]);
+        }
+    }
+
+    #[test]
     fn pool_free_space_preserves_all_five_indices_and_saturates() {
         let mib = 1 << 20;
         let pools = [[2 * mib, 1], [4 * mib, 2 * mib], [3 * mib, 0], [mib, mib + 1], [7 * mib, 2 * mib]];
@@ -1107,8 +1154,8 @@ mod tests {
         let upscaled = placement_cap(EIGHT_GB_BUDGET, true);
         assert_eq!(plain, EIGHT_GB_BUDGET / 10 * 8, "with neither on, as before");
         assert_eq!(plain - upscaled, UPSCALER_ROOM);
-        assert_eq!(copy_placement_cap(EIGHT_GB_BUDGET, true, Some(0)), upscaled);
-        assert_eq!(copy_placement_cap(EIGHT_GB_BUDGET, false, Some(0)), plain);
+        assert_eq!(copy_placement_cap(EIGHT_GB_BUDGET, true, 0, Some(0)), upscaled);
+        assert_eq!(copy_placement_cap(EIGHT_GB_BUDGET, false, 0, Some(0)), plain);
     }
 
     #[test]
@@ -1143,15 +1190,56 @@ mod tests {
                 let tight = budget < SHARE_UNDER;
                 let reserve = if !tight { 0 } else if upscaler { 768 << 20 } else { 512 << 20 };
                 let legacy = base - if tight && upscaler { UPSCALER_ROOM } else { 0 };
-                assert_eq!(copy_placement_cap(budget, upscaler, None), base - reserve);
-                assert_eq!(copy_placement_cap(budget, upscaler, Some(0)), legacy);
-                assert_eq!(copy_placement_cap(budget, upscaler, Some(u64::MAX)), budget / 2);
-                assert_eq!(copy_placement_cap(budget, upscaler, Some(1 << 20)), base - (1 << 20));
+                assert_eq!(copy_placement_cap(budget, upscaler, 0, None), base - reserve);
+                assert_eq!(copy_placement_cap(budget, upscaler, 0, Some(0)), legacy);
+                assert_eq!(copy_placement_cap(budget, upscaler, 0, Some(u64::MAX)), budget / 2);
+                assert_eq!(copy_placement_cap(budget, upscaler, 0, Some(1 << 20)), base - (1 << 20));
                 assert_eq!(compaction_threshold_for(f, upscaler), legacy);
                 assert_eq!(f.target(), budget - budget / 32);
             }
         }
-        assert_eq!(copy_placement_cap(GIB, true, None), GIB / 2);
+        assert_eq!(copy_placement_cap(GIB, true, 0, None), GIB / 2);
+    }
+
+    #[test]
+    fn eight_gb_copy_floor_survives_loading_before_rr_or_fg_initializes() {
+        let base = EIGHT_GB_BUDGET / 10 * 8;
+        let idle = feature_reserve_bytes(false, false, 0, false);
+        assert_eq!(copy_placement_cap(EIGHT_GB_BUDGET, true, idle, None), base - (768 << 20));
+        assert_eq!(copy_placement_cap(EIGHT_GB_BUDGET, false, idle, None), base - (512 << 20));
+    }
+
+    #[test]
+    fn feature_reserve_scales_across_stacked_ngx_and_fg_features() {
+        assert_eq!(feature_reserve_bytes(false, false, 0, false), 0);
+        assert_eq!(feature_reserve_bytes(true, false, 0, false), 512 << 20);
+        assert_eq!(feature_reserve_bytes(false, true, 0, false), 768 << 20);
+        assert_eq!(feature_reserve_bytes(false, false, 1, false), 512 << 20);
+        assert_eq!(feature_reserve_bytes(false, false, 2, false), 640 << 20);
+        assert_eq!(feature_reserve_bytes(false, false, 3, false), 768 << 20);
+        assert_eq!(feature_reserve_bytes(false, false, 0, true), 256 << 20);
+        // Stacked RR + NR + 4x MFG + Frame Warp reserves 2,304 MiB.
+        assert_eq!(feature_reserve_bytes(true, true, 3, true), 2304 << 20);
+    }
+
+    #[test]
+    fn feature_reserve_applies_to_12gb_and_16gb_cards_and_respects_floor_and_env() {
+        let stacked = feature_reserve_bytes(true, true, 3, true);
+        for budget in [11 * GIB, 15 * GIB, 16 * GIB, 24 * GIB] {
+            let base = budget / 10 * 8;
+            assert_eq!(copy_placement_cap(budget, false, 0, None), base);
+            assert_eq!(copy_placement_cap(budget, true, stacked, None), base - stacked);
+            // Explicit LARP_COPY_ADMIT_RESERVE_MB=0 restores stock placement_cap.
+            assert_eq!(copy_placement_cap(budget, true, stacked, Some(0)), base);
+            assert_eq!(
+                copy_placement_cap(budget, true, stacked, Some(1024 << 20)),
+                base - (1024 << 20)
+            );
+        }
+        // Tight cards keep at least the 512 / 768 MiB floor and clamp at budget / 2.
+        let small = 6 * GIB;
+        assert_eq!(copy_placement_cap(small, false, 256 << 20, None), small / 10 * 8 - (512 << 20));
+        assert_eq!(copy_placement_cap(small, true, stacked, None), small / 2);
     }
 
     #[test]

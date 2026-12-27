@@ -183,6 +183,25 @@ impl Bools {
         }
     }
 
+    /// [`Self::new`] with short tables, for one function.
+    fn small() -> Self {
+        Bools { buckets: vec![u32::MAX; 64], ite_cache: vec![ITE_EMPTY; 256], ..Bools::new() }
+    }
+
+    /// The nodes `x` is made of, the constants, and those under a node `have` holds
+    /// for, left out.
+    fn size(&self, x: Bool, have: impl Fn(Bool) -> bool) -> usize {
+        let mut seen: Set<Bool> = Set::default();
+        let mut stack = vec![x];
+        while let Some(b) = stack.pop() {
+            let (v, lo, hi) = self.nodes[b.0 as usize];
+            if v != TERMINAL && !have(b) && seen.insert(b) {
+                stack.extend([lo, hi]);
+            }
+        }
+        seen.len()
+    }
+
     fn clear(&mut self) {
         self.nodes.clear();
         self.nodes.push((TERMINAL, Bool::FALSE, Bool::FALSE));
@@ -632,6 +651,77 @@ impl Reordered {
             );
         }
         Some(r)
+    }
+
+    /// [`Bools::size`] of a node of this table.
+    pub(crate) fn size(&self, x: Bool, have: impl Fn(Bool) -> bool) -> usize {
+        self.b.size(x, have)
+    }
+
+    /// [`Bools::node`] of a node of this table.
+    pub(crate) fn node(&self, b: Bool) -> Option<(Atom, Bool, Bool)> {
+        self.b.node(b)
+    }
+}
+
+/// One lane boolean in a variable order of its own, picked for few nodes.
+///
+/// Masks that `s_cselect` picks by one scalar test after another give a diagram that
+/// repeats the masks under every outcome of the tests where the masks' atoms are far
+/// from the root, and code made node by node is as long. The order that keeps such a
+/// diagram small depends on the function, so it is searched for.
+pub(crate) struct Compact {
+    b: Bools,
+    pub(crate) root: Bool,
+    pub(crate) size: usize,
+}
+
+impl Compact {
+    /// More atoms than this are left as they are: the search grows with their square.
+    const MAX_ATOMS: usize = 24;
+    const MAX_ROUNDS: usize = 3;
+
+    /// `x` of `of` with its atoms in the order found; `None` for one with too many.
+    pub(crate) fn new(of: &Reordered, x: Bool) -> Option<Self> {
+        let atoms = of.b.support(x);
+        if atoms.len() > Self::MAX_ATOMS {
+            return None;
+        }
+        let mut best = Self::ordered(&of.b, x, &atoms)?;
+        // Each atom in turn goes where the diagram is smallest, until none moves.
+        for _ in 0..Self::MAX_ROUNDS {
+            let before = best.size;
+            for &atom in &atoms {
+                let mut rest = best.b.atoms.clone();
+                rest.retain(|&a| a != atom);
+                for to in 0..=rest.len() {
+                    let mut order = rest.clone();
+                    order.insert(to, atom);
+                    let one = Self::ordered(&best.b, best.root, &order)?;
+                    if one.size < best.size {
+                        best = one;
+                    }
+                }
+            }
+            if best.size == before {
+                break;
+            }
+        }
+        if cfg!(feature = "diagnostics") {
+            let again = of.b.same_nodes().import(&best.b, best.root, &mut Map::default());
+            assert!(again == x, "a lane boolean in its own order is another function");
+        }
+        Some(best)
+    }
+
+    fn ordered(of: &Bools, x: Bool, order: &[Atom]) -> Option<Self> {
+        let mut b = Bools::small();
+        for &atom in order {
+            b.atom(atom, 0);
+        }
+        let root = b.import(of, x, &mut Map::default());
+        let size = b.size(root, |_| false);
+        (!b.overflowed()).then_some(Compact { b, root, size })
     }
 
     /// [`Bools::node`] of a node of this table.
@@ -1888,5 +1978,60 @@ mod worker_unwind {
 
         fail_translation();
         assert!(LIVE_QUADS.get());
+    }
+}
+
+#[cfg(test)]
+mod compact_tests {
+    use super::*;
+
+    /// Masks picked by one scalar test after another, as a pixel program with nested
+    /// `s_cselect` has them: few atoms, and a diagram that repeats the masks under every
+    /// outcome of the tests.
+    #[test]
+    fn a_compact_order_is_the_same_function_and_smaller() {
+        let mut b = Bools::new();
+        let mut atoms = Vec::new();
+        for i in 0..12 {
+            atoms.push(b.atom(Atom::Constant(0x100 + i), 0));
+        }
+        let (masks, tests) = atoms.split_at(6);
+        let mut x = Bool::FALSE;
+        for (&m, &t) in masks.iter().zip(tests) {
+            let both = b.and(m, t);
+            x = b.or(x, both);
+        }
+        let mut reordered = Reordered::new(&b);
+        let r = reordered.import(&b, x).unwrap();
+        let shared = reordered.size(r, |_| false);
+        let c = Compact::new(&reordered, r).unwrap();
+        assert_eq!(c.size, 12, "a mask and its test side by side");
+        assert!(c.size * 2 <= shared, "{} of {shared}", c.size);
+
+        let value = |node: &dyn Fn(Bool) -> Option<(Atom, Bool, Bool)>, mut at: Bool, bits: u64| {
+            while let Some((atom, lo, hi)) = node(at) {
+                let Atom::Constant(k) = atom else { unreachable!() };
+                at = if bits >> (k - 0x100) & 1 != 0 { hi } else { lo };
+            }
+            at == Bool::TRUE
+        };
+        for bits in 0..1 << 12 {
+            let want = (0..6).any(|i| bits >> i & bits >> (i + 6) & 1 != 0);
+            assert_eq!(value(&|n| c.node(n), c.root, bits), want, "{bits:#x}");
+            assert_eq!(value(&|n| reordered.node(n), r, bits), want, "{bits:#x}");
+        }
+    }
+
+    #[test]
+    fn a_boolean_of_too_many_atoms_keeps_the_shared_order() {
+        let mut b = Bools::new();
+        let mut x = Bool::FALSE;
+        for i in 0..=Compact::MAX_ATOMS as u64 {
+            let a = b.atom(Atom::Constant(i + 1), 0);
+            x = b.or(x, a);
+        }
+        let mut reordered = Reordered::new(&b);
+        let r = reordered.import(&b, x).unwrap();
+        assert!(Compact::new(&reordered, r).is_none());
     }
 }

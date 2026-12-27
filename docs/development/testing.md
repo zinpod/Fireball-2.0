@@ -13,7 +13,7 @@ From the repository root in PowerShell, choose the checks that exercise the affe
 | Agent workflows | `node --test scripts/tests/pr-*.test.mjs evals/*.test.mjs` with Node 24. See [agent evaluations](../../evals/README.md). |
 | Integrated candidate | `.\scripts\check.ps1` plus packaging and any relevant hardware checks. |
 
-Use the pinned toolchain and locked dependencies. Add `--offline` when dependencies are available. Keep separate Cargo targets per checkout. Check warnings, ignored tests and the actual binary identity. Check new files separately from tracked diffs.
+Use the pinned toolchain and locked dependencies. Add `--offline` when dependencies are available. Keep separate Cargo targets per checkout. Check warnings, ignored tests and the actual binary identity. Check new files separately from tracked diffs. Lighting tests need a graphics card. Without one they print `SKIPPED` and count as passed. For release checks set `FIREBALL_TEST_CARD=1` on a PC with a card, which turns a missing card into a failure.
 
 For a user-facing change walk the real interaction when authorized. Test keyboard, focus, persistence, localized layout and the next action after the change. Use an isolated test profile. For saves, preserve the previous committed version across injected failure and shutdown. For hardware-specific work, report adapters exercised and the limitations of synthetic tests.
 

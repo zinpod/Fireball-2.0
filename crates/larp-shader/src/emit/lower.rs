@@ -19,7 +19,7 @@ use crate::io::{Barycentric, Export, Input, Interp, Io, Target};
 use crate::ir::{EXEC, Exit, Inst, Program, Reg, Value};
 use crate::native::{HwStage, NativeProgram, ResourceType, RootType, StageIo, Usage, UsedResource};
 use crate::resource::{Address, CODE, MEMORY, Resources, Role, Site, Source};
-use crate::structure::{Atom, Bool, LaneExit, Reordered, Structured};
+use crate::structure::{Atom, Bool, Compact, LaneExit, Reordered, Structured};
 
 /// The ray-tracing node test (`image_bvh_intersect_ray`), a child module so
 /// it shares the emitter's state.
@@ -1298,6 +1298,20 @@ fn natural_loop_nodes(p: &Program, rpo: &[usize], header: usize) -> Option<HashS
     Some(nodes)
 }
 
+/// Whose node a lane boolean is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum BoolTable {
+    /// The structurisation's.
+    Structure,
+    /// [`Lower::reordered`]'s.
+    Reordered,
+    /// This one's of [`Lower::compacts`].
+    Compact(usize),
+}
+
+/// The nodes a lane boolean needs before a shorter variable order is searched for.
+const COMPACT_ABOVE: usize = 16;
+
 /// Aintor (vodka-rdna #159) and cool_fox. A limit exit through the
 /// other arm continues with partial state, so this remains opt-in.
 fn plan_latches(
@@ -1351,11 +1365,14 @@ struct Lower<'a> {
     /// DXIL block per IR block (unreachable: none).
     block: Vec<Option<usize>>,
     cur: usize,
-    /// The code of lane booleans by DXIL block, by node of [`Self::reordered`] (`true`)
-    /// or of the structurisation's table ([`Self::lowered`]).
-    bools: HashMap<(usize, bool, Bool), V>,
+    /// The code of lane booleans by DXIL block, by table and node ([`Self::lowered`]).
+    bools: HashMap<(usize, BoolTable, Bool), V>,
     /// The lane booleans as they are lowered ([`Self::boolean`]).
     reordered: Reordered,
+    /// The lane booleans that got a variable order of their own, and which one of them
+    /// a node of [`Self::reordered`] got, if it was tried ([`Self::compact`]).
+    compacts: Vec<Compact>,
+    compact_of: HashMap<Bool, Option<usize>>,
     lane_bits: HashMap<Value, V>,
     /// IR phi location by value.
     phi_at: &'a HashMap<Value, (usize, usize)>,
@@ -4228,6 +4245,8 @@ impl<'a> Lower<'a> {
             cur: 0,
             bools: HashMap::default(),
             reordered: Reordered::new(&x.st.bools),
+            compacts: Vec::new(),
+            compact_of: HashMap::default(),
             lane_bits: HashMap::default(),
             phi_at: &shared.phi_at,
             readers: &shared.readers,
@@ -7149,24 +7168,50 @@ impl<'a> Lower<'a> {
     fn boolean(&mut self, b: Bool, at: usize) -> Result<V, Why> {
         let st = self.x.st;
         match self.reordered.import(&st.bools, b) {
-            Some(r) => self.lowered(r, true, at),
-            None => self.lowered(b, false, at),
+            Some(r) => match self.compact(r, at) {
+                Some(i) => self.lowered(self.compacts[i].root, BoolTable::Compact(i), at),
+                None => self.lowered(r, BoolTable::Reordered, at),
+            },
+            None => self.lowered(b, BoolTable::Structure, at),
         }
     }
 
-    /// The code of `b`, a node of [`Self::reordered`] (`reordered`) or of the
-    /// structurisation's table, node by node: a node's code is made once per block.
-    fn lowered(&mut self, b: Bool, reordered: bool, at: usize) -> Result<V, Why> {
+    /// The variable order of its own for `r`, a node of [`Self::reordered`], if its code
+    /// in `at` is much shorter that way than what is left to make of it in the shared
+    /// order.
+    fn compact(&mut self, r: Bool, at: usize) -> Option<usize> {
+        let bools = &self.bools;
+        let left = self.reordered.size(r, |b| bools.contains_key(&(at, BoolTable::Reordered, b)));
+        if left <= COMPACT_ABOVE {
+            return None;
+        }
+        let found = match self.compact_of.get(&r) {
+            Some(&found) => found,
+            None => {
+                let found = Compact::new(&self.reordered, r).map(|c| {
+                    self.compacts.push(c);
+                    self.compacts.len() - 1
+                });
+                self.compact_of.insert(r, found);
+                found
+            }
+        };
+        found.filter(|&i| self.compacts[i].size * 2 <= left)
+    }
+
+    /// The code of `b`, a node of `table`, node by node: a node's code is made once per
+    /// block.
+    fn lowered(&mut self, b: Bool, table: BoolTable, at: usize) -> Result<V, Why> {
         if b == Bool::TRUE || b == Bool::FALSE {
             return Ok(self.s.m.bool(b == Bool::TRUE));
         }
-        if let Some(&v) = self.bools.get(&(at, reordered, b)) {
+        if let Some(&v) = self.bools.get(&(at, table, b)) {
             return Ok(v);
         }
-        let node = if reordered {
-            self.reordered.node(b)
-        } else {
-            self.x.st.bools.node(b)
+        let node = match table {
+            BoolTable::Structure => self.x.st.bools.node(b),
+            BoolTable::Reordered => self.reordered.node(b),
+            BoolTable::Compact(i) => self.compacts[i].node(b),
         };
         let (atom, lo, hi) = node.expect("not a constant");
         let a = self.atom(atom, at)?;
@@ -7178,20 +7223,20 @@ impl<'a> Lower<'a> {
                 m.bin(at, Bin::Xor, a, t)
             }
             (Bool::FALSE, h) => {
-                let h = self.lowered(h, reordered, at)?;
+                let h = self.lowered(h, table, at)?;
                 self.s.m.bin(at, Bin::And, a, h)
             }
             (l, Bool::TRUE) => {
-                let l = self.lowered(l, reordered, at)?;
+                let l = self.lowered(l, table, at)?;
                 self.s.m.bin(at, Bin::Or, a, l)
             }
             (l, h) => {
-                let l = self.lowered(l, reordered, at)?;
-                let h = self.lowered(h, reordered, at)?;
+                let l = self.lowered(l, table, at)?;
+                let h = self.lowered(h, table, at)?;
                 self.s.m.select(at, a, h, l)
             }
         };
-        self.bools.insert((at, reordered, b), v);
+        self.bools.insert((at, table, b), v);
         Ok(v)
     }
 

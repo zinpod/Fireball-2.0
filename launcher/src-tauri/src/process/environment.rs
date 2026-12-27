@@ -239,6 +239,28 @@ pub(super) fn build(
     };
     child.env("LARP_SHADER_REPLACE", dir);
     let launch = &config.launch;
+    // Low-end mode (ported from AURA): software ray walks that miss, the lighting stand-ins and
+    // dynamic detail distance; the shadow walks march the scene's voxel grid, and the light
+    // stand-in also fills reflections and the open sky and drops stray colour. Set for shader
+    // preparation too, in every mode, so its cache matches Play's.
+    // (Tests do not read this machine's card, so their commands are the same on any PC.)
+    #[cfg(not(test))]
+    let card = || crate::hardware::detect().gpu;
+    #[cfg(test)]
+    let card = || None::<String>;
+    let low_end = launch.low_end != "off" && low_end_wanted(&launch.low_end, card().as_deref());
+    if low_end {
+        child
+            .env("LARP_SOFT_RT", "1")
+            .env("LARP_SOFT_RT_MISS", "1")
+            .env("LARP_DYN_LOD", "15,19,0.5,0.75")
+            .env("LARP_SOFT_RT_VOXELS", "1")
+            .env("LARP_SOFT_RT_PRIMARY_GATHER_NEUTRAL", "1")
+            .env("LARP_AMBIENT_SPECULAR", "1")
+            .env("LARP_AMBIENT_SPECULAR_FILL", "1")
+            .env("LARP_AMBIENT_CHROMA_SCRUB", "1")
+            .env("LARP_AMBIENT_SKY", "1.0");
+    }
     if kind == Kind::Shaders {
         // Match the screen effects selected during play without requiring a writable profile.
         if paths.data_dir.is_absolute() {
@@ -395,28 +417,6 @@ pub(super) fn build(
     child
         .env("LARP_RT", "hardware")
         .env("LARP_ULTRAWIDE", if launch.ultrawide { "1" } else { "0" });
-    // Low-end mode (ported from AURA): software ray walks that miss, the lighting stand-ins and
-    // dynamic detail distance; the shadow walks march the scene's voxel grid, and the light
-    // stand-in also fills reflections and the open sky and drops stray colour. Set for shader
-    // preparation too, so its cache matches Play's.
-    // (Tests do not read this machine's card, so their commands are the same on any PC.)
-    #[cfg(not(test))]
-    let card = || crate::hardware::detect().gpu;
-    #[cfg(test)]
-    let card = || None::<String>;
-    let low_end = launch.low_end != "off" && low_end_wanted(&launch.low_end, card().as_deref());
-    if low_end {
-        child
-            .env("LARP_SOFT_RT", "1")
-            .env("LARP_SOFT_RT_MISS", "1")
-            .env("LARP_DYN_LOD", "15,19,0.5,0.75")
-            .env("LARP_SOFT_RT_VOXELS", "1")
-            .env("LARP_SOFT_RT_PRIMARY_GATHER_NEUTRAL", "1")
-            .env("LARP_AMBIENT_SPECULAR", "1")
-            .env("LARP_AMBIENT_SPECULAR_FILL", "1")
-            .env("LARP_AMBIENT_CHROMA_SCRUB", "1")
-            .env("LARP_AMBIENT_SKY", "1.0");
-    }
     // Optional mods never block shader preparation or Play. A missing
     // custom folder is reported in Mods and can be cleared there.
     if kind == Kind::Play || !crate::platform::WRAPPED {

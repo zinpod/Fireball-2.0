@@ -99,6 +99,9 @@ pub(crate) struct Geo {
 
 enum Msg {
     Bottom(u64, Vec<Geo>),
+    /// A bottom level with each geometry's vertices ([`Geo::vertex_range`]) as the card had them.
+    /// The number is its ask's ([`Want::ask`]).
+    Fetched(u64, u64, Vec<Geo>, Vec<Vec<u8>>),
     Copy(u64, u64),
     /// The instances, and the camera's position when the title gave them.
     Top(Vec<[u32; 16]>, Option<[f32; 3]>),
@@ -146,7 +149,7 @@ static TX: OnceLock<Option<SyncSender<Msg>>> = OnceLock::new();
 static CAMERA: Mutex<Option<[[f32; 4]; 4]>> = Mutex::new(None);
 
 /// Counts for the log line ([`report`]).
-static C: [AtomicU64; 23] = [const { AtomicU64::new(0) }; 23];
+static C: [AtomicU64; 25] = [const { AtomicU64::new(0) }; 25];
 const C_BOTTOMS: usize = 0;
 const C_TRIANGLES: usize = 1;
 const C_TRIS_KEPT: usize = 2;
@@ -174,6 +177,9 @@ const C_FOUND: usize = 20;
 const C_LOOKED: usize = 21;
 /// Cells the newest grid leaves out for the sun ([`panes_open`]).
 const C_PANES: usize = 22;
+/// Bottom levels fetched from the card, and those that could not be.
+const C_FETCHED: usize = 23;
+const C_NOT_FETCHED: usize = 24;
 
 fn sender() -> Option<&'static SyncSender<Msg>> {
     TX.get_or_init(|| {
@@ -227,6 +233,13 @@ pub(crate) fn released(from: u64, to: u64) {
 pub(crate) fn note_camera(matrix: [[f32; 4]; 4]) {
     *CAMERA.lock().unwrap_or_else(|e| e.into_inner()) = Some(matrix);
     shift_to([matrix[3][0], matrix[3][1], matrix[3][2]]);
+}
+
+/// The camera's axes in the scene (right, up, back) at the title's last upscaler dispatch.
+pub(crate) fn camera() -> Option<[[f32; 3]; 3]> {
+    let matrix = (*CAMERA.lock().unwrap_or_else(|e| e.into_inner()))?;
+    let axes: [[f32; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| matrix[r][c]));
+    axes.iter().flatten().all(|v| v.is_finite()).then_some(axes)
 }
 
 // AURA phase 2b: the grid for the shaders (`LARP_SOFT_RT_VOXELS`, `larp_shader::emit::SLOT_VOXELS`).
@@ -524,30 +537,233 @@ fn forget(b: Arc<Bottom>, kept: &mut u64) {
     }
 }
 
+fn triangles_of(geos: &[Geo]) -> u64 {
+    geos.iter().map(|g| u64::from(if g.iformat != 0 { g.indices } else { g.vertices }) / 3).sum()
+}
+
+fn learn(dest: u64, b: Bottom, began: Instant, bottoms: &mut HashMap<u64, Arc<Bottom>>, kept: &mut u64) {
+    *kept += b.tris.len() as u64;
+    C[C_BOTTOMS].fetch_add(1, Relaxed);
+    C[C_TRIANGLES].fetch_add(b.tris.len() as u64, Relaxed);
+    C[C_BOTTOM_US].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
+    if let Some(old) = bottoms.insert(dest, Arc::new(b)) {
+        forget(old, kept);
+    }
+}
+
+// Vertices that shaders write (what the wind bends, characters, vehicles) are on the card alone,
+// and the title builds their bottom levels again and again. One whose vertices the CPU could not
+// read is copied from the card at its next build, once: it keeps its shape from then on.
+
+/// A bottom level to fetch.
+struct Want {
+    /// Not asked for (again) before.
+    after: Instant,
+    /// The number of the last ask, 0 before the first: what an earlier one brings is of a bottom
+    /// level that is gone.
+    ask: u64,
+    /// How often it was asked for: each time waits twice as long for the next.
+    asks: u32,
+    /// The card had nothing: the CPU looks again at its next build.
+    look_again: bool,
+}
+
+/// Bottom levels to fetch.
+static WANTED: OnceLock<Mutex<HashMap<u64, Want>>> = OnceLock::new();
+static ANY_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Bytes fetched for one bottom level and in one frame, at most.
+const FETCH_MOST: u64 = 4 << 20;
+const FETCH_A_FRAME: u64 = 8 << 20;
+/// Bottom levels fetched in one frame, at most.
+const FETCHES_A_FRAME: u32 = 16;
+/// One that was asked for is not asked for again this soon.
+const FETCH_AGAIN_S: u64 = 5;
+/// What a buffer holds until a copy ran: an unsubmitted list leaves it (a NaN, in no vertex).
+const NOT_RUN: u32 = 0x7fdb_a5e1;
+
+fn wanted_map() -> std::sync::MutexGuard<'static, HashMap<u64, Want>> {
+    WANTED.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn want(dest: u64) {
+    let mut map = wanted_map();
+    if map.len() < 1 << 16 {
+        map.entry(dest).or_insert_with(|| Want { after: Instant::now(), ask: 0, asks: 0, look_again: false }).look_again = false;
+        ANY_WANTED.store(true, Relaxed);
+    }
+}
+
+fn waits(dest: u64) -> bool {
+    ANY_WANTED.load(Relaxed) && wanted_map().get(&dest).is_some_and(|w| !w.look_again)
+}
+
+/// Whether the bottom level at `dest`, built now, is to be fetched from the card.
+pub(crate) fn wanted(dest: u64) -> bool {
+    ANY_WANTED.load(Relaxed)
+        && C[C_TRIS_KEPT].load(Relaxed) < MOST_TRIANGLES
+        && wanted_map().get(&dest).is_some_and(|w| Instant::now() >= w.after)
+}
+
+/// The copy of a bottom level's vertices, handed to the grid's thread when the list that made it
+/// lets it go: after it has run, or without running.
+struct Fetching {
+    dest: u64,
+    ask: u64,
+    geos: Vec<Geo>,
+    /// Where each geometry's vertices are in `buffer`: start and length.
+    parts: Vec<(u64, u64)>,
+    buffer: windows::Win32::Graphics::Direct3D12::ID3D12Resource,
+    bytes: u64,
+}
+
+impl Drop for Fetching {
+    fn drop(&mut self) {
+        let mut at = std::ptr::null_mut();
+        // SAFETY: our read-back buffer of `bytes`, which no list writes any more.
+        let vertices = unsafe {
+            if self.buffer.Map(0, None, Some(&mut at)).is_err() || at.is_null() {
+                return;
+            }
+            let all = std::slice::from_raw_parts(at.cast::<u8>().cast_const(), self.bytes as usize);
+            // The last dword is copied last.
+            let ran = dword(all, all.len() - 4) != NOT_RUN;
+            let vertices: Option<Vec<Vec<u8>>> =
+                ran.then(|| self.parts.iter().map(|&(from, len)| all[from as usize..(from + len) as usize].to_vec()).collect());
+            self.buffer.Unmap(0, Some(&windows::Win32::Graphics::Direct3D12::D3D12_RANGE::default()));
+            vertices
+        };
+        if let Some(vertices) = vertices {
+            send(Msg::Fetched(self.dest, self.ask, std::mem::take(&mut self.geos), vertices));
+        }
+    }
+}
+
+/// Records on `list`, where it stands, the copy of the vertices of the bottom level at `dest`.
+pub(crate) fn fetch(list: &crate::host::HostList, dest: u64, geos: Vec<Geo>) {
+    static FRAME: Mutex<(u64, u64, u32)> = Mutex::new((0, 0, 0));
+    static ASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let ranges: Vec<(u64, u64)> = geos.iter().map(|g| g.vertex_range().unwrap_or((0, 0))).collect();
+    let bytes: u64 = ranges.iter().map(|r| r.1.next_multiple_of(4)).sum();
+    if bytes < 4 || bytes > FETCH_MOST {
+        return not_fetched(dest);
+    }
+    {
+        let mut f = FRAME.lock().unwrap_or_else(|e| e.into_inner());
+        let now = crate::frame::current();
+        if f.0 != now {
+            *f = (now, 0, 0);
+        }
+        if f.1 + bytes > FETCH_A_FRAME || f.2 >= FETCHES_A_FRAME {
+            return;
+        }
+        f.1 += bytes;
+        f.2 += 1;
+    }
+    let mut from = Vec::with_capacity(ranges.len());
+    for &(at, len) in &ranges {
+        if len == 0 {
+            from.push(None);
+            continue;
+        }
+        match crate::shadow::try_find(at, len) {
+            Ok(Some(copy)) if copy.left(at) >= len => from.push(Some(copy)),
+            Ok(_) => return not_fetched(dest),
+            Err(_) => return,
+        }
+    }
+    let Some(buffer) = crate::host::host().and_then(|h| h.read_back_buffer(crate::hostmem::Pool::ReadBack, bytes)) else { return };
+    // SAFETY: a new read-back buffer of `bytes`, a multiple of four; nothing is read from it.
+    unsafe {
+        let mut at = std::ptr::null_mut();
+        if buffer.Map(0, Some(&windows::Win32::Graphics::Direct3D12::D3D12_RANGE::default()), Some(&mut at)).is_err() || at.is_null() {
+            return;
+        }
+        std::slice::from_raw_parts_mut(at.cast::<u32>(), bytes as usize / 4).fill(NOT_RUN);
+        buffer.Unmap(0, None);
+    }
+    let mut parts = Vec::with_capacity(ranges.len());
+    let mut to = 0;
+    for (&(at, len), copy) in ranges.iter().zip(&from) {
+        let Some(copy) = copy else {
+            parts.push((to, 0));
+            continue;
+        };
+        copy.refresh(list, at, len, crate::askwhy::Ask::sized(crate::askwhy::Who::CopySource, len));
+        crate::barriers::wait_for_copy(list, crate::barriers::Wait::CopyBefore, &copy.buffer, None);
+        // SAFETY: an open list; the range lies in the live copy (checked above), which the list
+        // keeps, and in the buffer, which it holds.
+        unsafe { list.list.CopyBufferRegion(&buffer, to, &copy.buffer, copy.offset(at), len) };
+        crate::barriers::wait_for_copy(list, crate::barriers::Wait::CopyAfter, &copy.buffer, None);
+        parts.push((to, len));
+        to += len.next_multiple_of(4);
+    }
+    list.note_gpu_work();
+    let ask = ASKS.fetch_add(1, Relaxed);
+    if let Some(w) = wanted_map().get_mut(&dest) {
+        w.after = Instant::now() + std::time::Duration::from_secs(FETCH_AGAIN_S << w.asks.min(7));
+        w.asks += 1;
+        w.ask = ask;
+    }
+    list.hold(Box::new(from));
+    list.hold(Box::new(Fetching { dest, ask, geos, parts, buffer, bytes }));
+}
+
+/// It is not on the card either, or too large: asked for again after a minute, and the
+/// CPU looks once more.
+fn not_fetched(dest: u64) {
+    C[C_NOT_FETCHED].fetch_add(1, Relaxed);
+    if let Some(w) = wanted_map().get_mut(&dest) {
+        w.after = Instant::now() + std::time::Duration::from_secs(60);
+        w.look_again = true;
+    }
+}
+
 /// What a message other than a top level changes in the bottom levels kept.
 fn keep(m: Msg, bottoms: &mut HashMap<u64, Arc<Bottom>>, kept: &mut u64) {
     match m {
         Msg::Bottom(dest, geos) => {
             let began = Instant::now();
-            let triangles: u64 = geos.iter().map(|g| u64::from(if g.iformat != 0 { g.indices } else { g.vertices }) / 3).sum();
+            let triangles = triangles_of(&geos);
             // A bottom level rebuilt with as many triangles (a character's or a vehicle's,
             // each frame) keeps its shape: in its own space it barely moves.
             if bottoms.get(&dest).is_some_and(|b| b.triangles == triangles) {
+                return;
+            }
+            // Asked for at its next build, or not at all while it rests.
+            if waits(dest) {
                 return;
             }
             if *kept >= MOST_TRIANGLES {
                 C[C_FULL].fetch_add(1, Relaxed);
                 return;
             }
-            if let Some(b) = shape(&geos, triangles) {
-                *kept += b.tris.len() as u64;
-                C[C_BOTTOMS].fetch_add(1, Relaxed);
-                C[C_TRIANGLES].fetch_add(b.tris.len() as u64, Relaxed);
-                C[C_BOTTOM_US].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
-                if let Some(old) = bottoms.insert(dest, Arc::new(b)) {
-                    forget(old, kept);
-                }
+            let mut unread = false;
+            let made = shape(&geos, None, triangles, &mut unread);
+            if unread {
+                want(dest);
             }
+            if let Some(b) = made {
+                learn(dest, b, began, bottoms, kept);
+            }
+        }
+        Msg::Fetched(dest, ask, geos, vertices) => {
+            let began = Instant::now();
+            // Freed since, or asked for anew: another bottom level's.
+            if wanted_map().get(&dest).is_none_or(|w| w.ask != ask) {
+                return;
+            }
+            let triangles = triangles_of(&geos);
+            if *kept >= MOST_TRIANGLES {
+                C[C_FULL].fetch_add(1, Relaxed);
+                return;
+            }
+            let Some(b) = shape(&geos, Some(&vertices), triangles, &mut false) else {
+                C[C_NOT_FETCHED].fetch_add(1, Relaxed);
+                return;
+            };
+            wanted_map().remove(&dest);
+            C[C_FETCHED].fetch_add(1, Relaxed);
+            learn(dest, b, began, bottoms, kept);
         }
         Msg::Copy(dest, source) => {
             if dest != source
@@ -558,11 +774,17 @@ fn keep(m: Msg, bottoms: &mut HashMap<u64, Arc<Bottom>>, kept: &mut u64) {
             }
         }
         Msg::Freed(at) => {
+            if ANY_WANTED.load(Relaxed) {
+                wanted_map().remove(&at);
+            }
             if let Some(old) = bottoms.remove(&at) {
                 forget(old, kept);
             }
         }
         Msg::Released(from, to) => {
+            if ANY_WANTED.load(Relaxed) {
+                wanted_map().retain(|&at, _| at < from || at >= to);
+            }
             let gone: Vec<u64> = bottoms.keys().copied().filter(|&at| at >= from && at < to).collect();
             for at in gone {
                 if let Some(old) = bottoms.remove(&at) {
@@ -876,15 +1098,17 @@ fn place(grid: &mut [u64], origin: [i32; 3], offset: [f32; 3], d: &[u32; 16], bo
     Placed::Cells
 }
 
-/// A bottom level's triangles, quantised in its bounds; `None` if none could be read.
-fn shape(geos: &[Geo], triangles: u64) -> Option<Bottom> {
+/// A bottom level's triangles, quantised in its bounds; `None` if none could be read. Its
+/// vertices are `given` for each geometry, or read from title memory; `unread`: some could not be.
+fn shape(geos: &[Geo], given: Option<&[Vec<u8>]>, triangles: u64, unread: &mut bool) -> Option<Bottom> {
     let mut all: Vec<[[f32; 3]; 3]> = Vec::with_capacity((triangles as usize).min(MOST_IN_ONE));
     let mut opaque = None;
-    for g in geos.iter().filter(|g| g.opaque).chain(geos.iter().filter(|g| !g.opaque)) {
+    let numbered = || geos.iter().enumerate();
+    for (i, g) in numbered().filter(|(_, g)| g.opaque).chain(numbered().filter(|(_, g)| !g.opaque)) {
         if !g.opaque {
             opaque.get_or_insert(all.len());
         }
-        let Some(vertices) = positions(g) else { continue };
+        let Some(vertices) = positions(g, given.map(|v| v[i].as_slice()), unread) else { continue };
         let Some(tris) = corners(g, vertices.len()) else { continue };
         for t in tris {
             if all.len() >= MOST_IN_ONE {
@@ -1018,20 +1242,48 @@ fn half(h: u16) -> f32 {
     f32::from_bits(bits)
 }
 
-/// A geometry's vertex positions in its bottom level's space (its transform applied).
-fn positions(g: &Geo) -> Option<Vec<[f32; 3]>> {
-    if g.vertices == 0 || g.vertices > 1 << 20 {
-        return None;
+/// The header's bytes before the vertices of format 16.
+const HEADER: u64 = 32;
+
+impl Geo {
+    /// The title memory its vertices are read from: start and length. `None`: none, too many or
+    /// a format not known.
+    fn vertex_range(&self) -> Option<(u64, u64)> {
+        if self.vertices == 0 || self.vertices > 1 << 20 {
+            return None;
+        }
+        let strides = (u64::from(self.vertices) - 1) * self.stride;
+        match self.vformat {
+            6 => Some((self.vb, strides + 12)),
+            10 | 13 => Some((self.vb, strides + 8)),
+            16 => Some((self.vb.checked_sub(HEADER)?, HEADER + strides + 8)),
+            _ => {
+                C[C_SKIPPED_FORMAT].fetch_add(1, Relaxed);
+                None
+            }
+        }
     }
+}
+
+/// A geometry's vertex positions in its bottom level's space (its transform applied), from the
+/// bytes `given` or title memory.
+fn positions(g: &Geo, given: Option<&[u8]>, unread: &mut bool) -> Option<Vec<[f32; 3]>> {
+    let (from, len) = g.vertex_range()?;
+    let b = match given {
+        Some(bytes) => std::borrow::Cow::Borrowed(bytes.get(..len as usize)?),
+        None => match read_vertices(from, len) {
+            Some(bytes) => std::borrow::Cow::Owned(bytes),
+            None => {
+                C[C_UNREADABLE_VERTICES].fetch_add(1, Relaxed);
+                *unread = true;
+                return None;
+            }
+        },
+    };
     let n = u64::from(g.vertices);
     let mut out = Vec::with_capacity(n as usize);
     match g.vformat {
         6 | 10 | 13 => {
-            let size = if g.vformat == 6 { 12 } else { 8 };
-            let Some(b) = read_vertices(g.vb, (n - 1) * g.stride + size) else {
-                C[C_UNREADABLE_VERTICES].fetch_add(1, Relaxed);
-                return None;
-            };
             for v in 0..n as usize {
                 let at = v * g.stride as usize;
                 let p = match g.vformat {
@@ -1042,12 +1294,7 @@ fn positions(g: &Geo) -> Option<Vec<[f32; 3]>> {
                 out.push(p);
             }
         }
-        16 => {
-            const HEADER: u64 = 32;
-            let Some(b) = read_vertices(g.vb.checked_sub(HEADER)?, HEADER + (n - 1) * g.stride + 8) else {
-                C[C_UNREADABLE_VERTICES].fetch_add(1, Relaxed);
-                return None;
-            };
+        _ => {
             let head: [u32; 8] = std::array::from_fn(|i| dword(&b, 4 * i));
             for v in 0..n as usize {
                 let at = HEADER as usize + v * g.stride as usize;
@@ -1060,10 +1307,6 @@ fn positions(g: &Geo) -> Option<Vec<[f32; 3]>> {
                     _ => p,
                 });
             }
-        }
-        _ => {
-            C[C_SKIPPED_FORMAT].fetch_add(1, Relaxed);
-            return None;
         }
     }
     if let Some(m) = g.transform {
@@ -1219,6 +1462,8 @@ pub(crate) fn report() {
         found_again = format_args!("{}%", take(C_FOUND) * 100 / take(C_LOOKED).max(1)),
         formats_skipped = take(C_SKIPPED_FORMAT),
         unreadable_vertices = take(C_UNREADABLE_VERTICES),
+        fetched_from_card = take(C_FETCHED),
+        not_fetched = take(C_NOT_FETCHED),
         unreadable_indices = take(C_UNREADABLE_INDICES),
         dropped = take(C_DROPPED),
         grids_passed = take(C_TOPS_PASSED),
@@ -1258,6 +1503,39 @@ mod tests {
             }
         }
         assert!(out.iter().all(|c| c[2] == 0 && c[0] + c[1] <= 8));
+    }
+
+    #[test]
+    fn a_bottom_level_the_cpu_cannot_read_is_wanted_until_the_card_gave_it() {
+        // One triangle at an address no memory is at.
+        let geo = |vertices| Geo { vb: 0x1000, vformat: 6, stride: 12, vertices, ib: 0, iformat: 0, indices: 0, swap: false, transform: None, opaque: true };
+        // The first has no vertices.
+        let geos = || vec![geo(0), geo(3)];
+        let dest = 0xfe7c_0000;
+        let (mut bottoms, mut kept) = (HashMap::new(), 0);
+        keep(Msg::Bottom(dest, geos()), &mut bottoms, &mut kept);
+        assert!(bottoms.is_empty() && wanted(dest));
+        let corners = [0.0f32, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 4.0, 1.0];
+        let bytes: Vec<u8> = corners.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let brought = |ask| Msg::Fetched(dest, ask, geos(), vec![Vec::new(), bytes.clone()]);
+        // What was asked for before the title freed it and built another there is let go.
+        wanted_map().get_mut(&dest).expect("wanted").ask = 7;
+        keep(Msg::Freed(dest), &mut bottoms, &mut kept);
+        keep(Msg::Bottom(dest, geos()), &mut bottoms, &mut kept);
+        keep(brought(7), &mut bottoms, &mut kept);
+        assert!(bottoms.is_empty() && wanted(dest));
+        // The card had nothing: the CPU looks again.
+        not_fetched(dest);
+        assert!(!wanted(dest) && !waits(dest));
+        keep(Msg::Bottom(dest, geos()), &mut bottoms, &mut kept);
+        assert!(waits(dest));
+        wanted_map().get_mut(&dest).expect("wanted").ask = 8;
+        keep(brought(8), &mut bottoms, &mut kept);
+        assert!(!wanted(dest) && !waits(dest));
+        assert_eq!((bottoms[&dest].tris.len(), bottoms[&dest].triangles, kept), (1, 1, 1));
+        // Its next build has as many triangles: it is known.
+        keep(Msg::Bottom(dest, geos()), &mut bottoms, &mut kept);
+        assert!(!wanted(dest) && kept == 1);
     }
 
     #[test]

@@ -65,9 +65,17 @@ Two start-up fixes in Fireball 0.9.1 are also ported from AURA: asking Windows a
 All of the sources below are GPL-3.0 or GPL-3.0-or-later.
 
 - **AURA** 1.1.5 (nogueiraaaabb/aura, `b6a6f64`): the newer low-end lighting, its shader edits, grid pacing and FSR ghosting changes, kept to low-end mode.
-- **VODKA** (skuza-oss/vodka, up to `e71f45ab`): adaptive frame pacing (**MiB119**, #2566), frame timers, the lighting part gates (**Baboi2**, #5123), distant window barrier (**BUZZARDGTA**, **Obuk0**, #4360), view slot, probe buffer and reflection tile fixes (**HabibX34**, **man4red**), frame job pool (**notgoodatstocks** #4882, **switchboy** #1428, **BigBungus1234** #3402, Vilocity), texture reader deferral and refunds (**lixonik** #2796, **andrewpozdnakov7-jpg**, **Agellar**, **Nik1313132** #4678), heap waits (**Ibn-batutta** #5121), late worker priority (**VGLALALA** #3604), grouped worker wake-ups (**fantastic-candy** #2793), storage read priorities (**nvdw1** #3791), early start of large lists (**Anon0ne** #3164), table reuse across streaming, descriptor prefetch and grouped descriptor counters, raw mouse (**Gaetarra** #4069), hair tables, clothing, shadow, material mask, derivative, Radeon ray tracing, weather, input, streaming and stability fixes. Part C's wait for Part A1 adapts #3666 and `larp-more-better` #245 (**iPixzl**, **ZakME**).
+- **VODKA** (skuza-oss/vodka, up to `e71f45ab`): adaptive frame pacing (**MiB119**, #2566), frame timers, the lighting part gates (**Baboi2**, #5123), distant window barrier (**BUZZARDGTA**, **Obuk0**, #4360), view slot, probe buffer and reflection tile fixes (**HabibX34**, **man4red**), frame job pool (**notgoodatstocks** #4882, **switchboy** #1428, **BigBungus1234** #3402, Vilocity), texture reader deferral and refunds (**lixonik** #2796, **andrewpozdnakov7-jpg**, **Agellar**, **Nik1313132** #4678), heap waits (**Ibn-batutta** #5121), late worker priority (**VGLALALA** #3604), grouped worker wake-ups (`0f7180a`), storage read priorities (**nvdw1** #3791), early start of large lists (**Anon0ne** #3164), table reuse across streaming, descriptor prefetch and grouped descriptor counters, raw mouse (**Gaetarra** #4069), hair tables, clothing, shadow, material mask, derivative, Radeon ray tracing, weather, input, streaming and stability fixes. Part C's wait for Part A1 adapts #3666 and `larp-more-better` #245 (**iPixzl**, **ZakME**).
 - **larp-more-better**: the 16-bit depth bias correction and the waits in the game's locks, queues and frame heap (`larp-loader` `spin_fixes`).
 - **PengVIn** 0.3.1: the small texture page fix.
+
+## Fireball 0.9.4
+
+- **VODKA** (skuza-oss/vodka, `951d032`): texture sharpness, 16x anisotropic filtering and full-detail reflections. The 16x filtering is first **larp-more-better**'s.
+- **VODKA** (`2d9c4a5`, `635b010`, `fabbe24`, `eb7f416`, `a73b329`): frame generation's memory reserve (**lixonik**, #3351), the release of DLSS-G's resources, the timer of the kept frames and the history reset after a hitch. The last two adapt **larp-more-better** 0.8.0 (`b72e757d06`).
+- **vodka-rdna** (VGLALALA/vodka-rdna#441): the shared pool's heaps split to 512 MB each. The split of the pool in tiles is Fireball's.
+- **tequila** (neon-agi/tequila `6fd0212`): the finding that XeLL's wait can stay long after a hitch. Fireball leaves it out for two seconds after a long one.
+- **vodka-rdna** (VGLALALA/vodka-rdna `cc81af5`, from **clancy-larp** by ka1qux and **ReVIve** by VictoryX-dev): frame generation gets the picture before the interface is drawn into it.
 
 ## Mesh records (RX 5000 and other cards without mesh shaders)
 

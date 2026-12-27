@@ -40,6 +40,7 @@ fn open_menu() -> State {
         manager: None,
         live: false,
         applied: false,
+        peak: Default::default(),
     }
 }
 
@@ -449,6 +450,47 @@ fn upscaler_mode_default_resets_without_baking_in_the_profile() {
         let saved = std::fs::read_to_string(&s.path).unwrap();
         assert!(saved.contains("upscaler = off"));
         assert_eq!(crate::settings::options(&s.path, &file::File::parse(&saved))[i].running, choice);
+    }
+    std::fs::remove_file(s.path).unwrap();
+}
+
+/// Default is on, but off in low-end mode; a choice of the player's wins in both.
+#[test]
+fn anisotropic_filtering_shows_what_runs_and_saves_what_is_chosen() {
+    const CHOICE: &str = "LARP_TEST_MENU_ANISO16";
+    let mut child = false;
+    // What runs is fixed once per process: each case in a child of its own.
+    for lowend in ["0", "1"] {
+        for choice in ["default", "off", "on"] {
+            child = child || isolated(&[("LARP_SOFT_RT", lowend), ("LARP_SOFT_RT_MISS", lowend), (CHOICE, choice)]);
+        }
+    }
+    if !child { return }
+
+    let lowend = std::env::var("LARP_SOFT_RT").unwrap() == "1";
+    let choice = std::env::var(CHOICE).unwrap();
+    let mut s = open_menu();
+    s.path = std::env::temp_dir().join(format!("larp-aniso-menu-{}.ini", std::process::id()));
+    let contents = format!("[picture]\nanisotropic_filtering = {choice}\n; keep\n");
+    std::fs::write(&s.path, &contents).unwrap();
+    s.file = file::File::parse(&contents);
+    s.opts = crate::settings::options(&s.path, &s.file);
+    let i = s.opts.iter().position(|o| o.def.target == OptionTarget::AnisotropicFiltering).unwrap();
+    s.opts[i].env = None;
+    crate::settings::ours(s.opts[i].def, s.opts[i].written());
+
+    let runs = larp_gpu::sampler_options().1;
+    assert_eq!(runs, match choice.as_str() { "on" => true, "off" => false, _ => !lowend });
+    let shown = |s: &State| change::effective(s, &s.opts[i]) == Some(1.0);
+    assert_eq!(shown(&s), runs);
+    assert!(!change::waits_for_start(&s, &s.opts[i], s.opts[i].wanted));
+    for (pick, text, next) in [(Some(1), "on", true), (Some(0), "off", false), (None, "default", !lowend)] {
+        change(&mut s, i, pick);
+        assert_eq!(shown(&s), next, "{text}");
+        // "Next start" only where the next start differs from this one.
+        assert_eq!(change::waits_for_start(&s, &s.opts[i], pick), next != runs, "{text}");
+        let saved = std::fs::read_to_string(&s.path).unwrap();
+        assert_eq!(saved, format!("[picture]\nanisotropic_filtering = {text}\n; keep\n"));
     }
     std::fs::remove_file(s.path).unwrap();
 }
@@ -981,7 +1023,7 @@ fn f10_never_shows_unloaded_dlss_frame_generation_as_active() {
     std::fs::write(&s.path, "[picture]\nframe_generation = default\nframe_generator = default\n").unwrap();
     let two = Cap { most: 2, known: true };
     s.menu.frame_gen = Live {
-        generators: [Err(Blocked::NeedsUnlock), Ok(two), Err(Blocked::Startup)],
+        generators: [Err(Blocked::NeedsUnlock), Ok(two), Err(Blocked::Startup), Err(Blocked::Stopped)],
         auto: Some(larp_gpu::dlssfg::Backend::Fsr),
         upscaling: true,
         ..Live::default()
@@ -1087,4 +1129,201 @@ fn a_pinned_generator_still_warns_when_it_is_not_loaded() {
         assert_eq!(row.tag.as_ref().unwrap().text, "Not installed");
         assert!(v.info.notice.as_ref().unwrap().contains("not installed"));
     }
+}
+
+/// A stand-in for the title's settings manager: its set method keeps the
+/// block as pending, and [`FakeManager::frame`] applies it as the title does.
+#[repr(C, align(16))]
+struct FakeManager {
+    vtable: *const usize,
+    /// The pending and restart flags.
+    flags: [u8; 8],
+    current: [u8; larp_game::settings::BLOCK_SIZE],
+    pending: [u8; larp_game::settings::BLOCK_SIZE],
+}
+
+impl FakeManager {
+    const PEAK: usize = 0x484;
+
+    extern "system" fn set(manager: usize, block: usize) -> u8 {
+        // SAFETY: `asking` passes the test's manager and its copy of the block.
+        unsafe {
+            let m = &mut *(manager as *mut Self);
+            m.pending = *(block as *const [u8; larp_game::settings::BLOCK_SIZE]);
+            m.flags[0] = 1;
+        }
+        1
+    }
+
+    /// One frame: the condition of the update, then the update. The peak then current.
+    fn frame(&mut self) -> u32 {
+        // SAFETY: laid out as the test's table says.
+        unsafe { crate::settings::asking(std::ptr::from_mut(self) as usize) };
+        if std::mem::take(&mut self.flags[0]) != 0 {
+            // SAFETY: a whole block of our own.
+            unsafe { crate::settings::applying(self.pending.as_mut_ptr()) };
+            self.current = self.pending;
+        }
+        u32::from_ne_bytes(self.current[Self::PEAK..Self::PEAK + 4].try_into().unwrap())
+    }
+
+    /// The title's own menu or boot preset setting the peak.
+    fn title_sets(&mut self, peak: u32) -> u32 {
+        self.pending = self.current;
+        self.pending[Self::PEAK..Self::PEAK + 4].copy_from_slice(&peak.to_ne_bytes());
+        self.flags[0] = 1;
+        self.frame()
+    }
+}
+
+fn fake_manager() -> (&'static larp_game::hooks::SettingsManager, Box<FakeManager>) {
+    let unused = larp_game::hooks::Function { rva: 0, entry: &[], rip_relative: &[] };
+    let table = Box::leak(Box::new(larp_game::hooks::SettingsManager {
+        apply: unused,
+        update: unused,
+        needs_update: unused,
+        current_at: std::mem::offset_of!(FakeManager, current),
+        pending_flag_at: std::mem::offset_of!(FakeManager, flags),
+        restart_flag_at: std::mem::offset_of!(FakeManager, flags) + 1,
+        set_slot: 0,
+    }));
+    let vtable: &[usize; 1] = Box::leak(Box::new([FakeManager::set as *const () as usize]));
+    let m = Box::new(FakeManager {
+        vtable: vtable.as_ptr(),
+        flags: [0; 8],
+        current: [0; larp_game::settings::BLOCK_SIZE],
+        pending: [0; larp_game::settings::BLOCK_SIZE],
+    });
+    assert_eq!(m.vtable, vtable.as_ptr());
+    (table, m)
+}
+
+#[test]
+fn the_hdr_peak_follows_the_display_the_player_and_the_games_menu() {
+    if !isolated(&[("LARP_HDR", "0")]) { return }
+    let (table, mut m) = fake_manager();
+    crate::settings::tests::DISPLAY_PEAK.set(Some(380.0));
+    let mut s = menu_with_options();
+    s.manager = Some(table);
+    s.live = true;
+    *state() = Some(s);
+    // As a choice made in F10 is handed over.
+    let choose = |text: Option<&str>| {
+        let mut guard = state();
+        let o = guard.as_mut().unwrap().opts.iter_mut().find(|o| o.def.key == "hdr_peak_brightness").unwrap();
+        let pick = text.map(|t| o.def.choices.iter().position(|c| c.text == t).unwrap());
+        (o.wanted, o.queued) = (pick, Some(pick));
+        QUEUED.store(true, std::sync::atomic::Ordering::Release);
+    };
+    let default = || {
+        let guard = state();
+        let s = guard.as_ref().unwrap();
+        change::default_value(s, option(s, "hdr_peak_brightness").unwrap())
+    };
+
+    // The display's peak at the first apply, and at one that changes nothing.
+    assert_eq!(m.title_sets(1000), 380);
+    assert_eq!(m.title_sets(380), 380);
+    assert_eq!(default(), Some(380.0));
+    // The player's choice wins, also over the game's menu; Default goes back to 380.
+    for text in ["1000", "2000", "300"] {
+        choose(Some(text));
+        assert_eq!(m.frame().to_string(), text);
+        assert_eq!(m.title_sets(900).to_string(), text);
+        choose(None);
+        assert_eq!(m.frame(), 380);
+    }
+    // The game's menu: a lower peak is kept, one above the display is not.
+    assert_eq!(m.title_sets(600), 380);
+    assert_eq!(m.title_sets(350), 350);
+    assert_eq!(default(), Some(350.0));
+    assert_eq!(m.frame(), 350);
+    // Raised again, it is lowered at that very apply.
+    assert_eq!(m.title_sets(1000), 380);
+    assert_eq!(default(), Some(380.0));
+    *state() = None;
+}
+
+/// The title may save the block with our peak in it, or not: neither makes ours
+/// its own at the next start.
+#[test]
+fn our_hdr_peak_is_never_taken_for_the_titles_own_after_a_restart() {
+    if !isolated(&[("LARP_HDR", "0")]) { return }
+    let dir = std::env::temp_dir().join(format!("larp-hdr-peak-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.ini");
+    let (table, mut m) = fake_manager();
+    // A start on a display, with `saved` in the title's file: the peak in use.
+    let start = |m: &mut FakeManager, display: f32, saved: u32| {
+        crate::settings::tests::DISPLAY_PEAK.set(Some(display));
+        crate::settings::WORLD_SEEN.store(false, std::sync::atomic::Ordering::Relaxed);
+        let mut s = menu_with_options();
+        s.peak = crate::settings::peak::Peak::load(&path);
+        (s.manager, s.live) = (Some(table), true);
+        *state() = Some(s);
+        m.title_sets(saved)
+    };
+    for title_saves in [true, false] {
+        let _ = std::fs::remove_file(dir.join("hdr-peak.txt"));
+        let file = |given: u32| if title_saves { given } else { 1000 };
+        assert_eq!(start(&mut m, 380.0, 1000), 380);
+        // A brighter display, twice: the title may not save what it did not change.
+        assert_eq!(start(&mut m, 1000.0, file(380)), 1000);
+        assert_eq!(start(&mut m, 1000.0, file(380)), 1000);
+        // Another between, and back.
+        assert_eq!(start(&mut m, 500.0, file(380)), 500);
+        for saved in [380, 500] {
+            assert_eq!(start(&mut m, 1000.0, file(saved)), 1000);
+        }
+    }
+    // The title's preset comes first, then what it saved, also with a peak of the
+    // player's own in it.
+    let _ = std::fs::remove_file(dir.join("hdr-peak.txt"));
+    assert_eq!(start(&mut m, 380.0, 1000), 380);
+    assert_eq!(m.title_sets(800), 380);
+    for _ in 0..2 {
+        assert_eq!(start(&mut m, 380.0, 1000), 380);
+        assert_eq!(m.title_sets(380), 380);
+    }
+    assert_eq!(start(&mut m, 1500.0, 1000), 1000);
+    assert_eq!(m.title_sets(380), 800);
+    let _ = std::fs::remove_file(dir.join("hdr-peak.txt"));
+    // The same for a choice made here and taken back.
+    assert_eq!(start(&mut m, 1500.0, 1000), 1000);
+    let choose = |text: Option<&str>| {
+        let mut guard = state();
+        let o = guard.as_mut().unwrap().opts.iter_mut().find(|o| o.def.key == "hdr_peak_brightness").unwrap();
+        o.queued = Some(text.map(|text| o.def.choices.iter().position(|c| c.text == text).unwrap()));
+        QUEUED.store(true, std::sync::atomic::Ordering::Release);
+    };
+    choose(Some("2000"));
+    assert_eq!(m.frame(), 2000);
+    assert_eq!(start(&mut m, 1500.0, 2000), 1000);
+    // Before the world that number is ours. Once it was drawn, a menu over it
+    // gives the player's own.
+    let world = || crate::settings::WORLD_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(m.title_sets(2000), 1000);
+    world();
+    // Capped by the display, still the player's: whichever of the two is saved.
+    assert_eq!(m.title_sets(2000), 1500);
+    for saved in [2000, 1500] {
+        assert_eq!(start(&mut m, 2500.0, saved), 2000);
+    }
+    // One below the cap.
+    let _ = std::fs::remove_file(dir.join("hdr-peak.txt"));
+    assert_eq!(start(&mut m, 1500.0, 1000), 1000);
+    for (pick, peak) in [(Some("800"), 800), (None, 1000)] {
+        choose(pick);
+        assert_eq!(m.frame(), peak);
+    }
+    assert_eq!(m.title_sets(800), 1000);
+    world();
+    assert_eq!(m.title_sets(800), 800);
+    assert_eq!(start(&mut m, 1500.0, 800), 800);
+    // The player's own in the game's menu stays.
+    assert_eq!(start(&mut m, 380.0, 1000), 380);
+    assert_eq!(m.title_sets(350), 350);
+    assert_eq!(start(&mut m, 1000.0, 350), 350);
+    *state() = None;
+    std::fs::remove_dir_all(dir).unwrap();
 }

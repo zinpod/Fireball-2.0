@@ -300,7 +300,7 @@ fn band_now() -> Option<Band> {
 /// The launcher's "Stabilize indoor lighting" (`LARP_INDOOR_STABILIZE`):
 /// the band at the contributor fork's 0.7,1.5 (above) where `LARP_AMBIENT_RT`
 /// is unset. Its rays' light under indoor lamps flickers bright and grey on
-/// a still view while the structures they walk are partly wrong (Louis's
+/// a still view while the structures they walk are partly wrong (a tester's
 /// RTX 3060, 0.8.7, Ray Reconstruction off); the band keeps it between 0.7
 /// and 1.5 times the frame's own estimate.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1097,6 +1097,10 @@ cbuffer Set : register(b0) {
     // (0: `lowest` as it stands), the pre-exposure it was judged at, bit 0 whether `exposed` is there,
     // and the number of this pass, for the log
     float inside; float reference; uint units; float serial;
+    // The camera's axes in the scene (right, up, back) for the 3D map ([`walls`]), 0 without one
+    float rx; float ry;
+    float rz; float ux; float uy; float uz;
+    float bx; float by; float bz;
 };
 Texture2D<float> depth : register(t0);
 // One over the title's pre-exposure and the pre-exposure: what its program just before this one made the
@@ -1470,12 +1474,96 @@ void place(uint3 at : SV_DispatchThreadID) {
 #endif
 
 #ifdef GATHER
+#ifdef WALLS
+// The scene's 3D map (`crate::rtproxy`): its header (the camera's move since it was made, whether
+// there is one), then a bit for each cell of half a metre.
+ByteAddressBuffer map : register(t2);
+// How far from a point the scene is met in each of ROUND x ROUND directions (an octahedron's), in
+// four bits each: NEAR_BY * 2^(n / 3.4), or nowhere (15). In words, not in an array: each of 2304
+// cells asks, and an array indexed by number lies in memory.
+#define ROUND 5
+#define NEAR_BY 0.9
+#define NOWHERE 15u
+static uint4 reach;
+float3 way(uint i) {
+    float2 f = (float2(i % ROUND, i / ROUND) + 0.5) / ROUND * 2.0 - 1.0;
+    float3 d = float3(f, 1.0 - abs(f.x) - abs(f.y));
+    if (d.z < 0.0) d.xy = (1.0 - abs(d.yx)) * float2(d.x < 0.0 ? -1.0 : 1.0, d.y < 0.0 ? -1.0 : 1.0);
+    return normalize(d);
+}
+uint nearest_way(float3 d) {
+    d /= abs(d.x) + abs(d.y) + abs(d.z);
+    if (d.z < 0.0) d.xy = (1.0 - abs(d.yx)) * float2(d.x < 0.0 ? -1.0 : 1.0, d.y < 0.0 ? -1.0 : 1.0);
+    uint2 q = min(uint2(saturate(d.xy * 0.5 + 0.5) * ROUND), ROUND - 1);
+    return q.y * ROUND + q.x;
+}
+// Whether what is `dd` (squared) away towards `d` is behind what the scene has there.
+bool behind(float3 d, float dd) {
+    uint i = nearest_way(d);
+    uint n = (reach[i >> 3] >> ((i & 7u) * 4u)) & 15u;
+    float met = NEAR_BY * exp2(float(n) / 3.4) + 1.25;
+    return n != NOWHERE && dd > met * met * 1.21;
+}
+float3 in_scene(float3 v) {
+    return float3(rx, ry, rz) * v.x + float3(ux, uy, uz) * v.y - float3(bx, by, bz) * v.z;
+}
+bool taken(float3 at) {
+    int3 q = int3(floor(at / MAP_CELL)) + int3(MAP_X, MAP_Y, MAP_Z) / 2;
+    if (any(q < 0) || q.x >= MAP_X || q.y >= MAP_Y || q.z >= MAP_Z) return false;
+    uint n = uint((q.z * MAP_Y + q.y) * MAP_X + q.x);
+    return (map.Load(MAP_HEADER + (n >> 5) * 4) >> (n & 31u) & 1u) != 0;
+}
+// Every fourth direction from `first` on, seen from `from` in the scene.
+uint4 march(float3 from, uint first) {
+    uint4 found = 0;
+    [loop] for (uint i = first; i < ROUND * ROUND; i += 4) {
+        float3 d = in_scene(way(i));
+        uint n = NOWHERE;
+        // From past the cells of the point's own surface on.
+        float t = NEAR_BY;
+        // 16 m: light from farther counts for little. (Each step is a read of memory.)
+        [loop] for (uint k = 0; k < 24; k++) {
+            if (taken(from + d * t)) { n = min(uint(log2(t / NEAR_BY) * 3.4 + 0.5), NOWHERE - 1u); break; }
+            t += 0.42 + 0.03 * t;
+        }
+        // (By comparing: written by number, FXC would unroll the loop, and refuses.)
+        found |= uint4(uint4(0, 1, 2, 3) == (i >> 3).xxxx) * (n << ((i & 7u) * 4u));
+    }
+    return found;
+}
+// Four points next to each other go halves: each looks in a quarter of the directions, and only
+// where they lie on different surfaces has a point to look in all of them itself. (All directions
+// for each of the 14400 points took 2 ms of a GTX 1660 Super.)
+groupshared uint4 looked[16];
+groupshared float3 stood[16];
+#endif
 [numthreads(8, 2, 1)]
-void gather(uint3 at : SV_DispatchThreadID) {
-    // The CPU can record a keep ahead of a gather that executes first.
-    if (cells[CELLS].a == 0.0) return;
+void gather(uint3 at : SV_DispatchThreadID, uint me : SV_GroupIndex) {
     float2 size = float2(width, height);
     float3 p = seen(int2((float2(at.xy) + 0.5) * size / float2(PX, PY)), size);
+#ifdef WALLS
+    uint4 head = map.Load4(0);
+    bool walls = head.w != 0u && dot(float3(rx, ry, rz), float3(rx, ry, rz)) >= 0.5;
+    float3 from = asfloat(head.xyz) + in_scene(p);
+    // Of the eight points of a row, twice: which of its four, and the four's first.
+    uint own = (me & 1u) | (me >> 3) << 1, first = me & 6u;
+    looked[me] = walls ? march(from, own) : 0;
+    stood[me] = p;
+    GroupMemoryBarrierWithGroupSync();
+    reach = looked[me];
+    if (walls) {
+        [loop] for (uint n = 0; n < 4; n++) {
+            if (n == own) continue;
+            uint other = first | (n & 1u) | (n >> 1) << 3;
+            float3 off = stood[other] - p;
+            // Within a cell of the map or so, more where that is far off.
+            float near_to = 0.6 + 0.04 * abs(p.z);
+            reach |= dot(off, off) < near_to * near_to ? looked[other] : march(from, n);
+        }
+    }
+#endif
+    // The CPU can record a keep ahead of a gather that executes first.
+    if (cells[CELLS].a == 0.0) return;
     // A metre: nearer, a figure before the eye was half of its own surroundings and lit itself.
     float r2 = 1.0 + 0.0025 * p.z * p.z;
     float4 held = cells[HELD];
@@ -1489,6 +1577,11 @@ void gather(uint3 at : SV_DispatchThreadID) {
         float dd = dot(d, d);
         float w = c.w * cells[i].a / (dd + r2);
         float3 dir = d / sqrt(dd + 0.25 * r2);
+#ifdef WALLS
+        // Behind a wall it counts for little, and for all where every one is: then nothing better
+        // is known. The map's cells are half a metre, so what stands just there is not behind.
+        if (walls && dd > 4.0 && behind(d, dd)) w *= 0.05;
+#endif
         whole += w;
         toward += w * dir;
         light += w * L;
@@ -1840,7 +1933,7 @@ void raise(uint3 at : SV_DispatchThreadID) {
 
 /// The passes' root constants (the `Set` cbuffer of [`SOURCE`]), and the
 /// places in them of the band's top and floor (`most`, `least`).
-const WORDS: usize = 38;
+const WORDS: usize = 47;
 const MOST: usize = 9;
 const LEAST: usize = 13;
 const SKY_SHARE: usize = 14;
@@ -1850,6 +1943,8 @@ const STREET_AT: usize = 24;
 const LOOK_AT: usize = 32;
 /// `inside`, `reference`, `units` and `serial`.
 const UNITS_AT: usize = 34;
+/// The camera's axes in the scene ([`walls`]).
+const AXES_AT: usize = 38;
 
 /// Bytes of the cells' buffer and of the points'.
 const CELLS: u64 = 64 * 36;
@@ -1872,12 +1967,30 @@ fn air_room_asked() -> bool {
     std::env::var_os("LARP_AMBIENT_AIR_ROOM").is_none_or(|v| v != "0")
 }
 
+/// Whether light of the picture that a wall stands before counts for less, by low-end mode's 3D
+/// map of the scene (`LARP_AMBIENT_WALLS=0`: it all counts, as before 0.10).
+fn walls_asked() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::rtproxy::voxels_on() && std::env::var("LARP_AMBIENT_WALLS").map_or(true, |v| v.trim() != "0"))
+}
+
+/// The map's address and the camera's axes; `None`: no map, or not asked for.
+fn walls() -> Option<(u64, [u32; 9])> {
+    if !walls_asked() {
+        return None;
+    }
+    let camera = crate::rtproxy::camera()?;
+    Some((crate::rtproxy::voxels_address()?, std::array::from_fn(|i| camera[i / 3][i % 3].to_bits())))
+}
+
 struct Pass {
     root: ID3D12RootSignature,
     keep: ID3D12PipelineState,
     mean: ID3D12PipelineState,
     place: ID3D12PipelineState,
     gather: ID3D12PipelineState,
+    /// `gather` with the 3D map. `None`: it did not compile.
+    gather_walls: Option<ID3D12PipelineState>,
     raise: ID3D12PipelineState,
     air: ID3D12PipelineState,
     /// The same for particles and glass, which AIR_ROOM is not for.
@@ -1915,7 +2028,7 @@ fn table(range: &D3D12_DESCRIPTOR_RANGE) -> D3D12_ROOT_PARAMETER {
 /// The root signatures are made here, not embedded in the shaders: under Wine
 /// vkd3d-proton refuses one taken from the compiled shader, and the whole
 /// stand-in was missing (nogueiraaaabb/aura#92, found by triggered02, #93).
-/// In order: `Set` b0, t0, u0, u1, u2, t1.
+/// In order: `Set` b0, t0, u0, u1, u2, t1, t2.
 fn make_root(device: &ID3D12Device) -> windows::core::Result<ID3D12RootSignature> {
     use crate::host::{root_param_constants, root_param_descriptor, root_signature_from_params};
     let (srv, uav) = (one(D3D12_DESCRIPTOR_RANGE_TYPE_SRV), one(D3D12_DESCRIPTOR_RANGE_TYPE_UAV));
@@ -1926,6 +2039,7 @@ fn make_root(device: &ID3D12Device) -> windows::core::Result<ID3D12RootSignature
         root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 1),
         root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 2),
         root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 1),
+        root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 2),
     ])
 }
 
@@ -1944,13 +2058,22 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
                 CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
                 ..Default::default()
             };
-            device.CreateComputePipelineState(&desc)
+            crate::host::own_pipeline(device, &desc)
         }
     };
     let keep = pipeline("KEEP", s!("keep"))?;
     let mean = pipeline("KEEP", s!("mean"))?;
     let place = pipeline("PLACE", s!("place"))?;
     let gather = pipeline("GATHER", s!("gather"))?;
+    let map = {
+        use larp_shader::emit::{VOXEL_CELL, VOXEL_HEADER, VOXELS_X, VOXELS_Y, VOXELS_Z};
+        format!(
+            "GATHER\n#define WALLS\n#define MAP_CELL {VOXEL_CELL:?}\n#define MAP_HEADER {VOXEL_HEADER}\n#define MAP_X {VOXELS_X}\n#define MAP_Y {VOXELS_Y}\n#define MAP_Z {VOXELS_Z}"
+        )
+    };
+    let gather_walls = pipeline(&map, s!("gather"))
+        .inspect_err(|e| tracing::warn!(error = %e, "the stand-in's light passes through walls"))
+        .ok();
     let raise = pipeline("RAISE", s!("raise"))?;
     let air = pipeline(if air_room_asked() { "AIR\n#define AIR_ROOM" } else { "AIR" }, s!("clear_air"))?;
     let alpha = pipeline("AIR", s!("clear_air"))?;
@@ -1971,6 +2094,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
         mean,
         place,
         gather,
+        gather_walls,
         raise,
         air,
         alpha,
@@ -2112,7 +2236,7 @@ fn make_neutral(device: &ID3D12Device) -> windows::core::Result<NeutralPass> {
             CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
             ..Default::default()
         };
-        Ok(NeutralPass { root, pipeline: device.CreateComputePipelineState(&desc)? })
+        Ok(NeutralPass { root, pipeline: crate::host::own_pipeline(device, &desc)? })
     }
 }
 
@@ -2140,7 +2264,7 @@ pub(crate) fn neutral_after(list: &HostList, role: Role, desc: &D3D12_RESOURCE_D
         l.SetComputeRootSignature(&pass.root);
         l.SetComputeRoot32BitConstants(0, 3, words.as_ptr().cast(), 0);
         l.SetComputeRootDescriptorTable(1, image);
-        l.SetPipelineState(&pass.pipeline);
+        crate::pipeline::host::set_own_pipeline(l, &pass.pipeline);
         l.Dispatch((desc.Width as u32).div_ceil(8), desc.Height.div_ceil(8), 1);
         uav_barrier(l);
     }
@@ -2410,7 +2534,7 @@ fn bound_pass(list: &HostList, pass: &Pass, pso: &ID3D12PipelineState, views: &V
         l.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
         l.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
         l.SetComputeRootShaderResourceView(5, pass.points.GetGPUVirtualAddress());
-        l.SetPipelineState(pso);
+        crate::pipeline::host::set_own_pipeline(l, pso);
         l.Dispatch(views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
         uav_barrier(l);
     }
@@ -2627,7 +2751,7 @@ pub(crate) mod exposure {
             l.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
             l.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
             l.SetComputeRootShaderResourceView(5, gpu);
-            l.SetPipelineState(note);
+            crate::pipeline::host::set_own_pipeline(l, note);
             l.Dispatch(1, 1, 1);
             uav_barrier(l);
         }
@@ -3084,7 +3208,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     words[STREET_AT..LOOK_AT].copy_from_slice(&street().words(dt, outdoors));
     words[LOOK_AT..UNITS_AT].copy_from_slice(&[look.crease, by_room(look.by_room, outdoors)].map(f32::to_bits));
     if role == Role::Resolve {
-        words[UNITS_AT..].copy_from_slice(&units::words(outdoors, lowest, views.exposed, level > 0.0));
+        words[UNITS_AT..AXES_AT].copy_from_slice(&units::words(outdoors, lowest, views.exposed, level > 0.0));
     }
     // With the stand-in off nothing of ours is added, and what was noted last is none of this frame's.
     // (And `once = 1` notes another thing there.)
@@ -3099,6 +3223,14 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     if role == Role::Resolve {
         RENDERED.store(u64::from(views.depth_size[0]) << 32 | u64::from(views.depth_size[1]), AtomicOrdering::Relaxed);
     }
+    let walls = walls();
+    let gather = match (&walls, &pass.gather_walls) {
+        (Some((_, axes)), Some(gather)) => {
+            words[AXES_AT..].copy_from_slice(axes);
+            gather
+        }
+        _ => &pass.gather,
+    };
     let l = &list.list;
     // SAFETY: an open list with the heap of the views set; the title's
     // program has just used both views, so their textures are in the states
@@ -3113,8 +3245,10 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
         l.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
         // (Read where `units` says so alone; some buffer all the same.)
         l.SetComputeRootShaderResourceView(5, views.exposed.unwrap_or(pass.points.GetGPUVirtualAddress()));
+        // (Its buffers are never released.)
+        l.SetComputeRootShaderResourceView(6, walls.map_or(pass.points.GetGPUVirtualAddress(), |w| w.0));
         let run = |pso: &ID3D12PipelineState, x, y, z| {
-            l.SetPipelineState(pso);
+            crate::pipeline::host::set_own_pipeline(l, pso);
             l.Dispatch(x, y, z);
             uav_barrier(l);
         };
@@ -3131,7 +3265,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
             Role::Resolve => {
                 if constant == 0.0 {
                     run(&pass.place, 8, 9, 1);
-                    run(&pass.gather, 20, 45, 1);
+                    run(gather, 20, 45, 1);
                 }
                 if level > 0.0 || constant > 0.0 {
                     run(&pass.raise, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
@@ -3141,7 +3275,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                 // The points afresh, from this frame's depth: the diffuse
                 // stand-in makes them later in the frame.
                 run(&pass.place, 8, 9, 1);
-                run(&pass.gather, 20, 45, 1);
+                run(gather, 20, 45, 1);
                 run(&pass.reflect, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
             }
         }
@@ -3154,7 +3288,6 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
 #[cfg(test)]
 mod on_a_card {
     use super::*;
-    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
     use windows::Win32::Graphics::Dxgi::Common::*;
     use windows::core::Interface;
 
@@ -3185,6 +3318,8 @@ mod on_a_card {
         v11: bool,
         /// How much of the light we put on it what is far sends back.
         sends: f32,
+        /// The 3D map and the camera's axes, for the gather that knows walls.
+        map: Option<(ID3D12Resource, [f32; 9])>,
     }
 
     fn resource(device: &ID3D12Device, kind: D3D12_HEAP_TYPE, texture: bool, size: u64) -> ID3D12Resource {
@@ -3213,13 +3348,11 @@ mod on_a_card {
     }
 
     impl Rig {
-        /// `None` on a PC without a card.
+        /// `None` where [`crate::testcard::device`] finds no card.
         fn new() -> Option<Self> {
-            let mut device: Option<ID3D12Device> = None;
+            let device = crate::testcard::device()?;
             // SAFETY: plain creations on a device of the test's own.
             unsafe {
-                D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device).ok()?;
-                let device = device?;
                 let kind = D3D12_COMMAND_LIST_TYPE_DIRECT;
                 let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() }).ok()?;
                 let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(kind).ok()?;
@@ -3246,7 +3379,7 @@ mod on_a_card {
                 device.CreateQueryHeap(&D3D12_QUERY_HEAP_DESC { Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP, Count: 4, NodeMask: 0 }, &mut clock).ok()?;
                 let fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).ok()?;
                 let mut rig = Self {
-                    device, queue, allocator, list, fence, done: 0, pass, heap, step: step.into(), picture, depth: depth.clone(), up, back, clock: clock?, took: [0.0; 3], turn: 0, outdoors: None, v11: false, sends: 0.23,
+                    device, queue, allocator, list, fence, done: 0, pass, heap, step: step.into(), picture, depth: depth.clone(), up, back, clock: clock?, took: [0.0; 3], turn: 0, outdoors: None, v11: false, sends: 0.23, map: None,
                 };
                 // A room: walls about four metres away.
                 rig.fill(&depth, |x, _| [0.1 / (3.0 + 2.0 * x as f32 / W as f32), 0.0, 0.0]);
@@ -3334,6 +3467,11 @@ mod on_a_card {
             words[SKY_SHARE] = by_place(self.outdoors, 0.03, 1.0, 1.0, true, LOOKS[0].1).0.to_bits();
             words[12] = u32::from(covered(self.outdoors)) << 1;
             self.turn += 1;
+            let (mut gather, mut map) = (&self.pass.gather, &self.pass.points);
+            if let Some((made, axes)) = &self.map {
+                (gather, map) = (self.pass.gather_walls.as_ref().unwrap(), made);
+                words[AXES_AT..].copy_from_slice(&axes.map(f32::to_bits));
+            }
             let l = &self.list;
             // SAFETY: an open list; live views, buffers and pipelines.
             unsafe {
@@ -3346,12 +3484,13 @@ mod on_a_card {
                 l.SetComputeRootUnorderedAccessView(3, self.pass.cells.GetGPUVirtualAddress());
                 l.SetComputeRootUnorderedAccessView(4, self.pass.points.GetGPUVirtualAddress());
                 l.SetComputeRootShaderResourceView(5, self.pass.points.GetGPUVirtualAddress());
+                l.SetComputeRootShaderResourceView(6, map.GetGPUVirtualAddress());
                 // The places before the mean, as in the title from its second frame on.
-                for (n, (pso, x, y)) in [(&self.pass.place, 8, 9), (&self.pass.keep, 8, 9), (&self.pass.mean, 1, 1), (&self.pass.gather, 20, 45)].into_iter().enumerate() {
+                for (n, (pso, x, y)) in [(&self.pass.place, 8, 9), (&self.pass.keep, 8, 9), (&self.pass.mean, 1, 1), (gather, 20, 45)].into_iter().enumerate() {
                     if n > 0 {
                         l.EndQuery(&self.clock, D3D12_QUERY_TYPE_TIMESTAMP, n as u32 - 1);
                     }
-                    l.SetPipelineState(pso);
+                    crate::pipeline::host::set_own_pipeline(l, pso);
                     l.Dispatch(x, y, 1);
                     uav_barrier(l);
                 }
@@ -3488,7 +3627,7 @@ mod on_a_card {
                 l.CopyBufferRegion(&place, 0, &from, 0, 8);
                 l.ResourceBarrier(&[moved(&place, dest, read)]);
                 l.SetComputeRootShaderResourceView(5, place.GetGPUVirtualAddress());
-                l.SetPipelineState(&self.pass.raise);
+                crate::pipeline::host::set_own_pipeline(l, &self.pass.raise);
                 l.Dispatch(W as u32 / 8, H as u32 / 8, 1);
                 uav_barrier(l);
                 l.ResourceBarrier(&[moved(&place, read, dest)]);
@@ -3617,6 +3756,68 @@ mod on_a_card {
                 }
             }
         }
+    }
+
+    /// A wall across the picture's middle (4 m away, a street 9 m away right of it, lit): what is
+    /// behind the 3D map's wall lights the room in front of it far less than through no wall, the
+    /// street itself as before, and an empty map changes nothing.
+    #[test]
+    fn a_wall_keeps_the_streets_light_out() {
+        use larp_shader::emit::{VOXEL_CELL, VOXEL_HEADER, VOXELS_X, VOXELS_Y, VOXELS_Z};
+        let Some(mut rig) = Rig::new() else { return };
+        let depth = rig.depth.clone();
+        // A room's far wall left, the street right, a wall between them that faces the side.
+        rig.fill(&depth, |x, _| [0.1 / if x < W / 2 { 4.0 } else { 9.0 }, 0.0, 0.0]);
+        rig.run();
+        let (sizes, header) = ([VOXELS_X, VOXELS_Y, VOXELS_Z].map(|n| n as i32), VOXEL_HEADER as usize);
+        let mut look = |solid: Option<&dyn Fn([f32; 3]) -> bool>| {
+            let bytes = header + (sizes[0] * sizes[1] * sizes[2]) as usize / 8;
+            rig.map = solid.map(|solid| {
+                let map = resource(&rig.device, D3D12_HEAP_TYPE_UPLOAD, false, bytes as u64);
+                let mut at = std::ptr::null_mut();
+                // SAFETY: an upload buffer of ours.
+                unsafe {
+                    map.Map(0, None, Some(&mut at)).unwrap();
+                    let words = std::slice::from_raw_parts_mut(at.cast::<u32>(), bytes / 4);
+                    words.fill(0);
+                    words[3] = 1;
+                    for n in 0..sizes[0] * sizes[1] * sizes[2] {
+                        let q = [n % sizes[0], n / sizes[0] % sizes[1], n / sizes[0] / sizes[1]];
+                        if solid(std::array::from_fn(|a| (q[a] - sizes[a] / 2) as f32 * VOXEL_CELL + VOXEL_CELL / 2.0)) {
+                            words[header / 4 + n as usize / 32] |= 1 << (n % 32);
+                        }
+                    }
+                    map.Unmap(0, None);
+                }
+                // The scene's x to the right, y ahead, z up.
+                (map, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0])
+            });
+            rig.show(|x, _| [if x < W / 2 { 0.1 } else { 5.0 }; 3]);
+            for _ in 0..2 {
+                rig.frame(Estimator::Darner, TUNE, 2.0);
+            }
+            let points = rig.read::<[f32; 4]>(CELL_BYTES, 160 * 90 * 3);
+            let mean = |xs: std::ops::Range<usize>| xs.clone().map(|x| points[(45 * 160 + x) * 3 + 1][3]).sum::<f32>() / xs.len() as f32;
+            let light = (mean(10..40), mean(110..150));
+            println!("room {:.3}, street {:.3}; keep, mean, gather: {:.2?} ms", light.0, light.1, rig.took);
+            // The same with the map in the card's own memory: what its place costs.
+            if let Some((map, axes)) = rig.map.take() {
+                let near = resource(&rig.device, D3D12_HEAP_TYPE_DEFAULT, false, bytes as u64);
+                // SAFETY: an open list and live buffers; implicit promotion from the common state.
+                unsafe { rig.list.CopyBufferRegion(&near, 0, &map, 0, bytes as u64) };
+                rig.run();
+                rig.map = Some((near, axes));
+                rig.frame(Estimator::Darner, TUNE, 2.0);
+                println!("  the map in the card's memory: {:.2?} ms", rig.took);
+            }
+            light
+        };
+        let through = look(None);
+        let empty = look(Some(&|_| false));
+        let wall = look(Some(&|p| (-0.5..0.0).contains(&p[0]) && p[1] > 0.0));
+        assert!((empty.0 - through.0).abs() < 0.01 * through.0 && (empty.1 - through.1).abs() < 0.01 * through.1);
+        assert!(wall.0 < 0.5 * through.0, "{wall:?} {through:?}");
+        assert!(wall.1 > 0.95 * through.1, "{wall:?} {through:?}");
     }
 
     const TUNE: Tune = Tune { hold: 0.35, rim: 0.15, rise: 1.2, sink: 2.5, slack: 0.25, sample: 2 };
@@ -4391,7 +4592,8 @@ mod tests {
         assert_eq!(names[HOLD_BY..STREET_AT], ["hold_by", "rim", "mode", "fresh", "rise", "sink_by", "tint", "slack"]);
         assert_eq!(names[STREET_AT..LOOK_AT], ["back", "top", "up", "down", "leap", "seconds", "sky_cap", "open_sky"]);
         assert_eq!(names[LOOK_AT..UNITS_AT], ["crease", "by_room"]);
-        assert_eq!(names[UNITS_AT..], ["inside", "reference", "units", "serial"]);
+        assert_eq!(names[UNITS_AT..AXES_AT], ["inside", "reference", "units", "serial"]);
+        assert_eq!(names[AXES_AT..], ["rx", "ry", "rz", "ux", "uy", "uz", "bx", "by", "bz"]);
         // The numbers after the outdoors' that the read-back copies, in its order.
         for (n, name) in ["HELD", "STATS", "SPOILT", "STREET", "SKY", "WATCH", "OWN", "RULE", "UNITS", "UNITS_OF", "FINAL"].iter().enumerate() {
             assert!(SOURCE.contains(&format!("#define {name} (OUTDOORS + {})", n + 1)), "{name}");

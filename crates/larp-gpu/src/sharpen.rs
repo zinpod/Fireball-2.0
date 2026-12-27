@@ -947,7 +947,7 @@ impl Pass {
                 (&self.root, CONSTANTS, std::ptr::from_ref(params).cast(), GROUP_DIM)
             };
             list.SetComputeRootSignature(root);
-            list.SetPipelineState(pipeline);
+            crate::pipeline::host::set_own_pipeline(&list, pipeline);
             list.SetComputeRoot32BitConstants(0, constants, data, 0);
             list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE {
                 ptr: self.gpu + u64::from(slot * self.step),
@@ -1840,11 +1840,11 @@ mod tests {
                 list.SetComputeRootSignature(&pass.root);
                 list.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const params).cast(), 0);
 
-                list.SetPipelineState(pso_a);
+                crate::pipeline::host::set_own_pipeline(&list, pso_a);
                 list.SetComputeRootDescriptorTable(1, gpu(0));
                 list.Dispatch(c.width.div_ceil(GROUP_DIM), c.height.div_ceil(GROUP_DIM), 1);
 
-                list.SetPipelineState(pso_b);
+                crate::pipeline::host::set_own_pipeline(&list, pso_b);
                 list.SetComputeRootDescriptorTable(1, gpu(2));
                 list.Dispatch(c.width.div_ceil(GROUP_DIM), c.height.div_ceil(GROUP_DIM), 1);
 

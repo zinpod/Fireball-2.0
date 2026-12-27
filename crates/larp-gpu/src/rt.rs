@@ -227,9 +227,11 @@ static OFF_SLOTS: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
 
 /// [`Ready`], made at the first ask (from a builder hook, the prebuild's or the structure
 /// memory's detour: no lock of the layer is held there, and making it runs a list of ours);
-/// `None` without the builder's hooks or below ray-tracing tier 1.1.
+/// `None` without the builder's hooks, below ray-tracing tier 1.1, or in low-end mode whatever
+/// the card: no program asks the structures there ([`rays_found`]), and with them made the
+/// stand-ins for traced light rest and the proxies' map stays empty.
 fn ready() -> Option<&'static Ready> {
-    if !crate::bvh::hooked() {
+    if !structures_wanted(crate::bvh::hooked(), larp_shader::soft_rt()) {
         return None;
     }
     READY
@@ -244,6 +246,19 @@ fn ready() -> Option<&'static Ready> {
             r
         })
         .as_ref()
+}
+
+/// Whether host structures may be made at all, before the card is asked: with the builder's
+/// calls `hooked`, and not in low-end mode (`soft_rt`).
+fn structures_wanted(hooked: bool, soft_rt: bool) -> bool {
+    hooked && !soft_rt
+}
+
+#[test]
+fn low_end_mode_makes_no_host_structures_whatever_the_card() {
+    assert!(structures_wanted(true, false), "as ever without low-end mode");
+    assert!(!structures_wanted(true, true));
+    assert!(!structures_wanted(false, false) && !structures_wanted(false, true));
 }
 
 /// Whether the title's rays can find anything (`crate::ambient`, `crate::mirror`, from Darner):
@@ -3781,7 +3796,7 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
         return;
     }
     let Some(ready) = ready() else {
-        proxy_note(count, descs as u64, 80, false);
+        proxy_note(list, count, descs as u64, 80, false);
         return;
     };
     C[C_CALL_BUILDS].fetch_add(1, Ordering::Relaxed);
@@ -3993,7 +4008,7 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
         return;
     }
     let Some(ready) = ready() else {
-        proxy_note(u64::from(count.min(4096)), descs as u64, 48, true);
+        proxy_note(list, u64::from(count.min(4096)), descs as u64, 48, true);
         return;
     };
     C[C_CALL_REHYDRATES].fetch_add(1, Ordering::Relaxed);
@@ -4731,7 +4746,7 @@ fn proxy_on() -> bool {
 
 /// Counts the `count` descriptions at `descs` (`stride` bytes apart, the destination first,
 /// the inputs at +8) of a build or a rehydrate call ([`ProxyCounts`]).
-fn proxy_note(count: u64, descs: u64, stride: u64, rehydrate: bool) {
+fn proxy_note(list: usize, count: u64, descs: u64, stride: u64, rehydrate: bool) {
     if !proxy_on() || descs == 0 {
         return;
     }
@@ -4740,7 +4755,7 @@ fn proxy_note(count: u64, descs: u64, stride: u64, rehydrate: bool) {
     for i in 0..count {
         let d = descs + i * stride;
         let Some(dest) = read::<u64>(d).filter(|&a| a != 0) else { continue };
-        proxy_send(dest, d + 8);
+        proxy_send(list, dest, d + 8);
         match job(dest, d + 8) {
             Some(job) => {
                 let triangles: u64 = job
@@ -4793,7 +4808,7 @@ fn proxy_note(count: u64, descs: u64, stride: u64, rehydrate: bool) {
 /// describes it, for the voxel grid's thread: a bottom level's geometries (title addresses, the
 /// transforms read now), or a top level's instance array copied now (at most every
 /// [`crate::rtproxy::top_every_ms`]).
-fn proxy_send(dest: u64, inputs: u64) {
+fn proxy_send(list: usize, dest: u64, inputs: u64) {
     let Ok(h) = header(inputs) else { return };
     if h.count == 0 {
         return;
@@ -4836,7 +4851,13 @@ fn proxy_send(dest: u64, inputs: u64) {
             opaque: d.desc.Flags.0 & D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE.0 != 0,
         });
     }
-    if !geos.is_empty() {
+    if geos.is_empty() {
+        return;
+    }
+    // What shaders wrote is on the card alone: fetched from there once.
+    if crate::rtproxy::wanted(dest) {
+        crate::list::with_recording(list as crate::object::This, |l, _| crate::rtproxy::fetch(l, dest, geos));
+    } else {
         crate::rtproxy::bottom(dest, geos);
     }
 }
@@ -7235,7 +7256,7 @@ impl Pass {
         // SAFETY: an open list; the objects live as long as the process.
         unsafe {
             l.list.SetComputeRootSignature(&self.root);
-            l.list.SetPipelineState(&self.pso);
+            crate::pipeline::host::set_own_pipeline(&l.list, &self.pso);
         }
     }
 }
@@ -7291,7 +7312,7 @@ fn pass(device: &ID3D12Device, what: &str, source: &str, shape: &RootShape) -> O
     // SAFETY: the blob's own bytes; the root signature outlives the call.
     let pso = unsafe {
         let bytes = std::slice::from_raw_parts(code.GetBufferPointer().cast::<u8>(), code.GetBufferSize());
-        device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+        crate::host::own_pipeline(device, &D3D12_COMPUTE_PIPELINE_STATE_DESC {
             pRootSignature: std::mem::transmute_copy(&root),
             CS: D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() },
             ..Default::default()

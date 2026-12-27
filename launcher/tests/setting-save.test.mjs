@@ -8,7 +8,7 @@ import { vendor } from '../src/runtimePlan.ts'
 
 // Evaluate the real launcher handlers without booting Tauri (same pattern as rollback.test.mjs).
 const names = [
-  'saveTitleSetting', 'formatChoiceLabel', 'settingValue', 'frameGenerationOptions', 'isNvidiaGpu', 'isIntelGpu', 'neuralRenderingGpu',
+  'saveTitleSetting', 'formatChoiceLabel', 'settingValue', 'frameGenerationOptions', 'isNvidiaGpu', 'hasDlss', 'isIntelGpu', 'neuralRenderingGpu',
   'generatorSelect', 'detectHardware', 'compactGpuName', 'getFieldDimState', 'presetOverrides', 'renderQuickGraphicsInner', 'renderTitleSettingRow', 'refreshSettings',
   'formatSliderReadout',
 ]
@@ -155,6 +155,14 @@ test('Auto on AMD, explicit FSR and XeSS off Intel clamp high multipliers', () =
     assert.deepEqual(app.batch, { frame_generator: generator, frame_generation: '2x' })
     assert.equal(app.settingValue('frame_generation'), '2x')
   }
+})
+
+test('GTX cards count as cards without DLSS', () => {
+  const app = launcher({ ...nvidia, gpu: 'NVIDIA GeForce GTX 1660 SUPER' }, { frame_generation: '2x' })
+  assert.equal(app.isNvidiaGpu(), true)
+  assert.equal(app.hasDlss(), false)
+  assert.equal(app.frameGenerationOptions().find(opt => opt.value === '3x').disabled, true, 'Auto is 2x there')
+  assert.equal(launcher({ ...nvidia, gpu: 'NVIDIA GeForce RTX 3060' }, {}).hasDlss(), true)
 })
 
 test('Auto preserves the multiplier on NVIDIA and unknown GPUs, and valid choices stay untouched', () => {

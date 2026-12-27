@@ -438,7 +438,7 @@ fn make_from(device: &ID3D12Device, source: &str) -> windows::core::Result<Clamp
     unsafe {
         let bytes =
             std::slice::from_raw_parts(code.GetBufferPointer().cast::<u8>(), code.GetBufferSize());
-        let pso = device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+        let pso = crate::host::own_pipeline(device, &D3D12_COMPUTE_PIPELINE_STATE_DESC {
             pRootSignature: std::mem::transmute_copy(&root),
             CS: D3D12_SHADER_BYTECODE {
                 pShaderBytecode: bytes.as_ptr().cast(),
@@ -927,7 +927,7 @@ pub(crate) fn record_check(list: &HostList, (src, src_offset): (&ID3D12Resource,
     unsafe {
         let l = &list.list;
         l.SetComputeRootSignature(&c.root);
-        l.SetPipelineState(&c.pso);
+        crate::pipeline::host::set_own_pipeline(l, &c.pso);
         l.SetComputeRootUnorderedAccessView(4, budget);
         l.SetComputeRoot32BitConstants(0, 6, constants.as_ptr().cast(), 0);
         l.SetComputeRootShaderResourceView(1, src_gpu);
@@ -1059,7 +1059,7 @@ fn record_passes(c: &Clamp, l: &ID3D12GraphicsCommandList, budget: u64, passes: 
             }
             if !bound {
                 l.SetComputeRootSignature(&c.root);
-                l.SetPipelineState(&c.pso);
+                crate::pipeline::host::set_own_pipeline(l, &c.pso);
                 l.SetComputeRootUnorderedAccessView(4, budget);
                 bound = true;
             }

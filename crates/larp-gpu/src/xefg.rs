@@ -183,6 +183,16 @@ pub(crate) fn on() -> bool {
     asked() > 0
 }
 
+// A request survives a failed swap-chain creation. Only the owner
+// published by activate can reserve space, at the SDK-clamped count.
+fn reserved_frames(state: Startup, requested: u32, offered: u32) -> u32 {
+    if state == Startup::Active { requested.min(offered).saturating_sub(1) } else { 0 }
+}
+
+pub(crate) fn reserved_generated_each() -> u32 {
+    reserved_frames(startup(), asked(), most())
+}
+
 /// Intel's swap chain presents in this run (made at the swap chain's creation). Read without [`RUNNING`]'s lock: the
 /// presenting thread holds it through XeLL's wait ([`sleep`]), and other threads ask this each frame.
 pub(crate) fn presents() -> bool {
@@ -371,6 +381,8 @@ struct Running {
     tagged: bool,
     /// The frame id last given to `xellSleep`.
     slept: Option<u32>,
+    /// XeLL's wait is left out until then ([`SLEEP_LONG_MS`]).
+    awake_until: Option<std::time::Instant>,
     meter: Meter,
 }
 
@@ -577,7 +589,7 @@ fn build(
     );
     let running = Running {
         fg: generation.transfer(), xell: latency.transfer(), id: 0, flags, enabled: false,
-        tagged: false, slept: None, meter: Meter::new(),
+        tagged: false, slept: None, awake_until: None, meter: Meter::new(),
     };
     Ok((swap_chain, running, most))
 }
@@ -684,6 +696,16 @@ pub(crate) fn tag(
     Some([input.depth, input.vectors])
 }
 
+/// XeLL's wait answers a hitch with a longer one and can stay at 120 ms a frame: after one longer
+/// than this it is left out for a while, which lets it start over. Its markers go on.
+const SLEEP_LONG_MS: f32 = 60.0;
+const SLEEP_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// When the wait comes back after one of `ms`, if it is left out at all.
+fn awake_after(ms: f32, now: std::time::Instant) -> Option<std::time::Instant> {
+    (ms > SLEEP_LONG_MS).then(|| now + SLEEP_PAUSE)
+}
+
 fn claim_sleep(slept: &mut Option<u32>, id: u32) -> bool {
     slept.replace(id) != Some(id)
 }
@@ -692,12 +714,16 @@ fn claim_sleep(slept: &mut Option<u32>, id: u32) -> bool {
 fn sleep(api: &Api, r: &mut Running) {
     if claim_sleep(&mut r.slept, r.id) {
         let started = std::time::Instant::now();
+        if r.awake_until.is_some_and(|until| started < until) {
+            return;
+        }
         // SAFETY: a live XeLL context.
         let code = unsafe { (api.xell_sleep)(r.xell, r.id) };
         if code != SUCCESS {
             tracing::warn!(code, id = r.id, "XeLL sleep failed");
         }
         let ms = started.elapsed().as_secs_f32() * 1000.0;
+        r.awake_until = awake_after(ms, started);
         r.meter.sleep_ms += f64::from(ms);
         r.meter.sleep_longest_ms = r.meter.sleep_longest_ms.max(ms);
     }
@@ -786,6 +812,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_long_wait_leaves_the_next_ones_out_for_a_while() {
+        let now = std::time::Instant::now();
+        assert_eq!(awake_after(16.0, now), None);
+        assert_eq!(awake_after(120.0, now), Some(now + SLEEP_PAUSE));
+    }
+
+    #[test]
     fn last_multiplier_clears_on_plain_disabled_and_failed_presents_then_recovers() {
         for (enabled, code, result, frames) in [
             (true, SUCCESS, 0, 1),
@@ -822,6 +855,24 @@ mod tests {
             assert!(claim_sleep(&mut slept, id));
             assert!(!claim_sleep(&mut slept, id));
         }
+    }
+
+    #[test]
+    fn failed_swap_chain_releases_headroom_even_with_a_saved_request() {
+        let state = AtomicU8::new(Startup::Pending as u8);
+        let most = AtomicU32::new(4);
+        let shown = AtomicU32::new(3);
+        let mut owner = None;
+        assert_eq!(reserved_frames(Startup::Pending, 4, 4), 0);
+        let chain = activate::<(), ()>(4, &state, &most, &shown, &mut owner, || Err("refused".into()));
+        assert!(chain.is_none() && owner.is_none());
+        let phase = phase(true, state.load(Acquire));
+        assert_eq!(phase, Startup::PlainFallback);
+        assert_eq!(reserved_frames(phase, 4, most.load(Relaxed)), 0);
+        assert_eq!(reserved_frames(phase, 4, 4), 0);
+        assert_eq!(reserved_frames(Startup::Disabled, 4, 4), 0);
+        assert_eq!(reserved_frames(Startup::Active, 4, 2), 1);
+        assert_eq!(reserved_frames(Startup::Active, 3, 4), 2);
     }
 
     #[test]

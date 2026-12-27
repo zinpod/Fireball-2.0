@@ -67,6 +67,9 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_VIEW_AGE",
     // These waits affect command recording only, never the pipeline description.
     "LARP_RTAS_COPY_BARRIER",
+    // Numbers for a pass each frame. The launcher gives it to the game only, so
+    // counting it kept offline preparation from ever finding the game's manifest.
+    "LARP_INDOOR_STABILIZE",
     // Profile storage is independent of pipeline descriptions. The actual
     // post-processing settings are hashed separately in identity_now.
     "LARP_DATA_DIR",
@@ -154,6 +157,14 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_LAZY_PIPELINES",
     "LARP_LAZY_DRAWN_REPLAY",
     "LARP_CUT_PSO_PRELOAD",
+    "LARP_ALIAS_HEAP_MAX_MB",
+    // Frame generation: how its frames are timed and what it is given.
+    "LARP_FG_SPIN_US",
+    "LARP_FG_PRIOR_DEPTH",
+    "LARP_FG_OWN",
+    "LARP_FG_HUDLESS",
+    // Which of our own light passes runs.
+    "LARP_AMBIENT_WALLS",
     "LARP_WARM_SIBLINGS",
     "LARP_IN_WORLD_PIPELINE_WORKERS",
     "LARP_HITCH_MS",
@@ -168,8 +179,13 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_PLACE_MOVE", "LARP_COPY_ADMIT_RESERVE_MB", "LARP_COPY_SLAB_BUDGET", "LARP_COPY_SLAB_BINS", "LARP_COPY_SLAB_REUSE",
     "LARP_BIND_SPARE_TRIM", "LARP_IDLE_INDIRECT_CAP_MB",
     "LARP_ASYNC_CLOSE", "LARP_CBV_SCRATCH_REUSE", "LARP_SECONDARY_MIP_BIAS",
+    // Changes pipelines, but so does the settings file: `Parts::aniso16` has the outcome.
+    "LARP_ANISO_16",
+    // Three switches in a table of the title's (`apps/larp`, `gi_ultra`); no shader changes.
+    "LARP_FULL_REFLECTIONS",
     "LARP_SHADOW_SLABS", "LARP_COPY_SLAB", "LARP_DEFER_LISTS", "LARP_ALLOCATOR_RESETS",
     "LARP_KEEP_DRAWN_PIPELINES",
+    "LARP_DRAWN_RETRY",
     "LARP_KEEP_WORLD_LOAD",
     "LARP_KEPT_MIPS_MB",
     "LARP_QUAD_PREWARM",
@@ -307,6 +323,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_LATEWARP_PATH",
     // Serializes a PSO's first bind at run time. Pipelines and blobs are unchanged (#2624).
     "LARP_PSO_FIRST_BIND_LOCK",
+    "LARP_PSO_BIND_LOCK",
     // CPU scheduling, audio, streaming and promoted-stage cache knobs.
     "LARP_DISABLE_ECOQOS",
     "LARP_PROMOTED_STAGE_CACHE",
@@ -806,6 +823,9 @@ struct Parts {
     /// What the static samplers' places in a name are this run
     /// (`super::samplers::identity`): the list's, none, or this run's own.
     samplers: &'static [u8],
+    /// Whether the static samplers filter at 16x (`crate::sampler::aniso16`):
+    /// asked by the settings file or the environment.
+    aniso16: bool,
     /// The loaded D3D12 runtime's modules: path and bytes.
     modules: [Vec<u8>; 2],
     /// The `LARP_` and `VKD3D_` variables that may change a description.
@@ -828,6 +848,7 @@ impl Parts {
         part(&[u8::from(self.diagnostics)]);
         part(&self.replacements);
         part(self.samplers);
+        part(&[u8::from(self.aniso16)]);
         for module in &self.modules {
             part(module);
         }
@@ -863,6 +884,7 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
         replacements: crate::shader_replace::identity(),
         // After the host is made: its device primes the samplers.
         samplers: super::samplers::identity(),
+        aniso16: crate::sampler::aniso16(),
         modules: [module("d3d12.dll"), module("D3D12Core.dll")],
         env: blob_env(std::env::vars_os()),
     };
@@ -987,6 +1009,7 @@ mod tests {
             diagnostics: false,
             replacements: [3; 32],
             samplers: b"title places",
+            aniso16: true,
             modules: [b"d3d12.dll: C:/w/d3d12.dll".to_vec(), b"D3D12Core.dll: not loaded".to_vec()],
             env: vec![(b"LARP_X".to_vec(), b"1".to_vec())],
         }
@@ -1008,7 +1031,7 @@ mod tests {
     #[test]
     fn every_part_changes_the_identity() {
         type Flip = fn(&mut Parts);
-        let flips: [(&str, Flip); 16] = [
+        let flips: [(&str, Flip); 17] = [
             ("dir", |p| p.dir.push(b'2')),
             ("exe", |p| p.exe[31] ^= 1),
             ("translation settings", |p| p.translation[0] ^= 1),
@@ -1020,6 +1043,7 @@ mod tests {
             ("replacements", |p| p.replacements[5] ^= 1),
             ("samplers refused", |p| p.samplers = b"this run's places"),
             ("samplers unordered", |p| p.samplers = b"unordered"),
+            ("the title's own anisotropy", |p| p.aniso16 = false),
             ("d3d12", |p| p.modules[0].push(b'!')),
             ("d3d12core", |p| p.modules[1] = b"D3D12Core.dll: C:/w/D3D12Core.dll".to_vec()),
             ("env value", |p| p.env[0].1 = b"2".to_vec()),
@@ -1092,7 +1116,7 @@ mod tests {
         for key in [
             "LARP_LOADED_DETILE", "LARP_SDL", "LARP_HDR_PAPER_WHITE", "LARP_HDR_MAX_NITS", "LARP_HDR_REFRESH",
             "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET",
-            "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
+            "LARP_FG_SPIN_US", "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
             "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",
             "LARP_DS_TOUCHPAD", "LARP_DS_SDL", "LARP_OWNED", "LARP_DSTORAGE_CACHE_GB", "LARP_DSTORAGE_PRIORITY",
             "LARP_DSTORAGE_WORKERS", "LARP_DSTORAGE_BARRIER_PRIO", "LARP_DSTORAGE_LAND_PROTECT",
@@ -1100,7 +1124,7 @@ mod tests {
             "LARP_ASYNC_COMPUTE", "LARP_HOST_RAM_FLOOR_MB", "LARP_RECORD_PRIORITY", "LARP_TEXTURE_AT_CACHE",
             "LARP_TITLE_PRIORITY_MAX", "LARP_CORES", "LARP_AUDIO_CORES", "LARP_AUDIO_LOGICAL_CAP",
             "LARP_AUDIO_MMCSS", "LARP_AUDIO_TIMING",
-            "LARP_MIXER_CADENCE", "LARP_PIPELINE_RECOVERY", "LARP_RAIN_FIX",
+            "LARP_MIXER_CADENCE", "LARP_PIPELINE_RECOVERY", "LARP_DRAWN_RETRY", "LARP_RAIN_FIX",
             "LARP_PIPELINE_WORKERS", "LARP_IN_WORLD_PIPELINE_WORKERS", "LARP_PRELOAD_THREADS", "LARP_PRELOAD_CPU",
             "LARP_CONTROLS", "LARP_NV_COMPILER_PRIO", "LARP_LAZY_PIPELINES", "LARP_LAZY_DRAWN_REPLAY",
             "LARP_CUT_PSO_PRELOAD", "LARP_WARM_SIBLINGS",
@@ -1147,8 +1171,8 @@ mod tests {
             "LARP_CAPTURE_UNKNOWN", "LARP_CAPTURE_WORLD_UNKNOWN", "LARP_CAPTUREX",
             "LARP_REPLAY_UNKNOWN", "LARP_TABLE_REPLAY_UNKNOWN",
             "LARP_FSR_PATH_EXTRA",
-            "LARP_MIXER_CADENCE_UNKNOWN", "LARP_PIPELINE_RECOVERY_UNKNOWN",
-            "LARP_FRAME_RATE_UNKNOWN", "LARP_MEM_LOG_UNKNOWN",
+            "LARP_MIXER_CADENCE_UNKNOWN", "LARP_PIPELINE_RECOVERY_UNKNOWN", "LARP_DRAWN_RETRY_UNKNOWN",
+            "LARP_FG_SPIN_US_EXTRA", "LARP_FRAME_RATE_UNKNOWN", "LARP_MEM_LOG_UNKNOWN",
             "LARP_SEND_AS_PREPARED_UNKNOWN",
             "LARP_MFG_UNLOCKER", "LARP_RT", "LARP_AMD_GLASS_PREPASS", "VKD3D_CONFIG",
         ] {
@@ -1163,7 +1187,7 @@ mod tests {
         for key in [
             "LARP_INSTANCE_LIST_GUARD", "LARP_RECORD_POOL", "LARP_NR_DIRECT_LEGACY",
             "LARP_LIGHTING_SPLIT", "LARP_P11_SPLIT", "LARP_FRAME_CATCH_UP",
-            "LARP_WINDOW_FENCE", "LARP_PSO_FIRST_BIND_LOCK", "LARP_DSTORAGE_BARRIER_PRIO", "LARP_DSTORAGE_LAND_PROTECT",
+            "LARP_WINDOW_FENCE", "LARP_PSO_FIRST_BIND_LOCK", "LARP_PSO_BIND_LOCK", "LARP_DSTORAGE_BARRIER_PRIO", "LARP_DSTORAGE_LAND_PROTECT",
             "LARP_TEXEVENTS_DEFER_BLOCKED", "LARP_THIN_TAIL_BOOST", "LARP_THIN_EARLY_LARGE",
             "LARP_CARRY_STREAM_ISOLATE", "LARP_DEPTH_READ_STICKY",
             "LARP_TRANSIENT_KEEP_ON_STREAM", "LARP_STAND_PREFETCH", "LARP_DESCRIPTOR_COARSE_STRIPES", "LARP_FRAME_PACING", "LARP_FRAME_WAITABLE_TIMER", "LARP_FRAME_FLIP_CAP_ONLY", "LARP_PSO_FIRST_BIND_LOCK",
@@ -1189,12 +1213,12 @@ mod tests {
         for key in [
             "LARP_PLACE_MOVE", "LARP_COPY_ADMIT_RESERVE_MB", "LARP_COPY_SLAB_BUDGET", "LARP_COPY_SLAB_BINS", "LARP_COPY_SLAB_REUSE",
             "LARP_BIND_SPARE_TRIM", "LARP_IDLE_INDIRECT_CAP_MB",
-            "LARP_ASYNC_CLOSE", "LARP_CBV_SCRATCH_REUSE", "LARP_SECONDARY_MIP_BIAS",
+            "LARP_ASYNC_CLOSE", "LARP_CBV_SCRATCH_REUSE", "LARP_SECONDARY_MIP_BIAS", "LARP_ANISO_16", "LARP_FULL_REFLECTIONS",
         ] {
             assert!(affects_blobs(OsStr::new(&format!("{key}_EXTRA"))));
             for spelling in [key.to_owned(), key.to_ascii_lowercase()] {
                 assert!(!affects_blobs(OsStr::new(&spelling)));
-                for value in ["0", "1", "auto", "dry", "16", "768"] {
+                for value in ["0", "1", "auto", "dry", "16", "768", "sharp", "soft", "off"] {
                     let mut changed = base.clone();
                     changed.env.extend(blob_env([(OsString::from(&spelling), OsString::from(value))].into_iter()));
                     assert_eq!(base.identity(), changed.identity());
@@ -1217,6 +1241,21 @@ mod tests {
                 assert_eq!(decode(&bytes, &changed.identity()).unwrap().get(&name(1)), Some(&name(2)));
             }
         }
+    }
+
+    /// What the launcher gives to the game and not to offline preparation.
+    #[test]
+    fn offline_preparation_finds_the_games_manifest_whatever_the_indoor_light() {
+        let set = |vars: &[(&str, &str)]| {
+            let mut p = parts();
+            p.env = blob_env(vars.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))));
+            p.identity()
+        };
+        let preparation = set(&[("LARP_RT", "hardware")]);
+        for mode in ["auto", "on", "off"] {
+            assert_eq!(set(&[("LARP_RT", "hardware"), ("LARP_INDOOR_STABILIZE", mode)]), preparation);
+        }
+        assert_ne!(set(&[("LARP_RT", "software")]), preparation);
     }
 
     #[test]

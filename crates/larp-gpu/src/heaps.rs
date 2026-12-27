@@ -1117,11 +1117,7 @@ mod tests {
     #[test]
     #[ignore = "requires a D3D12 device and a fresh process for the global heap pool"]
     fn card_heap_places_largest_buffer_and_reuses_its_space() {
-        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
-        let mut device: Option<ID3D12Device> = None;
-        // SAFETY: create the default device with a live output slot.
-        unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) }.expect("D3D12 device");
-        let device = device.expect("device");
+        let device = crate::testcard::device().expect("a graphics card");
         let place = |bytes| {
             buffer(
                 &device, Kind::Card, crate::hostmem::Pool::Geometry, bytes,
@@ -1159,17 +1155,14 @@ mod tests {
     fn private_data_failure_rolls_back_card_and_upload_buffers() {
         use crate::hostmem;
         use windows::Win32::Foundation::E_FAIL;
-        use windows::Win32::Graphics::Direct3D::{D3D_FEATURE_LEVEL_12_0, ID3DDestructionNotifier};
+        use windows::Win32::Graphics::Direct3D::ID3DDestructionNotifier;
 
         static RETURNED_AT_DESTRUCTION: AtomicU64 = AtomicU64::new(u64::MAX);
         unsafe extern "system" fn destroyed(_: *mut c_void) {
             RETURNED_AT_DESTRUCTION.store(COUNT[1].load(Ordering::Relaxed), Ordering::Relaxed);
         }
 
-        let mut device: Option<ID3D12Device> = None;
-        // SAFETY: a live output slot and the default adapter.
-        unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) }.unwrap();
-        let device = device.unwrap();
+        let device = crate::testcard::device().expect("a graphics card");
         let purpose = hostmem::Pool::Copies;
         for (kind, state) in [
             (Kind::Card, D3D12_RESOURCE_STATE_COMMON),

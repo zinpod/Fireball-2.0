@@ -1,7 +1,7 @@
 import { advancedEngineFields, graphicsTabFields, postfxFields, upscalingTabFields, worldFields } from './controls'
 import { t } from './i18n'
 import { flushSettingWrites, saveConfig } from './persistence'
-import { formatChoiceLabel, isNvidiaGpu, settingValue } from './render'
+import { formatChoiceLabel, hasDlss, settingValue } from './render'
 import { state } from './state'
 import { type LaunchOptions, type Values } from './types'
 import { views } from './views'
@@ -12,7 +12,7 @@ type GraphicsPreset = {
 }
 
 const profiles = [
-  { id: 'performance', label: 'Performance', console: 'series-s', mode: 'performance', texture: '1 level down', draw: '80%', density: '65%', blur: 'off' },
+  { id: 'performance', label: 'Performance', console: 'series-s', mode: 'performance', texture: 'distance only', draw: '80%', density: '65%', blur: 'off' },
   { id: 'balanced', label: 'Balanced', console: 'series-s', mode: 'quality', texture: 'full', draw: '100%', density: '100%', blur: 'default' },
   { id: 'quality', label: 'Quality', console: 'series-x', mode: 'native', texture: 'full', draw: '125%', density: '100%', blur: 'default' },
 ]
@@ -27,7 +27,8 @@ function presetOverrides(): [string, string][] {
 function upscalingPreset(nvidia: boolean, mode: string): GraphicsPreset {
   const provider = nvidia ? 'dlss' : 'fsr'
   const settings: Values = {
-    upscaler: provider, upscaler_mode: mode, frame_generator: provider, frame_generation: '2x',
+    // Without DLSS, Auto: AMD's generator, or our own where that is not installed.
+    upscaler: provider, upscaler_mode: mode, frame_generator: nvidia ? provider : 'default', frame_generation: '2x',
   }
   // Compute the writable subset once. Matching, preview and apply must agree.
   for (const [key] of presetOverrides()) delete settings[key]
@@ -36,7 +37,7 @@ function upscalingPreset(nvidia: boolean, mode: string): GraphicsPreset {
 }
 
 function graphicsPresets() {
-  const nvidia = isNvidiaGpu()
+  const nvidia = hasDlss()
   return profiles.map(profile => {
     const { launch, settings } = upscalingPreset(nvidia, profile.mode)
     launch.console = profile.console
@@ -49,7 +50,7 @@ function graphicsPresets() {
       profile.console === 'series-s' ? 'Series S' : 'Series X',
       ...(presetOverrides().length
         ? [upscalingPresetLabel(nvidia, profile.mode)]
-        : [t('{0} {1} + {0} FG 2×', nvidia ? 'DLSS' : 'FSR', mode), ...(nvidia ? [t('Reflex and MFG-Unlocker on')] : [])]),
+        : [nvidia ? t('{0} {1} + {0} FG 2×', 'DLSS', mode) : t('{0} {1} + FG 2×', 'FSR', mode), ...(nvidia ? [t('Reflex and MFG-Unlocker on')] : [])]),
       t('Textures {0}', formatChoiceLabel(profile.texture)),
       t('Draw distance {0}', profile.draw), t('Crowds and traffic {0}', profile.density),
       t('Motion blur and depth of field {0}', formatChoiceLabel(profile.blur)),
@@ -111,7 +112,7 @@ function upscalingPresetLabel(nvidia: boolean, mode = 'quality'): string {
       t('{0}: {1}', t(state.definitions.get(key)?.label ?? key), formatChoiceLabel(value)))
     return [...applied, t('Unchanged by preset · {0}', excluded.join(', '))].join(' · ')
   }
-  return nvidia ? t('DLSS Quality + DLSS FG 2× + Reflex + MFG-Unlocker') : t('FSR Quality + FSR FG 2×')
+  return nvidia ? t('DLSS Quality + DLSS FG 2× + Reflex + MFG-Unlocker') : t('FSR Quality + FG 2×')
 }
 
 /** Fireball: the settings "Start with safe settings" changes after a GPU failure: frame
@@ -136,21 +137,21 @@ async function applySafeSettings(): Promise<void> {
   views.refreshSettingsViewPreservingFocus()
 }
 
-/** Fireball: the RTX 20/30 frame generation note's button switches frame generation to FSR. */
-async function useFsrFrameGeneration(): Promise<void> {
+/** Fireball: the RTX 20/30 frame generation note's button switches frame generation to our own. */
+async function useOwnFrameGeneration(): Promise<void> {
   if (state.config.linux?.pins) return
-  state.pendingSettingWrites.frame_generator = 'fsr'
-  state.values.frame_generator = 'fsr'
-  await flushSettingWrites(t('Frame generation: FSR'))
+  state.pendingSettingWrites.frame_generator = 'fireball'
+  state.values.frame_generator = 'fireball'
+  await flushSettingWrites(t('Frame generation: Fireball'))
   views.refreshSettingsViewPreservingFocus()
 }
 
 // The Settings shortcut changes only upscaling and frame generation.
 function applyBestPreset(): void {
   if (state.hardwarePending) return
-  const nvidia = isNvidiaGpu()
+  const nvidia = hasDlss()
   applyPreset(upscalingPreset(nvidia, 'quality'), upscalingPresetLabel(nvidia))
   views.refreshSettingsViewPreservingFocus()
 }
 
-export { applyBestPreset, applyGraphicsPreset, applyPreset, applySafeSettings, safeSettings, useFsrFrameGeneration, graphicsPresets, matchesPreset, presetOverrides, upscalingPresetLabel }
+export { applyBestPreset, applyGraphicsPreset, applyPreset, applySafeSettings, safeSettings, useOwnFrameGeneration, graphicsPresets, matchesPreset, presetOverrides, upscalingPresetLabel }

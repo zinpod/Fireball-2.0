@@ -28,4 +28,5 @@ export function settingsSections(definitions: Iterable<Definition>, overrides: r
 export const startOnly = new Set([
   'resolution', 'hdr', 'depth_of_field', 'vignette', 'aim_vignette', 'dark_edges',
   'heat_haze', 'reflection_quality', 'rt_local_shadows', 'prompts',
+  'texture_sharpness', 'anisotropic_filtering', 'full_reflections',
 ])

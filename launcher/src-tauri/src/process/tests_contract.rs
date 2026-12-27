@@ -321,6 +321,32 @@ fn prepare_and_legacy_translate_argv_and_environment() {
     assert!(config.paths.cache_dir.join("shaders").is_dir());
 }
 
+/// These are part of what a translation is kept under: one made without them is not found by Play.
+#[test]
+fn every_preparation_mode_translates_for_low_end_mode_as_play_does() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut config = fixture(root);
+    for (low_end, value) in [("on", Some("1")), ("off", None)] {
+        config.launch.low_end = low_end.into();
+        for mode in ["full", "fast", "balanced"] {
+            config.launch.prepare_mode = mode.into();
+            for kind in [Kind::Play, Kind::Shaders] {
+                let child = action(&config, root, kind, false);
+                for name in [
+                    "LARP_SOFT_RT",
+                    "LARP_SOFT_RT_MISS",
+                    "LARP_SOFT_RT_VOXELS",
+                    "LARP_SOFT_RT_PRIMARY_GATHER_NEUTRAL",
+                ] {
+                    let set = child.get_envs().find(|(key, _)| *key == name).and_then(|(_, v)| v);
+                    assert_eq!(set, value.map(std::ffi::OsStr::new), "{name} {low_end} {mode} {kind:?}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn preparation_can_omit_a_relative_profile_but_play_requires_absolute_data() {
     let temp = tempfile::tempdir().unwrap();
@@ -469,7 +495,7 @@ const MANAGED: &str = "
     SOFT_RT_VOXELS SOFT_RT_PRIMARY_GATHER_NEUTRAL AMBIENT_SPECULAR
     AMBIENT_SPECULAR_FILL AMBIENT_CHROMA_SCRUB AMBIENT_SKY INDOOR_STABILIZE RESOLUTION DISPLAY_MODE HDR HDR_PAPER_WHITE FRAME_RATE FRAME_PACING UPSCALER
     UPSCALER_SCALE SHARPENING SHARPENER RR FRAME_GENERATION FRAME_GENERATOR REFLEX
-    FRAME_WARP_MAX_DEG TEXTURE_DETAIL DEPTH_OF_FIELD FIRST_PERSON VIGNETTE AIM_VIGNETTE DARK_EDGES
+    FRAME_WARP_MAX_DEG TEXTURE_DETAIL SECONDARY_MIP_BIAS ANISO_16 FULL_REFLECTIONS DEPTH_OF_FIELD FIRST_PERSON VIGNETTE AIM_VIGNETTE DARK_EDGES
     HEAT_HAZE DRAW_SCALE CROWD_DENSITY TRAFFIC_DENSITY PANEL_SCALE";
 
 #[test]

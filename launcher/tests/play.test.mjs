@@ -29,7 +29,7 @@ function fixture(nvidia = true) {
     config: { launch: { console: 'series-s', resolution: '1920x1080' }, paths: { cacheDir: 'cache' } },
     shaderStats: new ShaderStats(), telemetry: { startedAt: 1000 }, Date: { now: () => 11000 },
     setupChecks: [], selectedRuntimes: () => ({ pending: [], recommended: [] }),
-    isNvidiaGpu: () => nvidia, compactGpuName: () => 'GPU', refreshSettingsViewPreservingFocus() {},
+    isNvidiaGpu: () => nvidia, hasDlss: () => nvidia, compactGpuName: () => 'GPU', refreshSettingsViewPreservingFocus() {},
     el: id => elements[id], icons: { play: 'play', stop: 'stop' }, esc: String, tx: String,
     t: (key, ...values) => key.replace(/\{(\d+)\}/g, (_, index) => values[index]),
     pathsReady: () => true, getLanguage: () => 'en', formatDuration: ms => String(ms),
@@ -52,8 +52,8 @@ test('presets use one batch, preserve resolution and cap, and describe actual GP
       assert.equal(config, 'config')
       assert.equal(s.writes.length, 0)
       assert.equal(batch.frame_generation, '2x')
-      assert.equal(batch.frame_generator, nvidia ? 'dlss' : 'fsr')
-      assert.equal(batch.upscaler, batch.frame_generator)
+      assert.equal(batch.frame_generator, nvidia ? 'dlss' : 'default')
+      assert.equal(batch.upscaler, nvidia ? 'dlss' : 'fsr')
       assert.equal(batch.upscaler_mode, mode)
       assert.equal(batch.draw_scale, draw)
       assert.equal(batch.crowd_density, density)
@@ -65,7 +65,7 @@ test('presets use one batch, preserve resolution and cap, and describe actual GP
       assert.equal(s.values.frame_rate, '40')
       const selected = s.graphicsPresets().find(s.matchesPreset)
       assert.equal(selected.id, id)
-      assert.match(selected.description, nvidia ? /DLSS FG 2×/ : /FSR FG 2×/)
+      assert.match(selected.description, nvidia ? /DLSS FG 2×/ : /\+ FG 2×/)
       assert.ok(selected.description.includes(draw) && selected.description.includes(density))
       assert.doesNotMatch(selected.description, /Gi?B/)
       if (!nvidia) assert.doesNotMatch(selected.description, /Reflex|DLAA|MFG/)
@@ -258,21 +258,21 @@ test('inline downloads require a known missing runtime and never offer DLSS on a
   assert.equal(s.runtimeNote('dlss'), '')
 })
 
-test('RTX 20 and 30 series with DLSS frame generation get the FSR note, other cards do not', async () => {
+test('RTX 20 and 30 series with DLSS frame generation get the Fireball note, other cards do not', async () => {
   const s = fixture()
   s.runtimesChecked = true
   s.packages = ['streamline', 'mfg', 'dlss'].map(id => ({ id, status: 'Verified' }))
   s.values.frame_generation = '2x'
-  const fsrNote = /data-action="use-fsr-fg"/
+  const ownNote = /data-action="use-own-fg"/
   for (const [gpu, gen, shown] of [
     ['NVIDIA GeForce RTX 3060', 'dlss', true], ['NVIDIA GeForce RTX 2080 Ti', 'default', true],
-    ['NVIDIA GeForce RTX 3070 Laptop GPU', 'dlss', true], ['NVIDIA GeForce RTX 3060', 'fsr', false],
+    ['NVIDIA GeForce RTX 3070 Laptop GPU', 'dlss', true], ['NVIDIA GeForce RTX 3060', 'fsr', false], ['NVIDIA GeForce RTX 3060', 'fireball', false],
     ['NVIDIA GeForce RTX 4070', 'dlss', false], ['NVIDIA GeForce RTX 5090', 'default', false],
     ['NVIDIA GeForce GTX 1660 SUPER', 'dlss', false],
   ]) {
     s.hardware = { gpu }
     s.values.frame_generator = gen
-    assert.equal(fsrNote.test(s.runtimeNote('dlss')), shown, `${gpu} ${gen}`)
+    assert.equal(ownNote.test(s.runtimeNote('dlss')), shown, `${gpu} ${gen}`)
   }
   s.hardware = { gpu: 'NVIDIA GeForce RTX 3060' }
   s.values.frame_generator = 'dlss'
@@ -282,7 +282,7 @@ test('RTX 20 and 30 series with DLSS frame generation get the FSR note, other ca
   s.values.frame_generation = '2x'
   s.packages = [{ id: 'streamline', status: 'Missing' }, { id: 'mfg', status: 'Verified' }]
   assert.match(s.runtimeNote('dlss'), /data-action="install-dlss-fg"/)
-  assert.doesNotMatch(s.runtimeNote('dlss'), fsrNote)
+  assert.doesNotMatch(s.runtimeNote('dlss'), ownNote)
   s.isNvidiaGpu = () => false
   s.packages = ['streamline', 'mfg', 'dlss'].map(id => ({ id, status: 'Verified' }))
   assert.equal(s.runtimeNote('dlss'), '')

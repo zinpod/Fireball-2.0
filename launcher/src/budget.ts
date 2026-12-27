@@ -53,6 +53,11 @@ function fsrFrameGenerationCost(output: string): number {
   return Math.max(17, Math.floor((w * h * 17 + 1_036_800) / 2_073_600))
 }
 
+// Our own generator keeps the last picture and four textures of the render size at most.
+function ownFrameGenerationCost(output: string): number {
+  return Math.ceil(fsrFrameGenerationCost(output) * 6 / 17)
+}
+
 function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values, linux: boolean): ConfigFit {
   const arch = hw?.arch ?? 'unknown'
   const x = launch.console === 'series-x'
@@ -68,6 +73,7 @@ function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values
   const fsrFg = generator === 'fsr' || (!nvidia && generator === 'default')
   const fgValue = values.frame_generation ?? 'default'
   const fg = fgValue === 'off' || fgValue === 'default' ? 0
+    : generator === 'fireball' ? ownFrameGenerationCost(output)
     : fsrFg ? fsrFrameGenerationCost(output)
       : fgValue === '2x' ? 45 : fgValue === '3x' ? 60 : fgValue === '4x' ? 75 : 0
   const segments: Segment[] = []

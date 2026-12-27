@@ -63,6 +63,9 @@ const QUADS_FILE: &str = "quad-pipelines.txt";
 /// The keys of the pipelines actually drawn in earlier runs, a line each, so
 /// the next launch preloads them into RAM during startup (`make::listed`).
 const DRAWN_FILE: &str = "drawn-pipelines.txt";
+/// The keys of the pipelines a draw stood for, a line each, so the next
+/// launch makes them first (`make::Queue::push`).
+const STALLED_FILE: &str = "stalled-pipelines.txt";
 /// Fireball's shipped list of commonly drawn pipelines ([`seed_keys`]).
 const SEED_FILE: &str = "pipeline-seed.txt";
 
@@ -162,6 +165,8 @@ struct Noted {
     fresh_quads: Vec<String>,
     drawn: HashSet<String>,
     fresh_drawn: Vec<String>,
+    stalled: HashSet<String>,
+    fresh_stalled: Vec<String>,
 }
 
 static NOTED: Mutex<Option<Noted>> = Mutex::new(None);
@@ -211,6 +216,18 @@ pub(crate) fn note_drawn(key: &str) {
     }
 }
 
+/// A draw stood until the pipeline with `key` was made.
+pub(crate) fn note_stalled(key: &str) {
+    if super::blobs::dir().is_none() {
+        return;
+    }
+    let mut noted = NOTED.lock().unwrap_or_else(|e| e.into_inner());
+    let noted = noted.get_or_insert_with(Noted::default);
+    if noted.stalled.insert(key.to_owned()) {
+        noted.fresh_stalled.push(key.to_owned());
+    }
+}
+
 /// Whether anything waits for a save.
 pub(crate) fn waiting() -> bool {
     NOTED
@@ -222,6 +239,7 @@ pub(crate) fn waiting() -> bool {
                 || !n.fresh_shaders.is_empty()
                 || !n.fresh_quads.is_empty()
                 || !n.fresh_drawn.is_empty()
+                || !n.fresh_stalled.is_empty()
         })
 }
 
@@ -235,6 +253,7 @@ struct Disk {
     shaders_whole: u64,
     quads: HashSet<String>,
     drawn: HashSet<String>,
+    stalled: HashSet<String>,
 }
 
 static DISK: Mutex<Option<Disk>> = Mutex::new(None);
@@ -329,6 +348,7 @@ fn load_disk(dir: &Path) -> io::Result<Disk> {
         shaders_whole,
         quads: read_keys(&dir.join(QUADS_FILE)),
         drawn: read_keys(&dir.join(DRAWN_FILE)),
+        stalled: read_keys(&dir.join(STALLED_FILE)),
     })
 }
 
@@ -436,6 +456,16 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
             Err(e) => return Some(Err(e)),
         },
     };
+    // On its own: it only orders the next start, and a failure loses no more.
+    let stalled = NOTED.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|n| std::mem::take(&mut n.fresh_stalled));
+    let mut stalled = stalled.unwrap_or_default();
+    stalled.retain(|key| !disk.stalled.contains(key));
+    if !stalled.is_empty() {
+        match append_keys(&dir.join(STALLED_FILE), &stalled) {
+            Ok(()) => disk.stalled.extend(stalled),
+            Err(e) => tracing::warn!(error = %e, "pipelines: could not list those draws stood for"),
+        }
+    }
     let (fresh, fresh_shaders, fresh_quads, fresh_drawn) = {
         let mut noted = NOTED.lock().unwrap_or_else(|e| e.into_inner());
         let noted = noted.as_mut()?;
@@ -813,6 +843,11 @@ mod replay_tests {
 pub(crate) fn quads() -> HashSet<String> {
     let Some(dir) = super::blobs::dir() else { return HashSet::new() };
     read_keys(&dir.join(QUADS_FILE))
+}
+
+/// The keys of the pipelines a draw of an earlier run stood for.
+pub(crate) fn stalled() -> HashSet<String> {
+    super::blobs::dir().map_or_else(HashSet::new, |dir| read_keys(&dir.join(STALLED_FILE)))
 }
 
 /// The keys of the graphics pipelines actually drawn in earlier runs, with

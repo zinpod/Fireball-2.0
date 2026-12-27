@@ -979,6 +979,10 @@ impl BindTrace {
 /// acquire load. The locks are striped by PSO address so first
 /// binds of different PSOs mostly still run in parallel.
 /// `LARP_PSO_FIRST_BIND_LOCK=0` turns this off.
+///
+/// The driver also compiles pipelines again in the background, long after
+/// their first bind (#1176), and has fast-failed in a bind while another
+/// thread was in one. [`BindTurns`] says which later binds take turns too.
 #[derive(Default)]
 pub(crate) struct FirstBind(AtomicBool);
 
@@ -988,9 +992,62 @@ const FIRST_BIND_STRIPES: usize = 64;
 static FIRST_BIND_LOCKS: [Mutex<()>; FIRST_BIND_STRIPES] =
     [const { Mutex::new(()) }; FIRST_BIND_STRIPES];
 
-fn first_bind_lock_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| parse_first_bind_lock(std::env::var("LARP_PSO_FIRST_BIND_LOCK").ok().as_deref()))
+/// Which binds never overlap: `LARP_PSO_BIND_LOCK` (`first`, `same`, `all`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BindTurns {
+    /// None.
+    Off,
+    /// Those of one pipeline until its first has returned.
+    First,
+    /// Those of one pipeline, always.
+    Same,
+    /// All, whatever the pipeline.
+    All,
+}
+
+static ALL_BINDS_LOCK: Mutex<()> = Mutex::new(());
+
+fn bind_turns() -> BindTurns {
+    static TURNS: OnceLock<BindTurns> = OnceLock::new();
+    *TURNS.get_or_init(|| {
+        let turns = parse_bind_turns(
+            std::env::var("LARP_PSO_BIND_LOCK").ok().as_deref(),
+            std::env::var("LARP_PSO_FIRST_BIND_LOCK").ok().as_deref(),
+        );
+        tracing::info!(?turns, "pipeline binds that take turns");
+        turns
+    })
+}
+
+fn parse_bind_turns(turns: Option<&str>, first: Option<&str>) -> BindTurns {
+    match turns.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("first") => BindTurns::First,
+        Some("same") => BindTurns::Same,
+        Some("all") => BindTurns::All,
+        _ if parse_first_bind_lock(first) => BindTurns::First,
+        _ => BindTurns::Off,
+    }
+}
+
+/// The turn of a bind of the object at `key` that is not its first.
+fn turn(turns: BindTurns, key: usize) -> Option<std::sync::MutexGuard<'static, ()>> {
+    let lock = match turns {
+        BindTurns::Off | BindTurns::First => return None,
+        BindTurns::Same => &FIRST_BIND_LOCKS[first_bind_stripe(key)],
+        BindTurns::All => &ALL_BINDS_LOCK,
+    };
+    Some(lock.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Sets a pipeline of ours (made by `host::own_pipeline` where several
+/// threads record it), in its turn.
+///
+/// # Safety
+/// `list` is open and `pso` is a live pipeline of its device.
+pub(crate) unsafe fn set_own_pipeline(list: &ID3D12GraphicsCommandList, pso: &ID3D12PipelineState) {
+    let _turn = turn(bind_turns(), pso.as_raw() as usize);
+    // SAFETY: the caller's.
+    unsafe { list.SetPipelineState(pso) }
 }
 
 /// On unless the variable is `0`, `off`, `false` or `no`.
@@ -1011,8 +1068,12 @@ impl FirstBind {
     /// Runs `bind` for the object at `key`: under its stripe's lock until a
     /// first bind of it has returned, then without any lock.
     pub(crate) fn run<R>(&self, key: usize, bind: impl FnOnce() -> R) -> R {
+        let turns = bind_turns();
+        if let Some(_turn) = turn(turns, key) {
+            return bind();
+        }
         // Acquire: whatever the finished first bind did happens before ours.
-        if self.0.load(std::sync::atomic::Ordering::Acquire) || !first_bind_lock_enabled() {
+        if self.0.load(std::sync::atomic::Ordering::Acquire) || turns == BindTurns::Off {
             return bind();
         }
         self.run_locked(key, bind)
@@ -1910,8 +1971,9 @@ impl HostPipeline {
                     ShaderVisibility: visibility,
                 });
             }
-            places.extend(super::samplers::places(&host.device, &t.static_samplers));
-            for (n, s) in t.static_samplers.iter().enumerate() {
+            let own_samplers = super::samplers::asked(&t.static_samplers);
+            places.extend(super::samplers::places(&host.device, &own_samplers));
+            for (n, s) in own_samplers.iter().enumerate() {
                 samplers.push(D3D12_STATIC_SAMPLER_DESC {
                     Filter: D3D12_FILTER(s.filter as i32),
                     AddressU: D3D12_TEXTURE_ADDRESS_MODE(s.address[0] as i32),
@@ -2806,7 +2868,7 @@ fn root_signature(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn guard_shader(stage: &'static str, hash: &str) -> Arc<Shader> {
@@ -2824,7 +2886,7 @@ mod tests {
         })
     }
 
-    fn binding_stage(stores: bool) -> Stage {
+    pub(in crate::pipeline) fn binding_stage(stores: bool) -> Stage {
         use larp_shader::emit::{SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES, sites::SLOT_RTAS};
         let shader = guard_shader("pixel", "0000000000000000");
         let translated = Translated {
@@ -3102,6 +3164,20 @@ mod tests {
         for raw in [Some("0"), Some(" off\r"), Some("FALSE"), Some("No")] {
             assert!(!parse_first_bind_lock(raw), "{raw:?}");
         }
+    }
+
+    #[test]
+    fn bind_turns_follow_the_new_switch_before_the_old() {
+        assert_eq!(parse_bind_turns(None, None), BindTurns::First);
+        assert_eq!(parse_bind_turns(None, Some("0")), BindTurns::Off);
+        assert_eq!(parse_bind_turns(Some("first"), Some("0")), BindTurns::First);
+        assert_eq!(parse_bind_turns(Some(" Same\r"), None), BindTurns::Same);
+        assert_eq!(parse_bind_turns(Some("all"), Some("0")), BindTurns::All);
+        assert!(turn(BindTurns::First, 0x100).is_none());
+        let _all = turn(BindTurns::All, 0x100).unwrap();
+        assert!(ALL_BINDS_LOCK.try_lock().is_err());
+        // Another lock than the first binds', so one can wait inside the other.
+        let _same = turn(BindTurns::Same, 0x100).unwrap();
     }
 
     #[test]

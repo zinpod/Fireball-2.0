@@ -194,11 +194,11 @@ options! {
     }
     SMOOTHNESS("Smoothness and response") {
         "frame_generation" => row("Frame generation",
-            "Adds frames for smoother motion. Needs DLSS, FSR or XeSS upscaling. It adds input delay, so turn it on \
-             when the game already runs at 40 FPS or more."),
+            "Adds frames for smoother motion. Needs DLSS, FSR or XeSS upscaling. It adds input delay and GPU load, \
+             more at 3x and 4x, so turn it on when the game already runs at 40 FPS or more."),
         "frame_generator" => row("Frame generation type",
             "DLSS works on RTX 40 and 50. On RTX 20 and 30 it needs Unlock frame generation or DLSS INT8 in the \
-             launcher. FSR and XeSS give 2x on NVIDIA and AMD GPUs. XeSS applies after a restart.")
+             launcher. Fireball, FSR and XeSS give 2x on NVIDIA and AMD GPUs. XeSS applies after a restart.")
             .when(|v| v("frame_generation") > 0.0),
         "reflex" => row("NVIDIA Reflex",
             "Makes the game react faster to your input. Boost also keeps the GPU clock high, which uses more power."),
@@ -210,8 +210,18 @@ options! {
     }
     DETAIL("Detail") {
         "texture_detail" => row("Texture quality",
-            "Lower this first if you run out of VRAM. Each step down halves the resolution of streamed textures.")
+            "Lower this first if you run out of VRAM. Sharp nearby halves only distant textures. Half and Quarter lower \
+             all streamed textures.")
             .reverse(),
+        "texture_sharpness" => row("Texture sharpness",
+            "Sharp keeps fine texture detail when upscaling. Choose Soft if metal grating or fabric shimmers. Applies \
+             after a restart.")
+            .reverse(),
+        "anisotropic_filtering" => row("16x anisotropic filtering",
+            "Keeps roads, floors and walls sharp when seen at a low angle. Off uses the game's own, lower levels. Applies \
+             after a restart, which prepares some shaders again."),
+        "full_reflections" => row("Full-detail reflections",
+            "Reflections in water and glass look sharper. Costs some FPS. Applies after a restart."),
         "draw_scale" => row("Draw distance",
             "How far away objects and grass keep their detail. Below 100%, the game also hides more small objects.")
             .slider(),
@@ -453,6 +463,7 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         ("panel_position", "bottom-right") => "Bottom right",
         ("upscaler", "off") => "TAAU",
         ("upscaler_sharpening", "1") => "1.0",
+        ("texture_detail", "distance only") => "Sharp nearby",
         ("texture_detail", "1 level down") => "Half",
         ("texture_detail", "2 levels down") => "Quarter",
         ("decoration_resolution_shift" | "lens_flares_screen_res_div_exponent", shift) => match shift {
@@ -469,6 +480,7 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         (_, "dlss") => "DLSS",
         (_, "fsr") => "FSR",
         (_, "xess") => "XeSS",
+        (_, "fireball") => "Fireball",
         (_, "rcas") => "RCAS",
         (_, "cas") => "CAS",
         (_, "nis") => "NIS",
@@ -476,6 +488,8 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         (_, "on") => "On",
         (_, "boost") => "Boost",
         (_, "full") => "Full",
+        ("texture_sharpness", "sharp") => "Sharp",
+        ("texture_sharpness", "soft") => "Soft",
         (_, "native") => "Native",
         (_, "ultra quality") => "Ultra quality",
         (_, "quality") => "Quality",
@@ -589,7 +603,8 @@ mod tests {
             let def = definitions().find(|s| s.key == key).unwrap();
             order(def).into_iter().map(|i| choice(key, def.choices[i].text)).collect::<Vec<_>>()
         };
-        assert_eq!(steps("texture_detail"), ["Quarter", "Half", "Full"]);
+        assert_eq!(steps("texture_detail"), ["Quarter", "Half", "Sharp nearby", "Full"]);
+        assert_eq!(steps("texture_sharpness"), ["Off", "Soft", "Sharp"]);
         assert_eq!(steps("upscaler_mode"), [
             "Ultra performance", "Performance", "Balanced", "Quality", "Ultra quality", "Native",
         ]);

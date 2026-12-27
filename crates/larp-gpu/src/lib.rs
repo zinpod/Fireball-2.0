@@ -34,6 +34,7 @@ mod refill;
 mod sparse;
 pub mod cardmem;
 mod hostmem;
+mod hudless;
 mod poolheap;
 mod ownedslab;
 mod directslab;
@@ -55,6 +56,8 @@ mod rtproxy;
 /// Streamed mip levels on the card, under handles (in the title's memory's place).
 pub mod mips;
 mod detile_gpu;
+#[cfg(test)]
+mod testcard;
 mod bufobj;
 /// The title's freed view slots, held back from its pool while lists in flight can name them.
 pub mod slotfree;
@@ -126,6 +129,9 @@ pub mod rootsize;
 mod renderopt;
 mod rt;
 mod sampler;
+pub use sampler::{
+    aniso16_default, ask_aniso16, ask_texture_sharpness, parse_texture_sharpness, sampler_options, with_asked_samplers,
+};
 pub mod shader_cache;
 pub mod shader_replace;
 pub mod sharpen;

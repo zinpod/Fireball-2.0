@@ -500,7 +500,7 @@ fn make_pass() -> windows::core::Result<Pass> {
     // SAFETY: the blob's own bytes, and a live root signature.
     unsafe {
         let bytes = std::slice::from_raw_parts(code.GetBufferPointer().cast::<u8>(), code.GetBufferSize());
-        let pso = device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+        let pso = crate::host::own_pipeline(device, &D3D12_COMPUTE_PIPELINE_STATE_DESC {
             pRootSignature: std::mem::transmute_copy(&root),
             CS: D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() },
             ..Default::default()
@@ -576,7 +576,7 @@ pub(crate) fn indirect_commands(
     // arguments' host copy is kept by the caller, ours for the process).
     unsafe {
         l.SetComputeRootSignature(&p.root);
-        l.SetPipelineState(&p.pso);
+        crate::pipeline::host::set_own_pipeline(l, &p.pso);
         l.SetComputeRoot32BitConstants(0, CONSTANTS, constants.as_ptr().cast(), 0);
         l.SetComputeRootShaderResourceView(1, src_gpu);
         l.SetComputeRootShaderResourceView(2, count_gpu);

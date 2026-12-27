@@ -614,7 +614,7 @@ pub(super) fn record(
     unsafe {
         list.list.SetDescriptorHeaps(&[Some(heap.clone())]);
         list.list.SetComputeRootSignature(&made.root);
-        list.list.SetPipelineState(&made.pso);
+        crate::pipeline::host::set_own_pipeline(&list.list, &made.pso);
         list.list.SetComputeRoot32BitConstants(0, CONSTANTS, words.as_ptr().cast(), 0);
         list.list.SetComputeRootDescriptorTable(1, table);
         list.list.Dispatch(render[0].div_ceil(GROUP), render[1].div_ceil(GROUP), 1);

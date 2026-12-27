@@ -115,6 +115,8 @@ fn measure(hw: &Hardware, config: &Config, values: &Values) -> ConfigFit {
     let fsr_fg = value("frame_generator") == "fsr" || (!nvidia && value("frame_generator") == "default");
     let fg = match value("frame_generation") {
         "off" | "default" => 0,
+        // Our own generator keeps the last picture and four textures of the render size at most.
+        _ if value("frame_generator") == "fireball" => (fsr_frame_generation_cost(output) * 6).div_ceil(17),
         _ if fsr_fg => fsr_frame_generation_cost(output),
         "2x" => 45,
         "3x" => 60,

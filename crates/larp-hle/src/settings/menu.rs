@@ -9,6 +9,8 @@ mod input;
 mod mouse;
 pub(crate) mod pointer;
 mod view;
+#[cfg(test)]
+pub(super) use view::usual_hints;
 
 #[cfg(test)]
 mod tests;

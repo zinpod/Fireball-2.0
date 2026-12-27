@@ -3,7 +3,7 @@ use super::{Control, Row, Setting, SettingsView, Target, SIZE};
 use crate::text::{baseline, fit, measure, Face, TextStyle};
 use crate::widgets::{self, ButtonLook, Icon, Stepper};
 use crate::theme::RED;
-use crate::{Canvas, Picture, Point, Rect, Rgb, Size, Theme};
+use crate::{Canvas, KeyHint, Picture, Point, Rect, Rgb, Size, Theme};
 
 pub(super) fn panel(view: &SettingsView, theme: &Theme, scale: f32, opacity: u32) -> Picture {
     let mut canvas = Canvas::panel(SIZE, scale, theme.bg, opacity);
@@ -268,10 +268,10 @@ fn info(c: &mut Canvas, t: &Theme, view: &SettingsView) {
     }
     y = layout.facts_y + NOTE_HEIGHT / 2.0;
     for (label, value) in view.info.facts.iter().take(layout.fact_count) {
-        let label = fit(label, BODY, INNER / 2.0);
+        let label = fit(label, BODY, FACT_LABEL);
         let width = text(c, x, y, &label, BODY, t.muted);
-        let style = TextStyle::new(Face::SemiBold, BODY.size);
-        let value = fit(value, style, INNER - width - 14.0);
+        let style = FACT_VALUE;
+        let value = fit(value, style, fact_value_room(width));
         text(c, x + INNER - measure(&value, style), y, &value, style, t.fg);
         y += FACT_HEIGHT;
     }
@@ -280,9 +280,44 @@ fn info(c: &mut Canvas, t: &Theme, view: &SettingsView) {
     }
 }
 
+const FACT_LABEL: f32 = INNER / 2.0;
+const FACT_VALUE: TextStyle = TextStyle::new(Face::SemiBold, BODY.size);
+const STATUS: TextStyle = TextStyle::new(Face::SemiBold, 14.0);
+
+fn fact_value_room(label: f32) -> f32 {
+    INNER - label - 14.0
+}
+
+/// Whether a fact of [`super::Info`] shows with nothing cut off.
+pub fn fact_fits(label: &str, value: &str) -> bool {
+    let label = measure(label, BODY);
+    label <= FACT_LABEL && measure(value, FACT_VALUE) <= fact_value_room(label)
+}
+
+/// Where the key hints begin that fit the footer.
+fn hints_start(hints: &[KeyHint]) -> f32 {
+    let mut x = FOOT.right() - EDGE;
+    for hint in hints.iter().rev() {
+        let start = x - widgets::key_hint_width(hint);
+        if start < LABEL_X {
+            break;
+        }
+        x = start - 15.0;
+    }
+    x
+}
+
+fn status_room(hints: &[KeyHint]) -> f32 {
+    (hints_start(hints) - LABEL_X - 7.0).max(0.0)
+}
+
+/// Whether a [`super::Status`] shows beside `hints` with nothing cut off.
+pub fn status_fits(status: &str, hints: &[KeyHint]) -> bool {
+    measure(status, STATUS) <= status_room(hints)
+}
+
 fn footer(c: &mut Canvas, t: &Theme, view: &SettingsView) {
     c.fill(rule(FOOT.x + 1.0, FOOT.y, FOOT.right()), t.card_line());
-    let style = TextStyle::new(Face::SemiBold, 14.0);
     let y = FOOT.center().y;
     let left = LABEL_X;
     let mut x = FOOT.right() - EDGE;
@@ -295,7 +330,7 @@ fn footer(c: &mut Canvas, t: &Theme, view: &SettingsView) {
         x = start - 15.0;
     }
     if let Some(status) = &view.status {
-        let s = fit(&status.text, style, (x - left - 7.0).max(0.0));
-        text(c, left, y, &s, style, if status.problem { t.danger } else { t.fg });
+        let s = fit(&status.text, STATUS, status_room(&view.hints));
+        text(c, left, y, &s, STATUS, if status.problem { t.danger } else { t.fg });
     }
 }

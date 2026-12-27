@@ -45,6 +45,15 @@ fn miss_left_out(keep: Option<bool>, rays_found: bool, estimated: impl FnOnce() 
     }
 }
 
+/// The picture's depth for reflection rays with an image of size `rays`; `find` gives the first
+/// depth whose size fits. Twice that size each way (a pixel off for odd sizes) where the rays
+/// are traced on half the grid; the same where on all of it (Ultra, or the option
+/// `full_reflections`). Twice first: beside half the grid a depth of the rays' own size may be
+/// bound too, and is not the picture's.
+fn depth_for_rays<T>(rays: [u64; 2], find: impl Fn(&dyn Fn([u64; 2]) -> bool) -> Option<T>) -> Option<T> {
+    find(&|depth| depth.iter().zip(rays).all(|(&d, r)| d.abs_diff(r * 2) <= 1)).or_else(|| find(&|depth| depth == rays))
+}
+
 /// `LARP_RAYMISS_ESTIMATED=1` (off by default): the miss program runs with ray tracing off
 /// too, while the reflection stand-in follows it.
 fn miss_estimated_asked() -> bool {
@@ -270,27 +279,24 @@ impl State {
                 let size = image.as_ref().map(|(d, _)| (d.Width, d.Height));
                 scan(ResourceType::Srv, &|d| depth_like(d) && size == Some((d.Width, d.Height)))
             }),
-            Role::Miss => {
-                // The picture's depth: twice the rays' image each way.
-                let twice = |d: &D3D12_RESOURCE_DESC| {
-                    image.as_ref().is_some_and(|(i, _)| {
-                        d.Width.abs_diff(i.Width * 2) <= 1 && u64::from(d.Height).abs_diff(u64::from(i.Height) * 2) <= 1
-                    })
+            Role::Miss => image.as_ref().and_then(|(rays, _)| {
+                use windows::Win32::Graphics::Dxgi::Common::{
+                    DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS,
                 };
-                usual_depth(MISS_DEPTH).filter(|(d, _)| twice(d)).or_else(|| {
-                    use windows::Win32::Graphics::Dxgi::Common::{
-                        DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS,
-                    };
-                    scan(ResourceType::Srv, &|d| {
-                        depth_like(d)
-                            && matches!(
-                                d.Format,
-                                DXGI_FORMAT_R32_TYPELESS | DXGI_FORMAT_D32_FLOAT | DXGI_FORMAT_R32G8X24_TYPELESS | DXGI_FORMAT_D32_FLOAT_S8X24_UINT
-                            )
-                            && twice(d)
+                depth_for_rays([rays.Width, rays.Height.into()], |size_fits| {
+                    let fits = |d: &D3D12_RESOURCE_DESC| size_fits([d.Width, d.Height.into()]);
+                    usual_depth(MISS_DEPTH).filter(|(d, _)| fits(d)).or_else(|| {
+                        scan(ResourceType::Srv, &|d| {
+                            depth_like(d)
+                                && matches!(
+                                    d.Format,
+                                    DXGI_FORMAT_R32_TYPELESS | DXGI_FORMAT_D32_FLOAT | DXGI_FORMAT_R32G8X24_TYPELESS | DXGI_FORMAT_D32_FLOAT_S8X24_UINT
+                                )
+                                && fits(d)
+                        })
                     })
                 })
-            }
+            }),
             Role::Radiance | Role::Air | Role::Alpha => image,
         };
         // The rays' image alone, for a miss program whose tables hold no depth of the picture
@@ -322,7 +328,8 @@ impl State {
         // (R32_UINT holding R9G9B9E5; R11G11B10_FLOAT.)
         let format = if role == Role::Resolve { 42 } else { R11G11B10_FLOAT };
         let volume = of.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-        // The miss program's image is of half the picture's size, its depth (32-bit) of the whole.
+        // The miss program's image is of half the picture's size or, with full-detail reflections,
+        // of the whole; its depth (32-bit) is of the whole.
         let sizes = match role {
             Role::Miss => {
                 use windows::Win32::Graphics::Dxgi::Common::{
@@ -512,7 +519,25 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::miss_left_out;
+    use super::{depth_for_rays, miss_left_out};
+
+    #[test]
+    fn the_pictures_depth_is_found_for_rays_of_half_the_grid_and_of_all_of_it() {
+        let found = |bound: &[[u64; 2]], rays| depth_for_rays(rays, |fits| bound.iter().copied().find(|&d| fits(d)));
+        let (half, whole) = ([640, 360], [1280, 720]);
+        assert_eq!(found(&[whole], half), Some(whole));
+        assert_eq!(found(&[whole], whole), Some(whole));
+        // Both bound: the picture's, in either order.
+        assert_eq!(found(&[half, whole], half), Some(whole));
+        assert_eq!(found(&[whole, half], half), Some(whole));
+        assert_eq!(found(&[half, whole], whole), Some(whole));
+        // Odd sizes, rounded either way.
+        for rays in [[640, 360], [641, 361]] {
+            assert_eq!(found(&[[1281, 721]], rays), Some([1281, 721]), "{rays:?}");
+        }
+        // The 1x1 stand-in of the title's first minutes, a cascade, one side alone.
+        assert_eq!(found(&[[1, 1], [2048, 2048], [1280, 360], [640, 720]], half), None);
+    }
 
     #[test]
     fn an_explicit_keep_decides_and_the_estimate_is_not_asked() {

@@ -92,6 +92,16 @@ const CAP_SHARE: f32 = 0.95;
 const CAP_IMPAIRED: f32 = 0.90;
 /// Frames a second under which frames without a cap suffer.
 pub const UNCAPPED_IMPAIRED: f32 = 45.0;
+
+/// The game's own frame rate from which frame generation is advised, as its
+/// row in F10 says: each generated frame takes time from a busy GPU.
+const GENERATE_FROM: f32 = 40.0;
+
+/// Under this with frame generation on, less of it is advised. It lies below
+/// [`GENERATE_FROM`] by more than up to 3x costs (3x took a 1080p RTX 3060
+/// from 33 FPS to 27), so following the first advice up to 3x should not
+/// bring this one. 4x can.
+const GENERATE_LESS_UNDER: f32 = 30.0;
 /// The highest cap F10's `Frame rate limit` offers (`larp_game` settings'
 /// `frame_rate` choices): at it, raising the cap is no advice.
 pub const HIGHEST_CAP: u32 = 120;
@@ -264,6 +274,8 @@ pub enum GpuFix {
     NeuralRendering,
     /// Frame generation is off: it multiplies what is shown.
     FrameGeneration,
+    /// Frame generation is on and the game's own frame rate is low.
+    LessFrameGeneration,
     EnableUpscaling,
     UpscalingMode,
 }
@@ -312,7 +324,8 @@ pub enum Diagnosis {
     CompilingShaders { left: u64 },
     FrameCap { cap: u32 },
     GpuBound { busy: f32, fix: GpuFix },
-    CpuBound { busy: f32, frame_generation: bool, upscaling: bool },
+    /// `slow`: under [`GENERATE_FROM`], too slow to advise frame generation.
+    CpuBound { busy: f32, frame_generation: bool, upscaling: bool, slow: bool },
 }
 
 /// Classifies `s`: the card's memory, then the PC's, then pending pipelines,
@@ -338,19 +351,26 @@ pub fn diagnose(s: &AdvisorSample) -> Diagnosis {
     let Some(busy) = s.gpu_busy.filter(|b| b.is_finite()) else {
         return Diagnosis::Measuring;
     };
+    let slow = s.fps.is_some_and(|fps| fps < GENERATE_FROM);
     if busy >= GPU_BOUND_BUSY {
         let fix = if !s.upscaling {
             GpuFix::EnableUpscaling
         } else if s.neural_rendering {
             GpuFix::NeuralRendering
-        } else if !s.frame_generation {
-            GpuFix::FrameGeneration
-        } else {
+        } else if s.frame_generation {
+            if s.fps.is_some_and(|fps| fps < GENERATE_LESS_UNDER) {
+                GpuFix::LessFrameGeneration
+            } else {
+                GpuFix::UpscalingMode
+            }
+        } else if slow {
             GpuFix::UpscalingMode
+        } else {
+            GpuFix::FrameGeneration
         };
         Diagnosis::GpuBound { busy, fix }
     } else {
-        Diagnosis::CpuBound { busy, frame_generation: s.frame_generation, upscaling: s.upscaling }
+        Diagnosis::CpuBound { busy, frame_generation: s.frame_generation, upscaling: s.upscaling, slow }
     }
 }
 
@@ -598,13 +618,14 @@ impl Diagnosis {
                 let tip = match fix {
                     GpuFix::NeuralRendering => "Turn off Neural Rendering or lower the upscaling mode",
                     GpuFix::FrameGeneration => "Turn on frame generation or lower the upscaling mode",
+                    GpuFix::LessFrameGeneration => "Lower the upscaling mode or frame generation",
                     GpuFix::EnableUpscaling => "Turn on upscaling",
                     GpuFix::UpscalingMode => "Lower the upscaling mode",
                 };
                 ("GPU is the limit".into(), Some(format!("{busy:.0}% busy")), tip)
             }
-            Self::CpuBound { busy, frame_generation, upscaling } => {
-                let tip = if frame_generation {
+            Self::CpuBound { busy, frame_generation, upscaling, slow } => {
+                let tip = if frame_generation || slow {
                     "Close background apps. Lower graphics won't help"
                 } else if !upscaling {
                     "Turn on upscaling, then frame generation"
@@ -1262,7 +1283,7 @@ mod tests {
         let cpu = AdvisorSample { gpu_busy: Some(54.0), frame_generation: false, ..s };
         assert_eq!(
             diagnose(&cpu),
-            Diagnosis::CpuBound { busy: 54.0, frame_generation: false, upscaling: true }
+            Diagnosis::CpuBound { busy: 54.0, frame_generation: false, upscaling: true, slow: false }
         );
         assert!(diagnose(&cpu).limiter().unwrap().tip.unwrap().contains("Turn on frame generation"));
         let cpu_fg = AdvisorSample { gpu_busy: Some(54.0), ..s };
@@ -1292,6 +1313,37 @@ mod tests {
         assert_eq!(diagnose(&unknown), Diagnosis::Measuring);
         let nan = AdvisorSample { gpu_busy: Some(f32::NAN), ..s };
         assert_eq!(diagnose(&nan), Diagnosis::Measuring);
+    }
+
+    #[test]
+    fn frame_generation_is_advised_only_from_a_fair_frame_rate() {
+        let fix = |frame_generation, fps| match diagnose(&AdvisorSample { frame_generation, fps, ..healthy() }) {
+            Diagnosis::GpuBound { fix, .. } => fix,
+            other => panic!("{other:?}"),
+        };
+        for (fps, off, on) in [
+            (None, GpuFix::FrameGeneration, GpuFix::UpscalingMode),
+            (Some(40.0), GpuFix::FrameGeneration, GpuFix::UpscalingMode),
+            (Some(39.9), GpuFix::UpscalingMode, GpuFix::UpscalingMode),
+            (Some(30.0), GpuFix::UpscalingMode, GpuFix::UpscalingMode),
+            (Some(29.9), GpuFix::UpscalingMode, GpuFix::LessFrameGeneration),
+        ] {
+            assert_eq!((fix(false, fps), fix(true, fps)), (off, on), "{fps:?}");
+        }
+        // The same limit holds where the processor is the limit.
+        for upscaling in [true, false] {
+            for (fps, advised) in [(None, true), (Some(40.0), true), (Some(39.9), false), (Some(25.0), false)] {
+                let s = AdvisorSample { gpu_busy: Some(54.0), frame_generation: false, upscaling, fps, ..healthy() };
+                let tip = diagnose(&s).limiter().unwrap().tip.unwrap();
+                assert_eq!(tip.contains("frame generation"), advised, "{fps:?}: {tip}");
+            }
+        }
+        // Neural Rendering and missing upscaling still come first.
+        let slow = AdvisorSample { fps: Some(20.0), ..healthy() };
+        let nr = AdvisorSample { neural_rendering: true, ..slow };
+        assert!(matches!(diagnose(&nr), Diagnosis::GpuBound { fix: GpuFix::NeuralRendering, .. }));
+        let plain = AdvisorSample { upscaling: false, ..slow };
+        assert!(matches!(diagnose(&plain), Diagnosis::GpuBound { fix: GpuFix::EnableUpscaling, .. }));
     }
 
     #[test]
@@ -1746,6 +1798,7 @@ mod tests {
             s,
             AdvisorSample { neural_rendering: true, ..s },
             AdvisorSample { frame_generation: false, ..s },
+            AdvisorSample { fps: Some(25.0), ..s },
             AdvisorSample { upscaling: false, ..s },
             AdvisorSample { gpu_busy: Some(54.0), ..s },
             AdvisorSample { gpu_busy: Some(54.0), frame_generation: false, ..s },

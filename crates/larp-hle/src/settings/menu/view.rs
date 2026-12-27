@@ -2,9 +2,14 @@
 
 use super::*;
 use catalog::Kind;
-use change::{Steps, default_value, effective};
+use change::{Steps, default_value, effective, waits_for_start};
 use larp_game::settings::{Target as OptionTarget, When};
 use larp_overlay::{KeyHint, settings::{Control, Info, Row, Setting, Tag}};
+
+#[cfg(test)]
+pub(in crate::settings) fn usual_hints() -> Vec<KeyHint> {
+    hints(false)
+}
 
 pub(super) fn refresh(s: &mut State, now: Instant, mut dirty: bool) {
     let generation = overlay::advisor::generation();
@@ -131,6 +136,9 @@ fn value(opt: &Opt, number: Option<f64>) -> String {
     if opt.def.target == OptionTarget::PanelScale {
         return format!("{:.0}%", v * 100.0);
     }
+    if opt.def.key == "hdr_peak_brightness" {
+        return format!("{v:.0} nits");
+    }
     opt.number(v).replace('x', "×")
 }
 
@@ -169,7 +177,7 @@ fn setting(s: &State, item: Item) -> Setting {
                 Some(Tag { text, warn: true })
             } else if opt.env.is_some() && !def.at_launch() {
                 Some("Environment".into())
-            } else if matches!(opt.when(s.live), When::Start(_)) && saved != opt.running {
+            } else if waits_for_start(s, opt, saved) {
                 Some("Next start".into())
             } else {
                 None
@@ -223,7 +231,7 @@ fn info(s: &State, item: Item) -> Info {
                 return Info { title: words.label.into(), about: words.about.into(), ..Info::default() };
             }
             if opt.env.is_some() && let Some(var) = opt.def.env {
-                let facts = framegen::facts(s, key);
+                let facts = [framegen::facts(s, key), crate::settings::own_facts(opt)].concat();
                 return Info { notice: report.notice, facts, ..fixed_info(words.label, words.about, var) };
             }
             let applies = match opt.when(s.live) {
@@ -231,7 +239,7 @@ fn info(s: &State, item: Item) -> Info {
                 When::Reset => "Now, the picture resets once",
                 When::Start(_) => "Next start",
             };
-            facts = framegen::facts(s, key);
+            facts = [framegen::facts(s, key), crate::settings::own_facts(opt)].concat();
             let default = if key == framegen::GENERATOR {
                 framegen::auto_label(&s.menu.frame_gen)
             } else {
@@ -273,11 +281,11 @@ fn status(s: &State, item: Item) -> Option<Status> {
             if framegen::report(s, key).blocked && s.menu.frame_gen.running.is_none() {
                 return Some(Status { text: "Frame generation is not running.".into(), problem: true });
             }
-            if matches!(opt.when(s.live), When::Start(_)) && opt.running != opt.wanted {
+            if waits_for_start(s, opt, opt.wanted) {
                 let running = opt.running.map(|i| opt.def.choices[i].value).or_else(|| default_value(s, opt));
                 format!("This run: {}", value(opt, running))
             } else {
-                crate::settings::ours_status(opt.def)
+                crate::settings::ours_status(opt)
             }
         }
     };

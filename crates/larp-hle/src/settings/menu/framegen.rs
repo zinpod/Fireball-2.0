@@ -99,7 +99,7 @@ fn in_session(live: &Live, c: Choice) -> Option<Backend> {
 fn generator(live: &Live, c: Choice) -> Report {
     let Some(backend) = c.saved else {
         if live.xess_presents() && c.run.is_some() {
-            let text = "XeSS stays on until you restart the game. Auto then picks DLSS or FSR.";
+            let text = "XeSS stays on until you restart the game. Auto then picks the best one here.";
             return Report::blocked("Restart required", "After a restart", text.into());
         }
         return if live.auto.is_none() { none(live) } else { loaded(live, c) };
@@ -152,7 +152,7 @@ fn limit(live: &Live, c: Choice) -> Report {
         return Report::default();
     }
     let why = match (backend, live.dlss_stack) {
-        (Backend::Fsr, _) => format!("FSR supports up to {most}x."),
+        (Backend::Fsr | Backend::Fireball, _) => format!("{} supports up to {most}x.", backend.name()),
         (Backend::Xess, _) => format!("XeSS supports up to {most}x on this GPU."),
         (Backend::Dlss, DlssStack::Native) if most == 2 => {
             "On RTX 40, 3x and 4x need Unlock frame generation in the launcher and a restart.".into()
@@ -224,7 +224,8 @@ mod tests {
     const FOUR: Cap = Cap { most: 4, known: true };
 
     fn session(dlss: Result<Cap, Blocked>, fsr: Result<Cap, Blocked>, xess: Result<Cap, Blocked>) -> Live {
-        let generators = [dlss, fsr, xess];
+        // Ours is there wherever FSR's runtime could be: these are the cases without it.
+        let generators = [dlss, fsr, xess, Err(Blocked::Stopped)];
         let auto = [Backend::Xess, Backend::Dlss, Backend::Fsr].into_iter()
             .find(|&b| generators[b as usize].is_ok());
         Live { generators, auto, upscaling: true, ..Live::default() }

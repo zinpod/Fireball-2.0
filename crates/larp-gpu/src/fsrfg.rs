@@ -37,6 +37,22 @@ use windows::core::Interface;
 
 use crate::ffx::{self, Header, OK, Resource};
 
+mod own;
+pub(crate) mod prior;
+
+/// The name of our own generator ([`own`]), where a version of the runtime's would stand.
+pub(crate) const OWN: &str = "Fireball";
+
+/// `LARP_FG_OWN`, over the setting: 1, [`own`] generates in place of the runtime; 0, it never does.
+pub(crate) fn own_forced() -> Option<bool> {
+    static FORCED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *FORCED.get_or_init(|| match std::env::var("LARP_FG_OWN").ok()?.trim() {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    })
+}
+
 /// `FfxApiCreateContextFramegenerationFlags`.
 const MOTION_VECTORS_AT_OUTPUT: u32 = 1 << 1;
 const MOTION_VECTORS_JITTERED: u32 = 1 << 2;
@@ -254,8 +270,9 @@ fn dims(texture: &ID3D12Resource) -> [u32; 2] {
     [u32::try_from(desc.Width).unwrap_or(u32::MAX), desc.Height]
 }
 
-/// A frame generation context of the runtime's.
+/// A frame generation context: the runtime's, or our own generator's.
 pub(crate) struct Context {
+    /// Null for our own generator.
     handle: ffx::Context,
     /// The pictures' size and the largest inputs it was made for.
     size: [u32; 2],
@@ -266,6 +283,20 @@ pub(crate) struct Context {
     pub(crate) provider: String,
     /// The card memory it took, in bytes (0: not said).
     pub(crate) memory: u64,
+    /// Its creation flags.
+    flags: u32,
+    /// The depth it is given; `None` where the pass could not be made, or where the runtime's
+    /// newer generator, which learned from depth as it is, runs.
+    prior: Option<prior::Prior>,
+    /// Our own generator, which generates in place of the runtime.
+    own: Option<own::Own>,
+}
+
+/// Contexts are made on a thread of their own while an old one can be let go
+/// on the presenting one: the runtime is asked for one of the two at a time.
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 // SAFETY: the runtime's handle, used under [`crate::dlssfg`]'s lock.
@@ -275,6 +306,9 @@ unsafe impl Sync for Context {}
 
 impl Drop for Context {
     fn drop(&mut self) {
+        if self.handle.is_null() {
+            return;
+        }
         let Some(api) = ffx::api() else { return };
         // A context whose call faulted is left as it is: its state is unknown.
         if ffx::FAULT.load(Relaxed) {
@@ -284,6 +318,7 @@ impl Drop for Context {
         // feature, `crate::dlssfg`). The SDK's shutdown configures the
         // context off first to flush its replacement swap chain's work,
         // which there is none of here.
+        let _one = one_at_a_time();
         // SAFETY: a context the runtime made.
         let result = unsafe { (api.destroy)(&mut self.handle, std::ptr::null()) };
         if result != OK {
@@ -303,6 +338,8 @@ pub(crate) struct Frame<'a> {
     /// The title's picture, in the same state; and the generated one's
     /// texture, in the state of unordered access. Each is left as it was.
     pub picture: &'a ID3D12Resource,
+    /// The picture before the title drew its interface into it (`crate::hudless`), in the same state.
+    pub hudless: Option<&'a ID3D12Resource>,
     pub output: &'a ID3D12Resource,
     pub size: [u32; 2],
     pub format: DXGI_FORMAT,
@@ -316,6 +353,8 @@ pub(crate) struct Frame<'a> {
     pub fov: f32,
     pub frame_ms: f32,
     pub reset: bool,
+    /// Give the runtime the depth of the frame before ([`prior`]).
+    pub prior_depth: bool,
     /// The camera in the world: its position and its unit axes.
     pub position: [f32; 3],
     pub up: [f32; 3],
@@ -324,6 +363,27 @@ pub(crate) struct Frame<'a> {
 }
 
 impl Context {
+    /// One of our own generator, for the same pictures and inputs; it needs no runtime.
+    pub(crate) fn own(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2], flags: u32) -> Result<Context, String> {
+        // Any format will do that the pictures themselves have.
+        if let Some(why) = unfit_context(size, render, 1) {
+            return Err(format!("the generator is not made: {why}"));
+        }
+        let host = crate::host::host().ok_or("no host device")?;
+        let own = own::Own::new(&host.device, size, format, render).map_err(|e| format!("our own generator could not be made: {e}"))?;
+        Ok(Context {
+            handle: std::ptr::null_mut(),
+            size,
+            max_render: render,
+            next: AtomicU64::new(0),
+            provider: OWN.to_owned(),
+            memory: own.memory,
+            flags,
+            prior: None,
+            own: Some(own),
+        })
+    }
+
     /// A context for pictures of `size` and `format`, from inputs of
     /// `render` at most, with creation `flags` ([`flags`]).
     pub(crate) fn make(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2], flags: u32) -> Result<Context, String> {
@@ -348,6 +408,7 @@ impl Context {
             format: ffx::surface_format(format),
         };
         let mut handle: ffx::Context = std::ptr::null_mut();
+        let _one = one_at_a_time();
         // SAFETY: a chain of descriptions that live until the call returns;
         // no allocation callbacks.
         let result = unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) };
@@ -359,19 +420,17 @@ impl Context {
         let mut query = MemoryQuery { header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE), usage: &mut usage };
         // SAFETY: a context the runtime made; it writes the usage.
         let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK { usage.total } else { 0 };
-        Ok(Context { handle, size, max_render: render, next: AtomicU64::new(0), provider, memory })
+        let prior = provider.starts_with('3').then(|| crate::host::host()).flatten().and_then(|host| {
+            prior::Prior::new(&host.device, render)
+                .inspect_err(|e| tracing::warn!(error = %e, "FSR frame generation: no pass for the depth of the frame before; moving cars may trail"))
+                .ok()
+        });
+        Ok(Context { handle, size, max_render: render, next: AtomicU64::new(0), provider, memory, flags, prior, own: None })
     }
 
     /// Records the generation of the frame before `f`'s picture on `list`;
     /// Err: the call that failed and its code.
     pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<(), String> {
-        let api = ffx::api().ok_or("no FidelityFX runtime")?;
-        if ffx::FAULT.load(Relaxed) {
-            return Err("a FidelityFX call faulted earlier in this run".to_owned());
-        }
-        if ffx::device_removed() {
-            return Err("the host device is removed".to_owned());
-        }
         let unfit = unfit_frame(
             self.size,
             self.max_render,
@@ -385,6 +444,22 @@ impl Context {
         if let Some(why) = unfit {
             return Err(format!("the frame is not given to the context: {why}"));
         }
+        if let Some(own) = &self.own {
+            return own.record(list, f, self.flags);
+        }
+        let api = ffx::api().ok_or("no FidelityFX runtime")?;
+        if ffx::FAULT.load(Relaxed) {
+            return Err("a FidelityFX call faulted earlier in this run".to_owned());
+        }
+        if ffx::device_removed() {
+            return Err("the host device is removed".to_owned());
+        }
+        let depth = self
+            .prior
+            .as_ref()
+            .filter(|_| f.prior_depth)
+            .and_then(|p| p.record(list, f, self.flags & DEPTH_INVERTED != 0, self.flags & MOTION_VECTORS_AT_OUTPUT != 0))
+            .unwrap_or(f.depth);
         let frame = self.next.fetch_add(1, Relaxed);
         let rect = [0, 0, f.size[0] as i32, f.size[1] as i32];
         let mut handle = self.handle;
@@ -397,7 +472,7 @@ impl Context {
             generation_callback_context: std::ptr::null_mut(),
             enabled: true,
             allow_async: false,
-            hudless: Resource::NONE,
+            hudless: f.hudless.map_or(Resource::NONE, |t| ffx::resource(t, ffx::STATE_COMPUTE_READ)),
             flags: NO_SWAP_CHAIN,
             only_generated: false,
             rect,
@@ -424,7 +499,7 @@ impl Context {
             fov: f.fov,
             // As AMD's sample: the runtime's own unit.
             meters: 0.0,
-            depth: ffx::resource(f.depth, ffx::STATE_COMPUTE_READ),
+            depth: ffx::resource(depth, ffx::STATE_COMPUTE_READ),
             vectors: ffx::resource(f.vectors, ffx::STATE_COMPUTE_READ),
             position: f.position,
             up: f.up,
@@ -496,3 +571,6 @@ mod tests {
         assert!(unfit_frame(size, render, size, render, render, [1712, 720], size, size).is_some());
     }
 }
+
+#[cfg(all(test, windows))]
+mod lab;

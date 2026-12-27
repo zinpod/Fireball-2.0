@@ -30,6 +30,7 @@ pub mod dyn_lod;
 mod file;
 mod menu;
 mod panels;
+mod peak;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -102,7 +103,68 @@ fn queue_taa_for_switch(opts: &mut [Opt]) -> bool {
     false
 }
 
+/// The least HDR peak seen from the title's own menu, in nits (its settings.xml
+/// kept 300 as set by the player).
+const HDR_PEAK_LEAST: f64 = 300.0;
+
+/// The HDR peak to give the title where the player chose none here: its own,
+/// but no more than the display shows. Above that the display cuts each colour
+/// channel off by itself, which turns warm highlights yellow. `None`: the
+/// title's stays.
+fn hdr_peak_for(title: Option<f64>, display: Option<f32>) -> Option<f64> {
+    let most = f64::from(display.filter(|n| n.is_finite())?).round().max(HDR_PEAK_LEAST);
+    title.filter(|&t| t > most).map(|_| most)
+}
+
+/// The HDR peak in the title's last settings apply, in nits (0: none seen).
+static HDR_PEAK_GIVEN: AtomicU32 = AtomicU32::new(0);
+
+/// The most the display shows in nits, for [`hdr_peak_for`].
+fn display_peak() -> Option<f32> {
+    #[cfg(test)]
+    if let Some(peak) = tests::DISPLAY_PEAK.get() {
+        return Some(peak);
+    }
+    larp_gpu::hdr::display_info().map(|[_, max, _]| max)
+}
+
+/// The menu's facts on the HDR peak: what the title was `given` and what the
+/// display `reported`, each only where known.
+fn hdr_peak_facts(given: Option<f64>, reported: Option<f32>) -> Vec<(String, String)> {
+    let fact = |label: &str, peak: Option<f64>| peak.map(|n| (label.to_owned(), format!("{n:.0} nits")));
+    [fact("Game uses", given), fact("Display peak", reported.map(f64::from))].into_iter().flatten().collect()
+}
+
+/// The menu's line on the HDR peak, only where the title's own was lowered.
+fn hdr_peak_note(given: Option<f64>, chosen: Option<f64>, title: Option<f64>) -> String {
+    match (given, chosen, title) {
+        (Some(given), None, Some(title)) if title > given => format!("Lowered from {title:.0} nits."),
+        _ => String::new(),
+    }
+}
+
+fn hdr_peak_given() -> Option<f64> {
+    let given = HDR_PEAK_GIVEN.load(Ordering::Relaxed);
+    (given != 0).then_some(f64::from(given))
+}
+
+/// What the menu lists of an option beside when it applies and its default.
+fn own_facts(opt: &Opt) -> Vec<(String, String)> {
+    if opt.def.key != "hdr_peak_brightness" || !larp_gpu::hdr::hdr_active() {
+        return Vec::new();
+    }
+    hdr_peak_facts(hdr_peak_given(), larp_gpu::hdr::reported_peak())
+}
+
 impl Opt {
+    /// Our own default for a field the player left alone.
+    fn unasked(&self, title: Option<f64>) -> Option<f64> {
+        if self.def.key != "hdr_peak_brightness" || self.written().is_some() {
+            return None;
+        }
+        hdr_peak_for(title, display_peak())
+    }
+
     /// The number this run writes, if any.
     fn written(&self) -> Option<f64> {
         self.env
@@ -122,7 +184,7 @@ impl Opt {
             ));
             return Some(title.filter(|&v| v > 0.0).unwrap_or(1.0));
         }
-        value
+        value.or_else(|| self.unasked(title))
     }
 
     /// When a change takes effect in this run. One of the layer's own
@@ -197,6 +259,7 @@ struct State {
     live: bool,
     /// The title's first apply was seen.
     applied: bool,
+    peak: peak::Peak,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -212,6 +275,14 @@ static FIRST_PERSON_FOV: AtomicU8 = AtomicU8::new(0);
 pub fn first_person_fov() -> Option<f32> {
     let degrees = FIRST_PERSON_FOV.load(Ordering::Relaxed);
     (degrees != 0).then_some(f32::from(degrees))
+}
+
+/// Read once by `apps/larp`, before the title starts.
+static FULL_REFLECTIONS: AtomicBool = AtomicBool::new(false);
+
+/// Whether reflections are asked for at full detail at every quality level.
+pub fn full_reflections() -> bool {
+    FULL_REFLECTIONS.load(Ordering::Relaxed)
 }
 
 // The menu writes only the choice. The weather thread owns all game memory changes.
@@ -343,7 +414,13 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "2" if s.target == Target::TextureDetail => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
-        Target::RayReconstruction | Target::ScreenEffect(_) | Target::Hdr | Target::FramePacing => {
+        Target::TextureSharpness => larp_gpu::parse_texture_sharpness(&text).map(f64::from),
+        Target::RayReconstruction
+        | Target::ScreenEffect(_)
+        | Target::Hdr
+        | Target::FramePacing
+        | Target::AnisotropicFiltering
+        | Target::FullReflections => {
             match text.trim().to_ascii_lowercase().as_str() {
                 "0" | "off" | "false" | "no" => Some(0.0),
                 "1" | "on" | "true" | "yes" => Some(1.0),
@@ -425,7 +502,11 @@ fn ours(def: &Setting, value: Option<f64>) {
         Target::NeuralRendering => larp_gpu::dlss::nr::ask(value.map(|v| v != 0.0)),
         Target::NeuralRenderingScale => larp_gpu::dlss::nr::ask_scale(value),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
-        Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
+        Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0)),
+        // Read once, with the first sampler and with the device.
+        Target::TextureSharpness => larp_gpu::ask_texture_sharpness(value.unwrap_or(0.0) as u32),
+        Target::AnisotropicFiltering => larp_gpu::ask_aniso16(value.map(|v| v != 0.0)),
+        Target::FullReflections => FULL_REFLECTIONS.store(value == Some(1.0), Ordering::Relaxed),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
         // Read once, at the first translation; the aim vignette by `apps/larp` through
@@ -460,15 +541,14 @@ fn ours(def: &Setting, value: Option<f64>) {
 
 /// How one of the layer's own options stands, where it can say: a line
 /// for the menu, empty with nothing to say.
-fn ours_status(def: &Setting) -> String {
+fn ours_status(opt: &Opt) -> String {
+    let def = opt.def;
     if matches!(def.key, "hdr_peak_brightness" | "hdr_black_level" | "hdr_brightness" | "hdr_paper_white") {
         if !larp_gpu::hdr::hdr_active() {
             return "No effect while HDR10 is inactive.".into();
         }
-        if def.key == "hdr_peak_brightness"
-            && let Some([_, peak, _]) = larp_gpu::hdr::display_info()
-        {
-            return format!("HDR10 display peak used by the game is {peak:.0} nits.");
+        if def.key == "hdr_peak_brightness" {
+            return hdr_peak_note(hdr_peak_given(), opt.written(), opt.title);
         }
     }
     match def.target {
@@ -500,6 +580,9 @@ fn ours_status(def: &Setting) -> String {
         Target::FirstPerson
         | Target::FirstPersonFov
         | Target::FramePacing
+        | Target::TextureSharpness
+        | Target::AnisotropicFiltering
+        | Target::FullReflections
         | Target::ScreenEffect(_)
         | Target::DrawScale
         | Target::PanelScale
@@ -562,17 +645,18 @@ fn save_choice(
     Ok(())
 }
 
-/// Offline translation needs the same screen effects as gameplay before
-/// the first cache lookup. Do not create settings, initialize the F10 menu,
-/// or apply unrelated options when preparing shaders.
-pub fn prepare_screen_effects(path: &Path) {
+/// Offline preparation needs the options that change shaders or pipelines as
+/// gameplay has them, before the first cache lookup and before the device. Do
+/// not create settings, initialize the F10 menu, or apply unrelated options
+/// when preparing shaders.
+pub fn prepare_options(path: &Path) {
     let text = read_settings(path).unwrap_or_else(|e| {
-        tracing::warn!(error = ?e.kind(), "settings: could not read the screen effects for shader preparation, using defaults");
+        tracing::warn!(error = ?e.kind(), "settings: could not read the options for shader preparation, using defaults");
         None
     });
     let file = file::File::parse(text.as_deref().unwrap_or_default());
     for o in options(path, &file) {
-        if matches!(o.def.target, Target::ScreenEffect(_)) {
+        if matches!(o.def.target, Target::ScreenEffect(_) | Target::AnisotropicFiltering) {
             ours(o.def, o.written());
         }
     }
@@ -731,6 +815,7 @@ fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
         println!("resolution     the title's output size this run: {given}");
     }
     *state() = Some(State {
+        peak: peak::Peak::load(&path),
         path,
         file,
         opts,
@@ -922,6 +1007,9 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::TextureSharpness
+            | Target::AnisotropicFiltering
+            | Target::FullReflections
             | Target::FirstPerson
             | Target::FirstPersonFov
             | Target::ScreenEffect(_)
@@ -969,6 +1057,9 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::TextureSharpness
+            | Target::AnisotropicFiltering
+            | Target::FullReflections
             | Target::FirstPerson
             | Target::FirstPersonFov
             | Target::ScreenEffect(_)
@@ -1063,6 +1154,22 @@ pub unsafe fn applying(block: *mut u8) {
         } else {
             was
         };
+        // A peak the player set in the game's own menu is the title's new one;
+        // the one we put in for it is not, in this run or one before.
+        let mut was = was;
+        if o.def.key == "hdr_peak_brightness" {
+            let own = if world_seen() { None } else { s.peak.own(was) };
+            if let Some(own) = own {
+                was = own;
+                // SAFETY: as above, and writable (the caller).
+                unsafe { put(block, o.def.target, own) };
+            }
+            let ours = was == f64::from(HDR_PEAK_GIVEN.load(Ordering::Relaxed))
+                || o.block_value(protect, o.title) == Some(was);
+            if !first && (own.is_some() || !ours) {
+                o.title = Some(was);
+            }
+        }
         match o.block_value(protect, o.title.or(Some(was))) {
             None => {
                 if first
@@ -1096,6 +1203,14 @@ pub unsafe fn applying(block: *mut u8) {
     }
     if let Some(o) = s.opts.iter().find(|o| o.def.key == "frame_rate") {
         note_frame_cap(o.written().or(o.title));
+    }
+    if let Some(o) = s.opts.iter().find(|o| o.def.key == "hdr_peak_brightness") {
+        // SAFETY: the caller's block, with ours in it by now.
+        let peak = unsafe { get(block, o.def.target) }.unwrap_or(0.0);
+        if let Some(own) = o.title {
+            s.peak.put(own, peak, first);
+        }
+        HDR_PEAK_GIVEN.store(peak as u32, Ordering::Relaxed);
     }
     if let Some(scale) = draw_scale {
         // SAFETY: `block` is writable (`BLOCK_SIZE` bytes) per caller contract.
@@ -1323,6 +1438,8 @@ pub unsafe fn asking(manager: usize) {
     #[cfg(feature = "diagnostics")]
     count::asked();
     dyn_lod::frame();
+    // Here every frame: an apply can come first in a menu over the world.
+    world_seen();
     if HDR_STEP.load(Ordering::Acquire) != STEP_DONE {
         // SAFETY: the caller's.
         unsafe { hdr_step(manager) };
@@ -1632,6 +1749,17 @@ fn world_drawn() -> bool {
     larp_gpu::world_drawn_for().is_some_and(|t| t >= std::time::Duration::from_secs(2))
 }
 
+/// The title has drawn its world in this run. Unlike [`world_drawn`], its menus
+/// and loading do not end it.
+static WORLD_SEEN: AtomicBool = AtomicBool::new(false);
+
+fn world_seen() -> bool {
+    if !WORLD_SEEN.load(Ordering::Relaxed) && world_drawn() {
+        WORLD_SEEN.store(true, Ordering::Relaxed);
+    }
+    WORLD_SEEN.load(Ordering::Relaxed)
+}
+
 /// The calling thread, for the log.
 fn thread() -> String {
     // SAFETY: a plain query.
@@ -1641,6 +1769,46 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The peak of the display a test pretends to have.
+        pub(super) static DISPLAY_PEAK: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn the_menu_says_what_peak_the_game_got_and_what_the_display_reports() {
+        let facts = |given, reported| {
+            hdr_peak_facts(given, reported).into_iter().map(|(l, v)| format!("{l}: {v}")).collect::<Vec<_>>().join(", ")
+        };
+        assert_eq!(facts(Some(380.0), Some(379.6)), "Game uses: 380 nits, Display peak: 380 nits");
+        assert_eq!(facts(None, Some(1500.0)), "Display peak: 1500 nits");
+        assert_eq!(facts(None, None), "");
+        assert_eq!(hdr_peak_note(Some(380.0), None, Some(1000.0)), "Lowered from 1000 nits.");
+        // Its own, the player's, and before the title was given any.
+        for (given, chosen, title) in [
+            (Some(350.0), None, Some(350.0)),
+            (Some(2000.0), Some(2000.0), Some(1000.0)),
+            (Some(300.0), Some(300.0), Some(1000.0)),
+            (None, None, Some(1000.0)),
+        ] {
+            assert_eq!(hdr_peak_note(given, chosen, title), "");
+        }
+    }
+
+    #[test]
+    fn the_menu_has_room_for_the_hdr_peak() {
+        use larp_overlay::settings::{fact_fits, status_fits};
+        for (label, value) in hdr_peak_facts(Some(10000.0), Some(10000.0)) {
+            assert!(fact_fits(&label, &value), "{label}: {value}");
+        }
+        let hints = menu::usual_hints();
+        let note = hdr_peak_note(Some(9999.0), None, Some(10000.0));
+        assert!(status_fits(&note, &hints), "{note}");
+        // The line it had before did not.
+        let long = "The game uses a peak of 380 nits (lowered for your display). Your display reports 380 nits.";
+        assert!(!status_fits(long, &hints));
+        assert!(!fact_fits("Your display reports a peak of", "380 nits"));
+    }
 
     #[test]
     fn taa_off_survives_boot_and_live_upscaler_switches() {
@@ -1663,6 +1831,28 @@ mod tests {
             assert_eq!(opts[0].queued.take(), Some(saved));
         }
         assert_eq!(file.text(), "taa = 0\n");
+    }
+
+    #[test]
+    fn hdr_peak_goes_by_the_display_unless_chosen() {
+        // The title's 1000 on a 380 nit display, and on one of 600.
+        assert_eq!(hdr_peak_for(Some(1000.0), Some(380.0)), Some(380.0));
+        assert_eq!(hdr_peak_for(Some(1000.0), Some(250.0)), Some(300.0));
+        assert_eq!(hdr_peak_for(Some(1000.0), Some(603.4)), Some(603.0));
+        // A display that shows it all, or a lower value set in the game: left alone.
+        assert_eq!(hdr_peak_for(Some(1000.0), Some(1000.0)), None);
+        assert_eq!(hdr_peak_for(Some(1000.0), Some(1500.0)), None);
+        assert_eq!(hdr_peak_for(Some(500.0), Some(600.0)), None);
+        // No HDR, nothing read yet, or a display that says nonsense.
+        assert_eq!(hdr_peak_for(Some(1000.0), None), None);
+        assert_eq!(hdr_peak_for(None, Some(380.0)), None);
+        assert_eq!(hdr_peak_for(Some(1000.0), Some(f32::NAN)), None);
+
+        // The player's own choice in Fireball wins, above the display's too.
+        let mut opts = options(Path::new("settings.ini"), &file::File::parse("hdr_peak_brightness = 2000"));
+        opts.retain(|o| o.def.key == "hdr_peak_brightness");
+        assert_eq!(opts[0].unasked(Some(1000.0)), None);
+        assert_eq!(opts[0].block_value(false, Some(1000.0)), Some(2000.0));
     }
 
     #[test]
@@ -1853,6 +2043,99 @@ mod tests {
         assert_eq!(parse(def, "NIS"), Some(Some(2)));
         assert_eq!(parse(def, "2"), Some(Some(2)));
         assert_eq!(parse(def, "3"), None);
+    }
+
+    #[test]
+    fn sampler_options_have_the_defaults_and_words_of_the_layer() {
+        for (target, default, value) in
+            [(Target::TextureSharpness, "sharp", 0.0), (Target::AnisotropicFiltering, "on", 1.0)]
+        {
+            let def = SETTINGS.iter().find(|d| d.target == target).unwrap();
+            assert_eq!(parse(def, "default"), Some(None));
+            assert_eq!(def.target.layer_default(), Some(default));
+            // What `ours` gives for the default.
+            assert!(def.choices.iter().any(|c| c.text == default && c.value == value));
+            assert!(matches!(def.when, When::Start(_)));
+            for (n, choice) in def.choices.iter().enumerate() {
+                assert_eq!(parse(def, choice.text), Some(Some(n)));
+                if target == Target::TextureSharpness {
+                    assert_eq!(larp_gpu::parse_texture_sharpness(choice.text), Some(choice.value as u32));
+                }
+            }
+            assert!(file::default_text().contains(&format!("{} = default\n", def.key)));
+        }
+    }
+
+    #[test]
+    fn sampler_options_reach_the_first_sampler_and_stay_for_the_run() {
+        // They are fixed once per process: each case in a child of its own.
+        const CHILD: &str = "LARP_TEST_SAMPLER_OPTIONS";
+        const NAMES: [&str; 2] = ["LARP_SECONDARY_MIP_BIAS", "LARP_ANISO_16"];
+        let cases: [([Option<&str>; 2], &str, (u32, bool)); 6] = [
+            ([None, None], "", (0, true)),
+            ([None, None], "texture_sharpness = soft\nanisotropic_filtering = off\n", (1, false)),
+            ([None, None], "texture_sharpness = sharp\nanisotropic_filtering = on\n", (0, true)),
+            // The variables win, by the words of earlier versions too.
+            ([Some("1"), Some("1")], "texture_sharpness = off\nanisotropic_filtering = off\n", (0, true)),
+            ([Some("0"), Some("0")], "anisotropic_filtering = on\n", (2, false)),
+            // One that names nothing leaves the file's.
+            ([Some("blurry"), Some("16x")], "texture_sharpness = off\nanisotropic_filtering = off\n", (2, false)),
+        ];
+        let Ok(case) = std::env::var(CHILD) else {
+            for (n, (values, ..)) in cases.iter().enumerate() {
+                let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+                child.args(["--exact", std::thread::current().name().unwrap(), "--nocapture"]).env(CHILD, n.to_string());
+                for (name, value) in NAMES.iter().zip(values) {
+                    match value {
+                        Some(value) => child.env(name, value),
+                        None => child.env_remove(name),
+                    };
+                }
+                let output = child.output().unwrap();
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    output.status.success() && stdout.contains("1 passed;"),
+                    "{stdout}{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            return;
+        };
+        let (_, text, expected) = cases[case.parse::<usize>().unwrap()];
+        let path = std::env::temp_dir().join(format!("larp-samplers-{}.ini", std::process::id()));
+        std::fs::write(&path, format!("[picture]\n{text}")).unwrap();
+        load(path.clone());
+        assert_eq!(larp_gpu::sampler_options(), expected);
+        // Nothing changes until the next start.
+        let other = if expected.1 { "off" } else { "on" };
+        std::fs::write(&path, format!("[picture]\ntexture_sharpness = soft\nanisotropic_filtering = {other}\n")).unwrap();
+        load(path.clone());
+        assert_eq!(larp_gpu::sampler_options(), expected);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn offline_preparation_filters_as_the_game_will() {
+        // Fixed once per process, as above.
+        const CHILD: &str = "LARP_TEST_PREPARED_ANISO16";
+        let Ok(value) = std::env::var(CHILD) else {
+            for value in ["default", "on", "off"] {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                    .env(CHILD, value)
+                    .env_remove("LARP_ANISO_16")
+                    .output()
+                    .unwrap();
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(output.status.success() && stdout.contains("1 passed;"), "{value}: {stdout}");
+            }
+            return;
+        };
+        let path = std::env::temp_dir().join(format!("larp-prepared-{}.ini", std::process::id()));
+        std::fs::write(&path, format!("[picture]\nanisotropic_filtering = {value}\n")).unwrap();
+        prepare_options(&path);
+        assert_eq!(larp_gpu::sampler_options().1, value != "off");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -2235,6 +2518,7 @@ mod tests {
             manager: None,
             live: false,
             applied: false,
+            peak: Default::default(),
         });
         ours(def, Some(0.0));
 

@@ -311,7 +311,7 @@ impl Model {
         }
         // An imported DLSS preference resolves to Auto (FSR) at most 2x.
         let imported_dlss = !nvidia && s.frame_generator == "dlss";
-        let alternate = imported_dlss || matches!(s.frame_generator.as_str(), "fsr" | "xess");
+        let alternate = imported_dlss || matches!(s.frame_generator.as_str(), "fsr" | "xess" | "fireball");
         if enabled
             && let Some(i) = ["2x", "3x", "4x"]
                 .iter()

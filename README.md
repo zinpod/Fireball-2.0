@@ -50,7 +50,7 @@ If Windows says the Microsoft Edge WebView2 Runtime is missing, install the Ever
 3. Click **Prepare Shaders** and let it finish. This takes a while the first time; later starts are much faster. If it stops, click it again: finished shaders are kept.
 4. Press **Play**.
 
-**After updating to 0.9.2:** keep your shader cache. The first launch prepares the changed shaders once, so expect a short wait.
+**After updating to 0.9.4:** keep your shader cache. The first launch prepares the changed shaders once, so expect a short wait.
 
 ## The launcher
 
@@ -79,8 +79,8 @@ These are starting points. Use F9 to see whether your card or your CPU is the li
 | Card | Suggested settings |
 | --- | --- |
 | **NVIDIA RTX, like an RTX 3060** (8–12 GB) | DLSS Balanced or Quality. DLSS frame generation 2× if you get 40 fps or more without it. Reflex on. Medium textures on 8 GB. |
-| **AMD Radeon, like an 8 GB RX 7600** | FSR Balanced. FSR frame generation 2× at most, and off when video memory is nearly full (F9 shows it). Ray tracing low; off saves about 0.5 GB of video memory. Mirror quality low or medium. Medium textures. |
-| **GTX 1660-class** (no RTX) | Low-end mode **Auto** or **On** (Settings → Display). FSR Performance. Low textures. |
+| **AMD Radeon, like an 8 GB RX 7600** | FSR Balanced. Fireball frame generation 2×, and off when video memory is nearly full (F9 shows it). Ray tracing low; off saves about 0.5 GB of video memory. Mirror quality low or medium. Medium textures. |
+| **GTX 1660-class** (no RTX) | Low-end mode **Auto** or **On** (Settings → Display). FSR Performance. Fireball frame generation 2× if you like it smoother. Low textures. |
 
 **Frame generation:** it works best when the game already runs at 40 fps or more. Below that, use **2×** at most. Higher multipliers make trailing behind moving objects more visible.
 
@@ -91,7 +91,7 @@ These are starting points. Use F9 to see whether your card or your CPU is the li
 - **Stutter the first time you visit a place:** shaders are still being prepared. Run **Prepare Shaders** to the end from Home. Fireball also prepares the pipelines testers saw most often.
 - **Slower after a big graphics change, or video memory is full:** restart the game. On 8 GB cards, lower textures, ray tracing or Mirror quality.
 - **The game froze, or the screen went black (GPU hang):** update your graphics driver, close overlays and recording tools, lower settings, then send a report (below).
-- **Trails behind moving objects:** turn off Reflex Frame Warp, then try frame generation 2× or off.
+- **Trails behind moving objects:** turn off Reflex Frame Warp, then set the frame generation type to Fireball, or try frame generation 2× or off.
 - **An update doesn't show:** the launcher only offers releases from this repository's Releases page. Restart the launcher, or download the latest release by hand.
 
 ## Reporting a problem

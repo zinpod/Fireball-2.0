@@ -278,18 +278,29 @@ if ($SkipBuild) {
     Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs install --frozen-lockfile }
     Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs run build }
 
+    # The paths a program keeps of its sources (panics name them) would hold this PC's user
+    # name: the checkout, the crates' sources and the toolchain go by plain names.
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+    $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
+    $remap = @(
+        "--remap-path-prefix=$($env:USERPROFILE)=home"
+        "--remap-path-prefix=$($rustupHome.TrimEnd('\'))=rustup"
+        "--remap-path-prefix=$($cargoHome.TrimEnd('\'))=cargo"
+        "--remap-path-prefix=$($repo.TrimEnd('\'))=fireball"
+    )
+
     # fireball.exe: fat LTO and one codegen unit, as the published builds are.
-    $coreFlags = '-C target-cpu=x86-64-v3'
+    $coreFlags = @('-Ctarget-cpu=x86-64-v3') + $remap
     if ($PgoProfile) {
         $profile = (Resolve-Path -LiteralPath $PgoProfile).ProviderPath
         if ($profile -match '\s') { throw "The PGO profile path must not contain spaces: $profile" }
-        $coreFlags += " -Cprofile-use=$profile"
+        $coreFlags += "-Cprofile-use=$profile"
         Write-Host "PGO profile: $profile"
     }
     Invoke-Build $repo @{
         DXC = $dxc
-        RUSTFLAGS = $coreFlags
-        CARGO_ENCODED_RUSTFLAGS = $null
+        RUSTFLAGS = $null
+        CARGO_ENCODED_RUSTFLAGS = $coreFlags -join [char]0x1f
         CARGO_TARGET_DIR = $TargetDir
         CARGO_PROFILE_RELEASE_LTO = 'fat'
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
@@ -299,7 +310,7 @@ if ($SkipBuild) {
     # Embed the web UI built above.
     Invoke-Build (Join-Path $launcherDir 'src-tauri') @{
         RUSTFLAGS = $null
-        CARGO_ENCODED_RUSTFLAGS = $null
+        CARGO_ENCODED_RUSTFLAGS = $remap -join [char]0x1f
         CARGO_TARGET_DIR = $launcherTargetDir
         VODKA_BUILD_ID = $buildId
     } { cargo build --release --locked }

@@ -114,7 +114,7 @@ test('localized Auto selection follows profile changes without overwriting the s
   let html
   const state = {
     config: { launch }, values, definitions: new Map(), pendingSettingWrites: {}, launchFields,
-    t, esc, tx: (...args) => esc(t(...args)), icons: {}, getLanguage, isNvidiaGpu: () => true,
+    t, esc, tx: (...args) => esc(t(...args)), icons: {}, getLanguage, isNvidiaGpu: () => true, hasDlss: () => true,
     allowsNative, defaultUpscalerMode, renderDimensions, saveConfig: async () => {},
     refreshSettingsViewPreservingFocus() { html = state.renderUpscalerModeSelectHtml('quick-upscaler-mode') },
   }
@@ -214,7 +214,7 @@ test('rendering thread choices save numeric overrides and return to Auto', async
   const state = {
     config, boot: { defaultLaunch: { ...config.launch } }, launchFields, dualsenseFields, hdrSliderFields,
     getLanguage, t, esc, tx: (...args) => esc(t(...args)), icons: {}, HTMLInputElement: class {},
-    isNvidiaGpu: () => false, settingValue: () => 'default', refreshSettingsViewPreservingFocus() {},
+    isNvidiaGpu: () => false, hasDlss: () => false, settingValue: () => 'default', refreshSettingsViewPreservingFocus() {},
     saveConfig: async () => {},
   }
   runInNewContext(launcherScript(functions.map(node => node.getText()).join('\n')), state)
@@ -247,7 +247,7 @@ test('PlayStation input uses one localized select and preserves effects while SD
   const state = {
     config, boot: { defaultLaunch: { ...config.launch } }, launchFields, dualsenseFields, hdrSliderFields,
     getLanguage, t, esc, tx: (...args) => esc(t(...args)), icons: {}, renderSwitch,
-    HTMLInputElement: class {}, isNvidiaGpu: () => false, settingValue: () => 'default',
+    HTMLInputElement: class {}, isNvidiaGpu: () => false, hasDlss: () => false, settingValue: () => 'default',
     packages: [sdl], runtimesChecked: true, refreshSettingsViewPreservingFocus() {},
     saveConfig: async text => { notice = text },
   }
@@ -328,7 +328,7 @@ test('Frame Warp and reach show localized requirements and preserve degree choic
   const values = { upscaler: 'fsr', frame_generation: '2x' }
   const value = key => values[key] ?? 'default'
   const state = {
-    config: { launch: {} }, isNvidiaGpu: () => true, settingValue: value, displayChoice: value,
+    config: { launch: {} }, isNvidiaGpu: () => true, hasDlss: () => true, settingValue: value, displayChoice: value,
     isTitleModified: () => false, isBinarySwitchDef: () => false, percentageKeys: new Set(),
     titleSwitchOff, segmentedTitleControls, friendlyDescriptions, hdrSliderFields, TITLE_CASE: {}, icons: {},
     t, esc, tx: (...args) => esc(t(...args)), renderSwitch,

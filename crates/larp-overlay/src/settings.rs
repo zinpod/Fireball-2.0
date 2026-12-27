@@ -8,6 +8,8 @@ use crate::{KeyHint, Limiter, Vram};
 
 mod draw;
 mod layout;
+
+pub use draw::{fact_fits, status_fits};
 #[cfg(test)]
 mod tests;
 

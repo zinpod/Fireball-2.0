@@ -2536,11 +2536,71 @@ fn parse_bg_mode(value: &str) -> Option<D3D12_BACKGROUND_PROCESSING_MODE> {
     }
 }
 
+/// `discard`, or `discard:<milliseconds>`: how often the driver's
+/// measurements are thrown away.
+fn parse_bg_discard(value: &str) -> Option<std::time::Duration> {
+    let rest = value.trim().strip_prefix("discard")?;
+    let ms = match rest.strip_prefix(':') {
+        Some(ms) => ms.trim().parse::<u64>().ok()?,
+        None if rest.is_empty() => 1000,
+        None => return None,
+    };
+    Some(std::time::Duration::from_millis(ms.clamp(50, 60_000)))
+}
+
+/// Has the driver forget, `every` so often, what it measured of the running
+/// pipelines. That is what it compiles them again from in the background,
+/// which NVIDIA's driver can crash in (#1176). The modes that forbid that
+/// work need Windows' developer mode; this action does not.
+fn discard_measurements(host: &Host, every: std::time::Duration) {
+    let device = match host.device.cast::<ID3D12Device6>() {
+        Ok(device) => device,
+        Err(error) => {
+            tracing::info!(%error, "the driver's measurements are kept: no ID3D12Device6");
+            return;
+        }
+    };
+    let made = crate::pipeline::worker_builder().name("larp-remeasure".into()).spawn(move || {
+        let (mut calls, mut wanted, mut slowest) = (0u64, 0u64, std::time::Duration::ZERO);
+        loop {
+            let mut more = windows::core::BOOL(0);
+            let start = std::time::Instant::now();
+            // SAFETY: a live device, no event, and a BOOL that outlives the call.
+            let result = unsafe {
+                device.SetBackgroundProcessingMode(
+                    D3D12_BACKGROUND_PROCESSING_MODE_ALLOWED,
+                    D3D12_MEASUREMENTS_ACTION_DISCARD_PREVIOUS,
+                    None,
+                    Some(&mut more),
+                )
+            };
+            if let Err(error) = result {
+                tracing::warn!(%error, calls, "the driver keeps its measurements");
+                return;
+            }
+            slowest = slowest.max(start.elapsed());
+            calls += 1;
+            wanted += u64::from(more.as_bool());
+            if calls == 1 || calls.is_multiple_of(120) {
+                tracing::info!(calls, wanted, ?slowest, ?every, "the driver's measurements were thrown away");
+            }
+            std::thread::sleep(every);
+        }
+    });
+    if let Err(error) = made {
+        tracing::warn!(%error, "the driver keeps its measurements: no thread");
+    }
+}
+
 /// Apply the optional driver override only after the title's pipeline jobs drain.
 pub(crate) fn apply_background_mode(host: &Host) {
     static APPLY: std::sync::Once = std::sync::Once::new();
     APPLY.call_once(|| {
         let value = std::env::var("LARP_D3D12_BG_MODE").unwrap_or_default();
+        if let Some(every) = parse_bg_discard(&value) {
+            discard_measurements(host, every);
+            return;
+        }
         let Some(mode) = parse_bg_mode(&value) else { return };
         let result = host.device.cast::<ID3D12Device6>().and_then(|device| {
             // SAFETY: a live device, no completion event or output pointer.
@@ -2556,6 +2616,17 @@ pub(crate) fn apply_background_mode(host: &Host) {
             ),
         }
     });
+}
+
+#[test]
+fn bg_discard_takes_an_interval() {
+    let ms = |value| parse_bg_discard(value).map(|d| d.as_millis());
+    assert_eq!(ms(" discard\r"), Some(1000));
+    assert_eq!(ms("discard:250"), Some(250));
+    assert_eq!(ms("discard:1"), Some(50));
+    for other in ["", "no-work", "allowed", "discarded", "discard:x"] {
+        assert_eq!(ms(other), None, "{other}");
+    }
 }
 
 #[test]
@@ -2695,7 +2766,7 @@ mod device_startup_tests {
 }
 
 // Reject WARP even when a driver reports it without the software flag.
-fn hardware_adapter(desc: &DXGI_ADAPTER_DESC1) -> bool {
+pub(crate) fn hardware_adapter(desc: &DXGI_ADAPTER_DESC1) -> bool {
     desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0
         && (desc.VendorId, desc.DeviceId) != (0x1414, 0x8c)
 }
@@ -3793,6 +3864,8 @@ pub(crate) struct HostList {
     /// What the title's list holds that this host list does not show, as
     /// [`Repeat`] bits; set when a submission takes it ([`HostList::mark`]).
     repeat: std::sync::atomic::AtomicU8,
+    /// The copy without the interface this list recorded (`crate::hudless`), taken at its submission.
+    hudless: std::sync::atomic::AtomicU64,
     /// With [`fill_late`]: fills of this submission done on the card, in its
     /// prelude: the scratch chunk and the offset in it, the host copy and
     /// the offset in its buffer, the bytes.
@@ -4626,7 +4699,7 @@ fn record_plane_pass(
     unsafe {
         list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
         list.SetGraphicsRootSignature(&root);
-        list.SetPipelineState(&pipeline);
+        crate::pipeline::host::set_own_pipeline(&list, &pipeline);
         list.IASetPrimitiveTopology(
             windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4),
         );
@@ -5965,6 +6038,31 @@ pub(crate) fn root_param_descriptor(
             },
         },
         ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+    }
+}
+
+/// Creates a compute pipeline of ours, for lists that several threads record,
+/// and binds it once before anyone else can have it: two first binds of one
+/// pipeline at the same time crash NVIDIA's driver (`FirstBind`, which the
+/// title's pipelines go through). A list that can't be had is no failure.
+pub(crate) fn own_pipeline(
+    device: &ID3D12Device,
+    desc: &D3D12_COMPUTE_PIPELINE_STATE_DESC,
+) -> windows::core::Result<ID3D12PipelineState> {
+    // SAFETY: the caller's description is live; the list is ours alone, is
+    // closed and is never submitted.
+    unsafe {
+        let pipeline: ID3D12PipelineState = device.CreateComputePipelineState(desc)?;
+        let kind = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        let bound = device.CreateCommandAllocator(kind).and_then(|allocator: ID3D12CommandAllocator| {
+            let list: ID3D12GraphicsCommandList = device.CreateCommandList(0, kind, &allocator, &pipeline)?;
+            list.SetPipelineState(&pipeline);
+            list.Close()
+        });
+        if let Err(e) = bound {
+            tracing::warn!(error = %e, "a pipeline of ours was not bound ahead");
+        }
+        Ok(pipeline)
     }
 }
 
@@ -10554,6 +10652,7 @@ impl Host {
                 rt_write: std::sync::atomic::AtomicBool::new(false),
                 rt_write_epoch: AtomicU64::new(0),
                 repeat: std::sync::atomic::AtomicU8::new(0),
+                hudless: std::sync::atomic::AtomicU64::new(0),
                 card_fills: Mutex::default(),
                 card_declared: Mutex::default(),
                 card_closed: Mutex::default(),
@@ -11002,7 +11101,7 @@ impl Host {
                     list.ResourceBarrier(&[transition(dst, state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)]);
                     state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
                     list.SetComputeRootSignature(&scatter.root);
-                    list.SetPipelineState(&scatter.pso);
+                    crate::pipeline::host::set_own_pipeline(&list, &scatter.pso);
                     list.SetComputeRootShaderResourceView(1, entries_va);
                     list.SetComputeRootUnorderedAccessView(3, dst.GetGPUVirtualAddress());
                     let mut entry = 0;
@@ -12204,7 +12303,7 @@ impl Host {
                         // pieces and flags those whose hash is another.
                         if !hash_bound {
                             list.SetComputeRootSignature(&work.root);
-                            list.SetPipelineState(&work.pso);
+                            crate::pipeline::host::set_own_pipeline(&list, &work.pso);
                             list.SetComputeRootUnorderedAccessView(3, work.differs.0.GetGPUVirtualAddress());
                             hash_bound = true;
                         }
@@ -12335,7 +12434,7 @@ impl Host {
                     // explicitly to COMMON by the card prelude.
                     order_uav_inputs(list, compares.runs.iter().map(|run| &plan.ranges[run.owner].shadow.buffer));
                     list.SetComputeRootSignature(&work.root);
-                    list.SetPipelineState(&work.pso);
+                    crate::pipeline::host::set_own_pipeline(&list, &work.pso);
                     list.SetComputeRootUnorderedAccessView(3, work.differs.0.GetGPUVirtualAddress());
                     for run in &compares.runs {
                         let shadow = &plan.ranges[run.owner].shadow;
@@ -12365,7 +12464,7 @@ impl Host {
                             },
                         }]);
                         list.SetComputeRootSignature(&inflight.root);
-                        list.SetPipelineState(&inflight.pso);
+                        crate::pipeline::host::set_own_pipeline(&list, &inflight.pso);
                         list.SetComputeRootUnorderedAccessView(2, work.differs.0.GetGPUVirtualAddress());
                         list.SetComputeRootUnorderedAccessView(3, inflight.table.0.GetGPUVirtualAddress());
                         list.SetComputeRootUnorderedAccessView(4, inflight.fetched.0.GetGPUVirtualAddress());
@@ -14151,6 +14250,7 @@ impl Host {
                 // leave are the textures' from here.
                 list.layouts_submitted();
                 lists.push(Some((*list.list).clone()));
+                crate::hudless::submitted(list.take_hudless());
             }
             if send_title_list && can_append_prelude(unique && fold_barriers, write_mark, separate) && list.pending_close() {
                 title_tail = Some(*list);
@@ -15315,6 +15415,7 @@ impl HostList {
         self.rt_read.store(false, Ordering::Relaxed);
         self.rt_write.store(false, Ordering::Relaxed);
         self.repeat.store(0, Ordering::Relaxed);
+        self.hudless.store(0, Ordering::Relaxed);
         if dirty & DIRTY_CARD_CONSTANTS != 0 {
             // Every submission of the list has run: return slabs to the global
             // spare pool so idle command lists pin zero `Pool::Bind` VRAM.
@@ -15657,6 +15758,22 @@ impl HostList {
                 copy.stated(*sub, *layout);
             }
         });
+    }
+
+    /// A hudless copy of the colour without the interface was recorded into the list
+    /// (`crate::hudless` `before_target_draw`): its id, taken at the submission.
+    pub(crate) fn mark_hudless(&self, id: u64) {
+        self.hudless.store(id, Ordering::Relaxed);
+    }
+
+    /// The hudless copy the list recorded, if any.
+    pub(crate) fn hudless(&self) -> u64 {
+        self.hudless.load(Ordering::Relaxed)
+    }
+
+    /// As [`HostList::hudless`], taken.
+    pub(crate) fn take_hudless(&self) -> u64 {
+        self.hudless.swap(0, Ordering::Relaxed)
     }
 
     /// The host layout of flattened subresource `subresource` of `copy` at
@@ -18130,7 +18247,7 @@ impl Host {
 
 /// The swap chain formats a presented texture can be copied into: its own
 /// family's.
-fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+pub(crate) fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     Some(match format.0 {
         27..=32 => DXGI_FORMAT_R8G8B8A8_UNORM,
         87 | 90 | 91 => DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -19081,7 +19198,11 @@ impl Host {
         }
         // Select one scene for generation, both warp paths, readbacks and direct
         // presentation. The title keeps its unmodified image and temporal history.
+        // Taken at every present, so that none is left for a later frame; it is of the title's own
+        // picture, not of the enhanced one.
+        let hudless = crate::hudless::presented(&shown.texture);
         let enhanced = crate::dlss::nr::present(self, shown, size, format);
+        let hudless = hudless.filter(|_| enhanced.is_none());
         let shown = enhanced.as_deref().unwrap_or(shown);
         let texture = &shown.texture;
         // Frame generation shows the frame itself, behind the frames it
@@ -19094,7 +19215,7 @@ impl Host {
         crate::sharpen::trim_disabled();
         crate::framewarp::trim_disabled();
         let dlssfg_t0 = std::time::Instant::now();
-        let dlssfg_presented = !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, size, size, format, read_now);
+        let dlssfg_presented = !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, size, size, format, read_now, hudless);
         note_hitch_us(HITCH_DLSSFG, dlssfg_t0.elapsed().as_micros() as u64);
         if dlssfg_presented {
             p.meter.frame(p.hwnd);

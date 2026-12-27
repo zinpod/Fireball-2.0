@@ -126,7 +126,7 @@ impl Pass {
         // SAFETY: plain creations from the live code.
         unsafe {
             let root: ID3D12RootSignature = device.CreateRootSignature(0, &code)?;
-            let pipeline = device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+            let pipeline = crate::host::own_pipeline(device, &D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: std::mem::transmute_copy(&root),
                 CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
                 ..Default::default()
@@ -271,7 +271,7 @@ pub(crate) fn before(list: &HostList, state: &mut crate::draw::State, color: &ID
         crate::shows::wrote(cpu(1), Some(&copy), "as the lone bright pixels pass's texture");
         l.SetDescriptorHeaps(&[Some(pass.views.clone())]);
         l.SetComputeRootSignature(&pass.root);
-        l.SetPipelineState(&pass.pipeline);
+        crate::pipeline::host::set_own_pipeline(l, &pass.pipeline);
         l.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const params).cast(), 0);
         l.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) });
         l.Dispatch(width.div_ceil(GROUP_DIM), height.div_ceil(GROUP_DIM), 1);

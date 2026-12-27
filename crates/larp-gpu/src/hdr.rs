@@ -179,6 +179,16 @@ fn metadata([min, max, max_full]: [f32; 3]) -> DXGI_HDR_METADATA_HDR10 {
     }
 }
 
+/// The peak the display itself reported, in nits: without `LARP_HDR_MAX_NITS`
+/// and without the 1000 that [`display_info`] takes where it reports none.
+static REPORTED_PEAK: OnceLock<f32> = OnceLock::new();
+
+/// The display's own peak in nits, where HDR10 is on and it reported one.
+pub fn reported_peak() -> Option<f32> {
+    display_info()?;
+    REPORTED_PEAK.get().copied()
+}
+
 /// Host display HDR luminance `[min, max, max_full_frame]` in nits when
 /// HDR10 is opted in and the Windows display is in HDR mode.
 pub fn display_info() -> Option<[f32; 3]> {
@@ -216,6 +226,7 @@ pub fn display_info() -> Option<[f32; 3]> {
             0.001
         };
         let mut max = if d.MaxLuminance > 100.0 && d.MaxLuminance.is_finite() {
+            let _ = REPORTED_PEAK.set(d.MaxLuminance);
             d.MaxLuminance
         } else {
             1000.0

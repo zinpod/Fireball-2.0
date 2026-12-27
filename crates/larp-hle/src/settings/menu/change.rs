@@ -20,6 +20,10 @@ pub(super) fn default_value(s: &State, opt: &Opt) -> Option<f64> {
             let on = std::env::var("LARP_RAIN_FIX").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"));
             Some(if on { 1.0 } else { 0.0 })
         }
+        // Off in low-end mode.
+        Target::AnisotropicFiltering => Some(f64::from(u8::from(larp_gpu::aniso16_default()))),
+        // The title's own, unless the display cannot show it.
+        _ if def.key == "hdr_peak_brightness" => opt.unasked(opt.title).or(opt.title),
         _ => crate::settings::layer_default(def)
             .and_then(|text| def.choices.iter().find(|c| c.text == text))
             .map(|c| c.value)
@@ -29,6 +33,13 @@ pub(super) fn default_value(s: &State, opt: &Opt) -> Option<f64> {
 
 fn hidden(def: &Setting, index: usize) -> bool {
     def.target == Target::UpscalerScale && def.choices[index].value == 1.0 && !larp_gpu::dlss::native_available()
+}
+
+/// Whether the saved choice changes anything at the next start. The default
+/// and the choice it stands for are the same.
+pub(super) fn waits_for_start(s: &State, opt: &Opt, saved: Pick) -> bool {
+    let value = |pick: Pick| pick.map(|i| opt.def.choices[i].value).or_else(|| default_value(s, opt));
+    matches!(opt.when(s.live), When::Start(_)) && saved != opt.running && value(saved) != value(opt.running)
 }
 
 pub(super) fn effective(s: &State, opt: &Opt) -> Option<f64> {
@@ -188,10 +199,10 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
     }
     opt.wanted = to;
     let report = framegen::report(s, def.key);
+    let later = waits_for_start(s, &s.opts[o], to);
     let opt = &mut s.opts[o];
     let label = catalog::words(def.key).label;
     let value = to.map_or_else(|| "Default".into(), |i| catalog::choice(def.key, def.choices[i].text));
-    let later = matches!(opt.when(s.live), When::Start(_)) && to != opt.running;
     let suffix = match &report.tag {
         Some(tag) => format!(" ({tag})"),
         None if later => ", from the next start".into(),

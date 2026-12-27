@@ -58,7 +58,7 @@ use std::io::{self, Write};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed}};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -268,6 +268,12 @@ pub fn ask(on: Option<bool>) {
 
 pub fn asked() -> bool {
     EPOCH.load(Relaxed) != 0
+}
+
+/// The applied scale is published after evaluation and cleared on
+/// suspension, failure and disable. A pending request has no feature.
+pub(crate) fn reserve_active() -> bool {
+    ACTIVE_SCALE.load(Acquire) != 0 && !CLOSED.load(Relaxed) && GIVEN_UP.get().is_none()
 }
 
 /// The dispatch path only needs an atomic read. Never verify a DLL or ask
@@ -827,7 +833,7 @@ impl Pass {
             );
             list.SetDescriptorHeaps(&[Some(self.views.clone())]);
             list.SetComputeRootSignature(&self.root);
-            list.SetPipelineState(&self.pipeline);
+            crate::pipeline::host::set_own_pipeline(&list, &self.pipeline);
             list.SetComputeRoot32BitConstants(0, CONSTANT_WORDS, (&raw const *constants).cast(), 0);
             list.SetComputeRootDescriptorTable(
                 1,
@@ -2140,8 +2146,11 @@ mod tests {
         assert!(asked());
         assert_eq!(epoch(), 0, "no probe has passed");
         EPOCH.store(PENDING + 1, Relaxed);
+        assert!(!reserve_active());
         ACTIVE_SCALE.store(0.75_f32.to_bits(), Relaxed);
+        assert!(reserve_active());
         suspend();
+        assert!(!reserve_active());
         assert!(asked(), "disabling the upscaler preserves the preference");
         assert_eq!(epoch(), 0, "stale guides cannot be reused");
         assert_eq!(ACTIVE_SCALE.load(Relaxed), 0);
