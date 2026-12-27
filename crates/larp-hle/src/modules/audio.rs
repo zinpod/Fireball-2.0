@@ -1161,7 +1161,9 @@ fn input_ready(context: Context, voice: &mut Voice, tuning: &Tuning, valid: u32)
             mark_input_invalid(context);
             Instant::now()
         });
-        if since.elapsed() < tuning.hold {
+        // Sound decoded ahead can outlast the hold. Ending the voice before it is played would
+        // reset the decoder, and a refill still in time would start with a seam.
+        if since.elapsed() < tuning.hold || voice.pcm.len() >= SAMPLES_PER_BLOCK {
             return false;
         }
         voice.dry_since = None;
@@ -1176,6 +1178,18 @@ fn input_ready(context: Context, voice: &mut Voice, tuning: &Tuning, valid: u32)
     voice.trace.ended_ms = Some(voice.trace.since.elapsed().as_millis());
     mark_input_invalid(context);
     false
+}
+
+/// Gives a used-up input back to the title and goes on to the other one if it is filled. The
+/// next decode can be a while off, and a refill of this input by then must play after the other.
+/// The valid bit goes last: from then on the title may write the context.
+fn release_input(context: Context, current: u32) {
+    let other = 1 - current;
+    context.set_field(2, 0, 26, 0);
+    if context.field(0, 20 + other, 1) != 0 {
+        context.set_field(4, 31, 1, other);
+    }
+    context.set_field(0, 20 + current, 1, 0);
 }
 
 /// Decodes the next frame into the voice's PCM queue.
@@ -1213,8 +1227,7 @@ fn decode(context: Context, voice: &mut Voice, tuning: &Tuning) -> bool {
     let Some(frame) = frame else {
         // This input is used up. A refill of the same slot starts from its first packet.
         voice.frame_cursor = xma::PacketCursor::default();
-        context.set_field(0, 20 + current, 1, 0);
-        context.set_field(2, 0, 26, 0);
+        release_input(context, current);
         return true;
     };
     let decoder = voice.decoder.get_or_insert_with(|| xma::Decoder::new(channels, context.sample_rate()));
@@ -1258,9 +1271,10 @@ fn decode(context: Context, voice: &mut Voice, tuning: &Tuning) -> bool {
         voice.frame_cursor = xma::PacketCursor::default();
     }
     if next == 0 {
-        context.set_field(0, 20 + current, 1, 0);
+        release_input(context, current);
+    } else {
+        context.set_field(2, 0, 26, next as u32);
     }
-    context.set_field(2, 0, 26, next as u32);
     true
 }
 
@@ -1917,6 +1931,90 @@ mod tests {
         assert!(input_ready(context, &mut voice, &tuning, 2));
         assert!(!voice.ended);
         assert_eq!(context.field(2, 26, 6), 0);
+    }
+
+    /// Both ways an input runs out (its last frame, no frame at all): a refill before the next
+    /// decode is played after the input that was already waiting.
+    #[test]
+    fn a_refilled_input_plays_after_the_one_already_waiting() {
+        let (ptr, apu) = heap_alloc(2 * xma::PACKET_BYTES, xma::PACKET_BYTES).unwrap();
+        for frame_bits in [64u32, 0] {
+            for i in 0..2 {
+                // SAFETY: the test owns both packets and nothing has them pinned.
+                let packet = unsafe {
+                    std::slice::from_raw_parts_mut(ptr.add(i * xma::PACKET_BYTES), xma::PACKET_BYTES)
+                };
+                // One frame, right after the packet's header.
+                packet[..4].copy_from_slice(&(1u32 << 26).to_be_bytes());
+                packet[4..8].copy_from_slice(&(frame_bits << 17).to_be_bytes());
+            }
+            let mut words = [0; 16];
+            words[5] = apu;
+            words[6] = apu + xma::PACKET_BYTES as u32;
+            let context = Context(words.as_mut_ptr());
+            context.set_field(0, 0, 12, 1);
+            context.set_field(1, 0, 12, 1);
+            context.set_field(0, 20, 2, 3);
+            let tuning = Tuning {
+                priority: false,
+                lead_ms: 60,
+                hold: Duration::from_secs(60),
+                refill: true,
+            };
+            let mut voice = Voice::new(new_buffers(60), 0);
+
+            assert!(decode(context, &mut voice, &tuning));
+            assert_eq!(voice.trace.frames, u32::from(frame_bits != 0));
+            assert_eq!(context.field(0, 20, 2), 2, "the first input is given back");
+            context.set_field(0, 20, 1, 1);
+            assert!(decode(context, &mut voice, &tuning));
+            assert_eq!(context.field(0, 20, 2), 1, "the waiting input went first");
+            assert!(decode(context, &mut voice, &tuning));
+            assert_eq!(context.field(0, 20, 2), 0);
+            assert_eq!(context.field(2, 0, 26), 0);
+
+            // With nothing else waiting, a refill of the same input is still found.
+            let last = context.field(4, 31, 1);
+            context.set_field(0, 20 + last, 1, 1);
+            assert!(decode(context, &mut voice, &tuning));
+            assert_eq!(context.field(0, 20, 2), 0);
+        }
+        heap_free(ptr);
+    }
+
+    #[test]
+    fn the_hold_does_not_end_a_voice_with_sound_still_queued() {
+        let (ptr, apu) = heap_alloc(BLOCK_BYTES, 256).unwrap();
+        let mut words = [0; 16];
+        words[7] = apu;
+        let context = Context(words.as_mut_ptr());
+        context.set_field(0, 22, 5, 1);
+        context.set_field(1, 31, 1, 1);
+        let ring = Mutex::new(Taken::default());
+        let tuning = Tuning {
+            priority: false,
+            lead_ms: 60,
+            hold: Duration::from_millis(1),
+            refill: true,
+        };
+        let mut voice = Voice::new(new_buffers(60), 0);
+        voice.decoder = Some(xma::Decoder::new(1, 48_000));
+        voice.pcm.extend([42; SAMPLES_PER_BLOCK + 1]);
+        voice.dry_since = Some(Instant::now() - Duration::from_secs(1));
+
+        // Past the hold, but a whole block is still to be played: a refill goes on seamlessly.
+        assert!(!input_ready(context, &mut voice, &tuning, 0));
+        assert!(!voice.ended);
+        assert_eq!(voice.pcm.len(), SAMPLES_PER_BLOCK + 1, "the decoder was not flushed");
+
+        // Once that block is out the voice ends, and its tail still reaches the ring.
+        assert!(step_tuned(0, context, &mut voice, &ring, &tuning));
+        assert!(!voice.ended);
+        context.set_field(1, 31, 1, 1);
+        assert!(step_tuned(0, context, &mut voice, &ring, &tuning));
+        assert!(voice.ended);
+        assert_eq!(voice.trace.produced, 2 * SAMPLES_PER_BLOCK);
+        heap_free(ptr);
     }
 
     #[test]

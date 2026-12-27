@@ -22,6 +22,18 @@ pub(super) fn warn_foreign_shaders(config: &Config, root: &Path, output: &mut Ou
     ));
 }
 
+/// Every run appends to one log. Past this size the next run starts a new one.
+const MAX_LOG_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Opens the log for appending. A full log is kept as `launcher.old.log`,
+/// replacing the one before it. If it cannot be moved, keep appending to it.
+fn open_log(path: &Path, limit: u64) -> std::io::Result<File> {
+    if fs::metadata(path).is_ok_and(|log| log.len() >= limit) {
+        let _ = fs::rename(path, path.with_extension("old.log"));
+    }
+    OpenOptions::new().create(true).append(true).open(path)
+}
+
 pub(super) struct RunReport {
     pub(super) exit: ExitStatus,
     pub(super) pid: u32,
@@ -132,10 +144,7 @@ impl Runner {
         }
         let logs = base.join("logs");
         fs::create_dir_all(&logs)?;
-        let log = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(logs.join("launcher.log"))?;
+        let log = open_log(&logs.join("launcher.log"), MAX_LOG_BYTES)?;
         let mut output = Output {
             installation,
             app,
@@ -514,4 +523,23 @@ fn terminal_event_precedes_release_even_after_stop() {
         assert_eq!(events[0]["cancelled"], cancelled);
         assert_eq!(events[0]["message"], "finished");
     }
+}
+
+#[test]
+fn a_full_log_is_set_aside_and_only_one_old_log_is_kept() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("launcher.log");
+    let old = dir.path().join("launcher.old.log");
+    let run = |text: &str| open_log(&path, 8).unwrap().write_all(text.as_bytes()).unwrap();
+    run("one ");
+    run("two ");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "one two ");
+    assert!(!old.exists());
+    run("three...");
+    assert_eq!(fs::read_to_string(&old).unwrap(), "one two ");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "three...");
+    run("four");
+    assert_eq!(fs::read_to_string(&old).unwrap(), "three...");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "four");
 }

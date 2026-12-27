@@ -42,7 +42,10 @@ use super::host::{GraphicsState, HostPipeline};
 
 #[cfg(test)]
 mod cost;
+#[cfg(test)]
+mod early_cost;
 mod drawn;
+mod early;
 mod prebind;
 
 /// Startup preload priority tiers for graphics pipelines kept resident in RAM.
@@ -367,6 +370,8 @@ pub(crate) struct Pending {
     pub(crate) graphics: Option<Arc<GraphicsState>>,
     queue_state: AtomicU8,
     owner: AtomicU64,
+    /// It counts among its shaders' readers ([`early`]).
+    reads: AtomicBool,
     /// Startup preload tier ([`TIER_NONE`]..=[`TIER_PREDICTED`]).
     preload_tier: AtomicU8,
     made: OnceLock<Option<HostPipeline>>,
@@ -430,6 +435,7 @@ impl Pending {
             graphics,
             queue_state: AtomicU8::new(NOT_QUEUED),
             owner: AtomicU64::new(0),
+            reads: AtomicBool::new(false),
             preload_tier: AtomicU8::new(tier),
             made: OnceLock::new(),
             drawn: Default::default(),
@@ -454,6 +460,7 @@ impl Pending {
             graphics: None,
             queue_state: AtomicU8::new(NOT_QUEUED),
             owner: AtomicU64::new(0),
+            reads: AtomicBool::new(false),
             preload_tier: AtomicU8::new(TIER_NONE),
             made: OnceLock::new(),
             drawn: Default::default(),
@@ -726,6 +733,7 @@ impl Pending {
                 "host pipeline: compilation panicked, marking this pipeline failed"
             );
         }
+        early::made(self);
     }
 
     /// Whether it is a compute pipeline.
@@ -2629,6 +2637,13 @@ fn progress(baseline: ProgressCounts) {
                         preload_ram_skipped = PRELOAD_RAM_SKIPPED.load(Ordering::Relaxed),
                         "pipelines: startup queue drained, switching to steady workers"
                     );
+                    let (early, early_bytes) = early::shed_so_far();
+                    tracing::info!(
+                        early,
+                        early_mb = early_bytes >> 20,
+                        peak_held_mb = super::DXIL_PEAK.load(Ordering::Relaxed) >> 20,
+                        "shader translations: DXIL blobs shed while loading"
+                    );
                     super::shed_dxil();
                 }
                 if !HOLD.load(Ordering::Relaxed) {
@@ -3172,9 +3187,14 @@ fn start(p: &Arc<Pending>, priority: u8) {
         }
         return;
     }
+    let reads = early::will_read(p);
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(new) = queue.push(p, priority) {
         if new {
+            // Before a worker can take it, which the lock holds off.
+            if reads {
+                early::queued(p);
+            }
             PEAK.fetch_max(WAITING.fetch_add(1, Ordering::Relaxed) + 1, Ordering::Relaxed);
         }
         for work in Work::wake_targets(priority) {
@@ -4124,6 +4144,9 @@ fn spawn_worker(
                 job.prepare();
                 worker_makes(&job.p, asked, |p| p.make(prebind_on_worker));
                 drawn::made(&job.p);
+                // Its pipeline is no longer this worker's, nor a raised priority for it.
+                drop(job);
+                early::shed_idle();
             }
         });
     spawned

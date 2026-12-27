@@ -318,6 +318,14 @@ impl State {
         }
     }
 
+    /// The title has released every object of retired layout `id`: a reset looks for the host
+    /// copies title slots still hold too ([`stale_copies`]).
+    fn let_go_copies(&mut self, id: u64, frame: u64) {
+        if !self.layouts.iter().any(|l| l.id == id) && !self.late.values().any(|&l| l == id) {
+            self.reset.look(frame);
+        }
+    }
+
     fn prune(
         &mut self, placement: u64, ranges: &[(usize, usize)], frame: u64, track: bool, retired: &mut Vec<Layout>,
     ) {
@@ -337,6 +345,9 @@ impl State {
                 }
             }
             self.reset.enqueue(layout.released.drain(), frame);
+            if track {
+                self.let_go_copies(layout.id, frame);
+            }
             self.watch.retire(&layout, crate::host::now_ms());
             demote(&layout.heaps);
             retired.push(layout);
@@ -391,6 +402,8 @@ fn retired_low_from(v: Option<&std::ffi::OsStr>) -> bool {
 struct ResetViews {
     after: u64,
     keys: HashSet<u64>,
+    /// Asked for with or without keys ([`ResetViews::look`]).
+    look: bool,
 }
 
 impl ResetViews {
@@ -404,8 +417,14 @@ impl ResetViews {
         }
     }
 
+    /// A reset after the same grace, for slots no object's view names.
+    fn look(&mut self, frame: u64) {
+        self.look = true;
+        self.after = self.after.max(frame.saturating_add(3));
+    }
+
     fn take(&mut self, frame: u64, (started, finished): (u64, u64)) -> Option<HashSet<u64>> {
-        if self.keys.is_empty() || frame < self.after || started != finished {
+        if (self.keys.is_empty() && !self.look) || frame < self.after || started != finished {
             return None;
         }
         Some(std::mem::take(self).keys)
@@ -724,10 +743,37 @@ impl HeapTag {
 /// Fireball: the host copies placed in the pool's heaps that are still
 /// alive, by their [`CopyTag`]: (heap, host description). For the watch
 /// line only. A leaf lock: nothing is taken under it.
-static COPIES: Mutex<Option<HashMap<usize, (usize, D3D12_RESOURCE_DESC)>>> = Mutex::new(None);
+static COPIES: Mutex<Option<HashMap<usize, PoolCopy>>> = Mutex::new(None);
 
-fn copies() -> std::sync::MutexGuard<'static, Option<HashMap<usize, (usize, D3D12_RESOURCE_DESC)>>> {
+/// The heap, the host copy (both addresses only, never followed) and its description.
+type PoolCopy = (usize, usize, D3D12_RESOURCE_DESC);
+
+fn copies() -> std::sync::MutexGuard<'static, Option<HashMap<usize, PoolCopy>>> {
     COPIES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The heaps of the watched retired layouts of which the title holds no object any more. One
+/// of a layout's heaps can be gone before the others, and its address be a `live` layout's or
+/// that of a retired layout the title still holds an object of: neither is taken.
+fn stale_heaps(watched: &[Watched], late: &HashMap<(usize, usize), u64>, live: &HashSet<usize>) -> HashSet<usize> {
+    let held: HashSet<u64> = late.values().copied().collect();
+    let (kept, stale): (Vec<_>, Vec<_>) = watched.iter().partition(|w| held.contains(&w.alive.id));
+    let kept: HashSet<usize> = kept.iter().flat_map(|w| &w.heaps).copied().collect();
+    stale.iter().flat_map(|w| &w.heaps).copied().filter(|h| !live.contains(h) && !kept.contains(h)).collect()
+}
+
+/// The textures' host copies left in retired layouts of which the title holds no object any
+/// more, by address. A slot that holds one of these was made from a view the title placed at
+/// the texture's memory (`crate::formatviews`), which names no object, so the object's end did
+/// not end it. An address is here only while its copy is alive ([`CopyTag`]).
+pub(crate) fn stale_copies() -> HashSet<usize> {
+    let g = state();
+    let Some(s) = g.as_ref().filter(|_| let_go()) else { return HashSet::new() };
+    let live = s.layouts.iter().flat_map(|l| &l.heaps).map(|h| h.as_raw() as usize).collect();
+    let heaps = stale_heaps(&s.watch.watched, &s.late, &live);
+    let copies = copies();
+    let left = copies.iter().flat_map(HashMap::values);
+    left.filter(|c| heaps.contains(&c.0) && c.2.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER).map(|c| c.1).collect()
 }
 
 /// How many host copies still lie in `heaps`, and the descriptions of the
@@ -735,7 +781,7 @@ fn copies() -> std::sync::MutexGuard<'static, Option<HashMap<usize, (usize, D3D1
 fn copies_in(heaps: &[usize]) -> (usize, Vec<D3D12_RESOURCE_DESC>) {
     let mut found: Vec<D3D12_RESOURCE_DESC> = copies()
         .as_ref()
-        .map(|c| c.values().filter(|(h, _)| heaps.contains(h)).map(|(_, d)| *d).collect())
+        .map(|c| c.values().filter(|c| heaps.contains(&c.0)).map(|c| c.2).collect())
         .unwrap_or_default();
     let n = found.len();
     let size = |d: &D3D12_RESOURCE_DESC| u128::from(d.Width) * u128::from(d.Height) * u128::from(d.DepthOrArraySize);
@@ -767,7 +813,7 @@ impl CopyTag {
         // SAFETY: a plain query of a live resource.
         let desc = unsafe { resource.GetDesc() };
         // In first: the host may release the tag at once on a refusal.
-        copies().get_or_insert_with(HashMap::new).insert(tag as usize, (heap.as_raw() as usize, desc));
+        copies().get_or_insert_with(HashMap::new).insert(tag as usize, (heap.as_raw() as usize, resource.as_raw() as usize, desc));
         // SAFETY: repr(C) with the IUnknown vtable first, one owned reference.
         let unknown = unsafe { windows::core::IUnknown::from_raw(tag.cast()) };
         // SAFETY: a plain call on a live resource; the host takes a reference
@@ -854,8 +900,14 @@ pub(crate) fn member(object: usize, address: usize, end: usize, desc: D3D12_RESO
 
 /// Resource::drop calls us before descriptor::forget invalidates the views.
 pub(crate) fn gone(object: usize, address: usize) {
-    let id = state().as_mut().and_then(|s| s.remove_member(object, address));
-    let Some(id) = id.filter(|_| let_go()) else { return };
+    let id = {
+        let mut g = state();
+        let Some(s) = g.as_mut() else { return };
+        let Some(id) = s.remove_member(object, address).filter(|_| let_go()) else { return };
+        s.let_go_copies(id, crate::frame::current());
+        RESET_AFTER.store(s.reset.after, Release);
+        id
+    };
     // Never take the view table lock under STATE.
     let keys = crate::descriptor::pool_view_keys(object);
     if !keys.is_empty() && let Some(s) = state().as_mut() {
@@ -2252,6 +2304,13 @@ pub(crate) fn note_card_loss(why: &str) {
     }
 }
 
+/// Takes the note back: the card answered after all.
+pub(crate) fn forget_card_loss() {
+    if let Some(path) = TILED_MARKER.get() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 fn alias_tiled(allowed: bool, one_heap: bool, tier: i32) -> bool {
     allowed && one_heap && tier >= D3D12_TILED_RESOURCES_TIER_2.0
 }
@@ -2552,6 +2611,45 @@ mod reset_tests {
     }
 
     #[test]
+    fn a_retired_layouts_last_object_brings_a_reset_without_any_view_key() {
+        // Every object released before the layout is retired.
+        let mut s = State::default();
+        s.layouts.push(layout(7, 1));
+        s.prune(1, &[], 10, true, &mut Vec::new());
+        assert!(s.reset.take(12, (30, 30)).is_none());
+        assert!(s.reset.take(13, (31, 30)).is_none());
+        assert_eq!(s.reset.take(13, (31, 31)), Some(HashSet::new()));
+        assert!(s.reset.take(14, (32, 32)).is_none());
+        // One released after it: not before that one goes.
+        s.layouts.push(layout(8, 1));
+        s.add_member(0, member_of(17, 8), true);
+        s.prune(1, &[], 20, true, &mut Vec::new());
+        s.let_go_copies(8, 21);
+        assert!(s.reset.take(30, (33, 33)).is_none());
+        let id = s.remove_member(17, 0).unwrap();
+        s.let_go_copies(id, 40);
+        assert!(s.reset.take(42, (34, 34)).is_none());
+        assert!(s.reset.take(43, (34, 34)).is_some());
+        // One of a live layout asks for nothing.
+        s.layouts.push(layout(9, 1));
+        s.let_go_copies(9, 50);
+        assert!(s.reset.take(60, (35, 35)).is_none());
+    }
+
+    #[test]
+    fn stale_heaps_are_of_retired_layouts_the_title_holds_nothing_of() {
+        let with = |id, heaps: &[usize]| Watched { heaps: heaps.to_vec(), ..watched(id, 1, 0) };
+        let all = [with(1, &[10, 11]), with(2, &[20]), with(3, &[30])];
+        let late = HashMap::from([((5, PAGE), 2)]);
+        // 11 went, and a live layout's heap was made at its address.
+        assert_eq!(stale_heaps(&all, &late, &HashSet::from([11, 40])), HashSet::from([10, 30]));
+        // 10 went, and a heap of a retired layout the title still holds was made at its address.
+        let all = [with(1, &[10, 11]), with(2, &[10, 20]), with(3, &[30])];
+        assert_eq!(stale_heaps(&all, &late, &HashSet::new()), HashSet::from([11, 30]));
+        assert!(stale_heaps(&[], &late, &HashSet::new()).is_empty());
+    }
+
+    #[test]
     fn replacement_and_eviction_during_lookup_cannot_capture_the_new_layout() {
         let mut s = State::default();
         s.layouts.push(layout(1, 1));
@@ -2627,10 +2725,10 @@ mod reset_tests {
         {
             let mut g = copies();
             let c = g.get_or_insert_with(HashMap::new);
-            c.insert(usize::MAX - 11, (a, d(16, 16)));
-            c.insert(usize::MAX - 13, (b, d(1920, 1080)));
-            c.insert(usize::MAX - 15, (a, d(960, 544)));
-            c.insert(usize::MAX - 17, (other, d(4096, 4096)));
+            c.insert(usize::MAX - 11, (a, 0, d(16, 16)));
+            c.insert(usize::MAX - 13, (b, 0, d(1920, 1080)));
+            c.insert(usize::MAX - 15, (a, 0, d(960, 544)));
+            c.insert(usize::MAX - 17, (other, 0, d(4096, 4096)));
         }
         let (n, biggest) = copies_in(&[a, b]);
         assert_eq!(n, 3);

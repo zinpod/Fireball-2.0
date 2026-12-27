@@ -1,11 +1,14 @@
 //! CPU elapsed time of completed waits. Threads can overlap and a wait can
 //! span several presents. Only the present following completion collects it.
 
+#[cfg(feature = "diagnostics")]
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// Called during hook setup so waiters only read the cached switch.
+/// The title's waits for the card are timed in every build ([`title`]).
+#[cfg(feature = "diagnostics")]
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("LARP_LOG_FENCE_WAITS").as_deref() == Ok("1"))
@@ -32,23 +35,22 @@ impl Total {
 }
 
 static TITLE: Total = Total(AtomicU64::new(0));
+#[cfg(feature = "diagnostics")]
 static NULL_EVENT: Total = Total(AtomicU64::new(0));
 
 /// Start after the last spin. Finish before logging or calling the original.
 pub fn start_title() -> impl FnOnce() {
-    let start = enabled().then(Instant::now);
-    move || {
-        if let Some(start) = start {
-            TITLE.record(start.elapsed());
-        }
-    }
+    let start = Instant::now();
+    move || TITLE.record(start.elapsed())
 }
 
+#[cfg(feature = "diagnostics")]
 pub(super) struct NullEvent {
     enabled: bool,
     start: Option<Instant>,
 }
 
+#[cfg(feature = "diagnostics")]
 impl NullEvent {
     pub(super) fn new() -> Self {
         Self {
@@ -72,14 +74,23 @@ impl NullEvent {
     }
 }
 
-pub(crate) fn drain() -> Option<[(u32, u32); 2]> {
-    enabled().then(|| [TITLE.drain(), NULL_EVENT.drain()])
+/// The title's waits on its fences that ended since the last call: how many, and their
+/// microseconds together.
+pub(crate) fn title() -> (u32, u32) {
+    TITLE.drain()
+}
+
+/// The waits of `SetEventOnCompletion` with no event, likewise.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn null_events() -> Option<(u32, u32)> {
+    enabled().then(|| NULL_EVENT.drain())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(feature = "diagnostics")]
     #[test]
     fn satisfied_predicate_never_starts_a_timer() {
         let mut timer = NullEvent {

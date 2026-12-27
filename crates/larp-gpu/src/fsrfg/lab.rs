@@ -26,6 +26,8 @@ const EYE: f32 = 2.1;
 const PITCH: f32 = -0.2;
 /// The car about the camera: least and most corners, metres.
 const CAR: [[f32; 3]; 2] = [[-0.95, 0.3, 5.0], [0.95, 1.45, 9.4]];
+/// The one that comes the other way, half a frame before the last.
+const OTHER: [[f32; 3]; 2] = [[-4.4, 0.3, 8.0], [-2.5, 1.45, 12.4]];
 const FRAMES: usize = 14;
 
 /// One way to draw the drive and to describe it to the runtime.
@@ -34,6 +36,12 @@ struct Case {
     name: &'static str,
     /// Metres a frame.
     speed: f32,
+    /// Radians a frame the camera turns to the right.
+    turn: f32,
+    /// Metres a frame another car comes the other way, if one does.
+    oncoming: Option<f32>,
+    /// A dashboard close to the camera, and a map drawn over the picture: both keep their place.
+    fixed: bool,
     shadow: bool,
     inverted: bool,
     /// The flag says the other order of depth than the texture has.
@@ -53,6 +61,9 @@ struct Case {
 const BASE: Case = Case {
     name: "as given",
     speed: 1.0,
+    turn: 0.0,
+    oncoming: None,
+    fixed: false,
     shadow: true,
     inverted: true,
     wrong_order: false,
@@ -74,6 +85,13 @@ const CASES: &[Case] = &[
     Case { name: "own, fast", speed: 1.6, own: true, ..BASE },
     Case { name: "own, no jitter", jitter: false, own: true, ..BASE },
     Case { name: "own, not inverted", inverted: false, own: true, ..BASE },
+    Case { name: "own, turning", turn: 0.03, own: true, ..BASE },
+    Case { name: "own, turning in place", speed: 0.0, turn: 0.03, own: true, ..BASE },
+    Case { name: "own, oncoming", oncoming: Some(0.8), own: true, ..BASE },
+    Case { name: "own, backwards", speed: -0.5, own: true, ..BASE },
+    Case { name: "own, fixed", turn: 0.03, fixed: true, own: true, ..BASE },
+    Case { name: "turning", turn: 0.03, ..BASE },
+    Case { name: "oncoming", oncoming: Some(0.8), ..BASE },
     Case { name: "slow", speed: 0.3, ..BASE },
     Case { name: "fast", speed: 1.6, ..BASE },
     Case { name: "no shadow", shadow: false, ..BASE },
@@ -105,18 +123,38 @@ struct Hit {
     depth: f32,
     /// About the camera.
     at: [f32; 3],
-    car: bool,
+    /// Metres a frame it moves down the road.
+    speed: f32,
+    /// Goes and turns with the camera.
+    fixed: bool,
     colour: [f32; 3],
 }
 
-/// The ray through `uv` with the camera `z` metres down the road.
-fn trace(uv: [f32; 2], z: f32, shadow: bool) -> Hit {
+/// Parts of the picture that keep their place, across and down.
+const DASHBOARD: [std::ops::Range<f32>; 2] = [0.62..0.98, 0.8..1.0];
+const MAP: [std::ops::Range<f32>; 2] = [0.03..0.2, 0.7..0.95];
+
+/// What is drawn on them: lines and patches.
+fn marks(uv: [f32; 2]) -> [f32; 3] {
+    let line = |v: f32| v.rem_euclid(0.02) < 0.003;
+    if line(uv[0]) || line(uv[1]) { [0.9, 0.85, 0.3] } else { [0.1 + 0.3 * grain(uv[0] * 40.0, uv[1] * 40.0); 3] }
+}
+
+/// `p` as the camera of `frame` turns it, from its own axes to the road's.
+fn turned(case: &Case, frame: f32, [x, y, z]: [f32; 3]) -> [f32; 3] {
+    let (s, c) = (case.turn * (frame - (FRAMES as f32 - 1.5))).sin_cos();
+    [x * c + z * s, y, z * c - x * s]
+}
+
+/// The ray through `uv` of the camera of `frame`.
+fn trace(uv: [f32; 2], case: &Case, frame: f32, shadow: bool) -> Hit {
+    let z = frame * case.speed;
     let tan = (FOV / 2.0).tan();
     let (vx, vy) = ((uv[0] * 2.0 - 1.0) * tan * SIZE[0] as f32 / SIZE[1] as f32, (1.0 - uv[1] * 2.0) * tan);
     let (s, c) = PITCH.sin_cos();
-    let dir = [vx, vy * c + s, c - vy * s];
+    let dir = turned(case, frame, [vx, vy * c + s, c - vy * s]);
     let point = |t: f32| [dir[0] * t, EYE + dir[1] * t, dir[2] * t];
-    let mut best = Hit { depth: 4000.0, at: point(4000.0), car: false, colour: [0.55, 0.7, 0.9] };
+    let mut best = Hit { depth: 4000.0, at: point(4000.0), speed: 0.0, fixed: false, colour: [0.55, 0.7, 0.9] };
     if dir[1] < 0.0 {
         let t = -EYE / dir[1];
         let at = point(t);
@@ -129,7 +167,7 @@ fn trace(uv: [f32; 2], z: f32, shadow: bool) -> Hit {
             g *= 0.3;
         }
         if t < best.depth {
-            best = Hit { depth: t, at, car: false, colour: [g, g * 0.97, g * 0.92] };
+            best = Hit { depth: t, at, speed: 0.0, fixed: false, colour: [g, g * 0.97, g * 0.92] };
         }
     }
     for side in [-9.0f32, 9.0] {
@@ -139,35 +177,45 @@ fn trace(uv: [f32; 2], z: f32, shadow: bool) -> Hit {
             let w = at[2] + z;
             let lit = if w.rem_euclid(4.0) < 1.6 && at[1].rem_euclid(3.0) > 1.2 { 0.2 } else { 0.6 };
             let g = lit + 0.2 * grain(w * 6.0, at[1] * 6.0);
-            best = Hit { depth: t, at, car: false, colour: [g, g * 0.8, g * 0.6] };
+            best = Hit { depth: t, at, speed: 0.0, fixed: false, colour: [g, g * 0.8, g * 0.6] };
         }
+    }
+    if case.fixed && DASHBOARD.iter().zip(uv).all(|(range, v)| range.contains(&v)) {
+        return Hit { depth: 0.7, at: point(0.7), speed: 0.0, fixed: true, colour: marks(uv) };
     }
     let origin = [0.0, EYE, 0.0];
-    let (mut near, mut far, mut face) = (0.0f32, f32::MAX, 0);
-    for a in 0..3 {
-        let (p, q) = ((CAR[0][a] - origin[a]) / dir[a], (CAR[1][a] - origin[a]) / dir[a]);
-        if p.min(q) > near {
-            (near, face) = (p.min(q), a);
-        }
-        far = far.min(p.max(q));
-    }
-    if near < far && near > 0.0 && near < best.depth {
-        let at = point(near);
-        let mut colour = [[0.62, 0.63, 0.66], [0.78, 0.8, 0.82], [0.88, 0.88, 0.86]][face];
-        if face == 2 {
-            if at[0].abs() < 0.26 && (at[1] - 0.8).abs() < 0.08 {
-                colour = if (at[0] * 40.0).rem_euclid(2.0) < 1.0 { [0.1, 0.1, 0.4] } else { [0.9, 0.95, 0.9] };
-            } else if at[0].abs() > 0.65 && (at[1] - 0.95).abs() < 0.12 {
-                colour = [0.8, 0.08, 0.08];
+    let other = case.oncoming.map(|speed| (OTHER, -speed, (FRAMES as f32 - 1.5 - frame) * (speed + case.speed)));
+    for ([least, most], speed, ahead) in [(CAR, case.speed, 0.0)].into_iter().chain(other) {
+        let (mut near, mut far, mut face) = (0.0f32, f32::MAX, 0);
+        for a in 0..3 {
+            let from = origin[a] - [0.0, 0.0, ahead][a];
+            let (p, q) = ((least[a] - from) / dir[a], (most[a] - from) / dir[a]);
+            if p.min(q) > near {
+                (near, face) = (p.min(q), a);
             }
+            far = far.min(p.max(q));
         }
-        best = Hit { depth: near, at, car: true, colour };
+        if near < far && near > 0.0 && near < best.depth {
+            let at = point(near);
+            let across = at[0] - (least[0] + most[0]) / 2.0;
+            let mut colour = [[0.62, 0.63, 0.66], [0.78, 0.8, 0.82], [0.88, 0.88, 0.86]][face];
+            if face == 2 {
+                if across.abs() < 0.26 && (at[1] - 0.8).abs() < 0.08 {
+                    colour = if (across * 40.0).rem_euclid(2.0) < 1.0 { [0.1, 0.1, 0.4] } else { [0.9, 0.95, 0.9] };
+                } else if across.abs() > 0.65 && (at[1] - 0.95).abs() < 0.12 {
+                    colour = [0.8, 0.08, 0.08];
+                }
+            }
+            best = Hit { depth: near, at, speed, fixed: false, colour };
+        }
     }
     best
 }
 
-/// Where a point about the camera is on the screen.
-fn project(p: [f32; 3]) -> [f32; 2] {
+/// Where a point about the camera of `frame` is on the screen.
+fn project(p: [f32; 3], case: &Case, frame: f32) -> [f32; 2] {
+    // Turned back into the camera's axes.
+    let p = turned(&Case { turn: -case.turn, ..*case }, frame, p);
     let tan = (FOV / 2.0).tan();
     let (s, c) = PITCH.sin_cos();
     let (y, z) = (p[1] - EYE, p[2]);
@@ -194,12 +242,14 @@ fn draw<T: Copy + Default + Send>(size: [usize; 2], texel: impl Fn(usize, usize)
     out
 }
 
-fn picture(z: f32, shadow: bool) -> Vec<[u8; 4]> {
+fn picture(case: &Case, frame: f32) -> Vec<[u8; 4]> {
     draw(SIZE, |x, y| {
         let mut sum = [0.0f32; 3];
         for (dx, dy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-            let hit = trace([(x as f32 + dx) / SIZE[0] as f32, (y as f32 + dy) / SIZE[1] as f32], z, shadow);
-            for (s, c) in sum.iter_mut().zip(hit.colour) {
+            let uv = [(x as f32 + dx) / SIZE[0] as f32, (y as f32 + dy) / SIZE[1] as f32];
+            let map = case.fixed && MAP.iter().zip(uv).all(|(range, v)| range.contains(&v));
+            let colour = if map { marks(uv) } else { trace(uv, case, frame, case.shadow).colour };
+            for (s, c) in sum.iter_mut().zip(colour) {
                 *s += c / 4.0;
             }
         }
@@ -229,18 +279,16 @@ fn jitter(case: &Case, frame: usize) -> [f32; 2] {
 /// The depth and the vectors (to the frame before, in parts of the picture) of a frame.
 fn inputs(case: &Case, frame: usize) -> (Vec<f32>, Vec<[f32; 2]>) {
     let [jx, jy] = jitter(case, frame);
-    let z = frame as f32 * case.speed;
+    let frame = frame as f32;
     let (near, far) = (case.planes[0].min(case.planes[1]), case.planes[0].max(case.planes[1]));
     let both = draw(RENDER, |x, y| {
         let uv = [(x as f32 + 0.5 - jx) / RENDER[0] as f32, (y as f32 + 0.5 - jy) / RENDER[1] as f32];
-        let hit = trace(uv, z, false);
+        let hit = trace(uv, case, frame, false);
         let inverted = near * (far / hit.depth - 1.0) / (far - near);
         let depth = if case.inverted { inverted } else { 1.0 - inverted };
         let mut before = hit.at;
-        if !hit.car || case.car_as_world {
-            before[2] += case.speed;
-        }
-        let there = project(before);
+        before[2] += if case.car_as_world { case.speed } else { case.speed - hit.speed };
+        let there = if hit.fixed { uv } else { project(before, case, frame - 1.0) };
         [depth, there[0] - uv[0], there[1] - uv[1]]
     });
     (both.iter().map(|t| t[0]).collect(), both.iter().map(|t| [t[1], t[2]]).collect())
@@ -489,7 +537,7 @@ fn drive(rig: &mut Rig, swap_chain: *mut std::ffi::c_void, case: &Case) -> ([f64
     println!("  {}", context.provider);
     let mut took = Vec::with_capacity(FRAMES - 1);
     for frame in 0..FRAMES {
-        rig.fill(&shown, SIZE, format, &picture(frame as f32 * case.speed, case.shadow));
+        rig.fill(&shown, SIZE, format, &picture(case, frame as f32));
         let (d, v) = inputs(case, if case.late { frame.saturating_sub(1) } else { frame });
         rig.fill(&depth, RENDER, DXGI_FORMAT_R32_FLOAT, &d);
         rig.fill(&vectors, RENDER, DXGI_FORMAT_R32G32_FLOAT, &v);
@@ -515,9 +563,9 @@ fn drive(rig: &mut Rig, swap_chain: *mut std::ffi::c_void, case: &Case) -> ([f64
                 reset: frame == 0,
                 prior_depth: case.prior,
                 position: [0.0, EYE, frame as f32 * case.speed],
-                up: [0.0, c, -s],
-                right: [1.0, 0.0, 0.0],
-                forward: [0.0, s, c],
+                up: turned(case, frame as f32, [0.0, c, -s]),
+                right: turned(case, frame as f32, [1.0, 0.0, 0.0]),
+                forward: turned(case, frame as f32, [0.0, s, c]),
             })
             .unwrap();
         rig.tick(1);
@@ -528,10 +576,10 @@ fn drive(rig: &mut Rig, swap_chain: *mut std::ffi::c_void, case: &Case) -> ([f64
         }
     }
     let made = rig.read(&output);
-    let truth = picture((FRAMES as f32 - 1.5) * case.speed, case.shadow);
+    let truth = picture(case, FRAMES as f32 - 1.5);
     save(&format!("{}-made", case.name), &made);
     save(&format!("{}-true", case.name), &truth);
-    let pixel = |p: [f32; 3]| [0, 1].map(|a| ((project(p)[a] * SIZE[a] as f32).max(0.0) as usize).min(SIZE[a]));
+    let pixel = |p: [f32; 3]| [0, 1].map(|a| ((project(p, case, FRAMES as f32 - 1.5)[a] * SIZE[a] as f32).max(0.0) as usize).min(SIZE[a]));
     let [left, top] = pixel([CAR[0][0], CAR[1][1], CAR[0][2]]);
     let [right, bottom] = pixel([CAR[1][0], CAR[0][1], CAR[0][2]]);
     let differences = [

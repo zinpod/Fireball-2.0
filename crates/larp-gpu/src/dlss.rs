@@ -1842,10 +1842,10 @@ fn set_eval_common(
     map.set_f32(c"FrameTimeDeltaInMsec", frame_ms);
 }
 
-/// The title's pre-exposure where DLSS can use it (finite and above 0),
-/// else 1: a NaN, an infinity, a 0 or a negative one would darken or blank
-/// the picture DLSS hands back.
-fn sanitize_pre_exposure(pre_exposure: f32) -> f32 {
+/// The title's pre-exposure where DLSS and FSR can use it (finite and above
+/// 0), else 1: a NaN, an infinity, a 0 or a negative one would darken or
+/// blank the picture they hand back.
+pub(crate) fn sanitize_pre_exposure(pre_exposure: f32) -> f32 {
     if pre_exposure.is_finite() && pre_exposure > 0.0 { pre_exposure } else { 1.0 }
 }
 

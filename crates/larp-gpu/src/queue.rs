@@ -856,6 +856,8 @@ fn execute_borrowed(host: &crate::host::Host, lists: &[This]) {
 /// Runs the lists' host lists and waits for them (decision 0007). A queue
 /// that waits for a fence keeps them until the fence is reached.
 extern "system" fn execute(this: This, count: u32, lists: *const This) {
+    // Declared first, so dropped last: after every lock taken below.
+    let _last = crate::resource::LastReleases;
     if lists.is_null() {
         return;
     }
@@ -946,6 +948,12 @@ pub(crate) struct Plane {
     _rest: [u32; 7],
 }
 const _: () = assert!(std::mem::size_of::<Plane>() == 72);
+/// The title's call that submits, with no lists.
+#[cfg(test)]
+pub(crate) fn submit_nothing() {
+    execute(std::ptr::null(), 0, std::ptr::null());
+}
+
 /// Submission tagged with the frame it belongs to `(count, lists, frame
 /// token, flags)`; frames are paced elsewhere, so it runs as a plain one.
 extern "system" fn execute_x(this: This, count: u32, lists: *const This, _token: u64, _flags: u32) {

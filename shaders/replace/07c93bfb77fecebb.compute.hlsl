@@ -25,6 +25,8 @@
 // store and read of it here; the tiled lighting reads the byte as a plain visibility (byte / 255), which the
 // console's layout breaks into blocks. The other replacements of the same atlas and its two translated writers
 // (e6ac855a4cddb16d and eb9a057a81d18c42, crates/larp-shader/src/emit/by_hash/code.rs) take the same layout.
+// The tile's reductions (all lanes alike, minimum, sums) are over its 64 lanes, as on the console: the
+// translation's were each host wave's over its own 32, so lane 0 settled the tile from its upper half.
 static uint _15973;
 
 ByteAddressBuffer _54 : register(t252, space1);
@@ -45,6 +47,15 @@ struct SPIRV_Cross_Input
 };
 
 groupshared uint _79[1155];
+
+// The tile is one console wave of 64 lanes and two host waves of 32: each wave leaves its part of a
+// reduction here, and past a barrier both take the whole. A word is written once.
+groupshared uint g_half[2][9];
+void half_put(uint wave, uint k, uint v) { if (WaveIsFirstLane()) g_half[wave][k] = v; }
+bool half_or(uint k) { return (g_half[0][k] | g_half[1][k]) != 0u; }
+bool half_same(uint k) { return g_half[0][k] == g_half[1][k]; }
+float half_min(uint k) { return min(asfloat(g_half[0][k]), asfloat(g_half[1][k])); }
+float half_sum(uint k) { return asfloat(g_half[0][k]) + asfloat(g_half[1][k]); }
 
 #include "trace_shadow_rays.hlsli"
 
@@ -3486,7 +3497,9 @@ void comp_main()
         uint4 _13674 = WaveActiveBallot(4294967295u == _13667);
         uint _13675 = _13674.x;
         bool _13676 = _150 >= 32u;
-        bool _13684 = uint((countbits(_13676 ? 0u : _13675) + countbits(_13676 ? _13675 : 0u)) != 0u) != 0u;
+        half_put(_108 >> 5u, 0u, _13675);
+        GroupMemoryBarrierWithGroupSync();
+        bool _13684 = half_or(0u);
         uint _13690 = min(asuint(asfloat(_54.Load<uint>((_180 >> 2u) * 4 + 0))), 999999u);
         uint _13697 = min(asuint(asfloat(_54.Load<uint>((_254 >> 2u) * 4 + 0))), 999999u);
         uint _13703 = (_13636 >> 21u) & 1u;
@@ -3923,19 +3936,35 @@ void comp_main()
         uint _14792 = WaveReadLaneAt(_14790, _14791);
         uint4 _14795 = WaveActiveBallot(!(_14792 == _14790));
         uint _14796 = _14795.x;
-        uint _14803 = ((countbits(_13676 ? 0u : _14796) + countbits(_13676 ? _14796 : 0u)) != 0u) ? 0u : 1u;
-        bool _14804 = _14803 != 0u;
+        uint wave_14803 = ((countbits(_13676 ? 0u : _14796) + countbits(_13676 ? _14796 : 0u)) != 0u) ? 0u : 1u;
         uint _14805 = WaveReadLaneAt(_14767, _14791);
         bool _14806 = _14805 == _14767;
         uint4 _14808 = WaveActiveBallot(!_14806);
         uint _14809 = _14808.x;
-        bool _14818 = (((countbits(_13676 ? 0u : _14809) + countbits(_13676 ? _14809 : 0u)) != 0u) ? 0u : 1u) != 0u;
-        uint _14819 = WaveActiveMin(_14767);
-        float _14820 = WaveActiveSum(_14769);
-        float _14821 = WaveActiveSum((_14769 == 0.0f) ? 0.0f : _14786);
+        bool wave_14818 = (((countbits(_13676 ? 0u : _14809) + countbits(_13676 ? _14809 : 0u)) != 0u) ? 0u : 1u) != 0u;
+        uint wave_14819 = WaveActiveMin(_14767);
+        float wave_14820 = WaveActiveSum(_14769);
+        float wave_14821 = WaveActiveSum((_14769 == 0.0f) ? 0.0f : _14786);
         float _14822 = 1.0f / _13642;
         float _14827 = _13625 * _14822;
-        float _14836 = WaveActiveMin(asfloat((((-1000.0f) < _13599) || ((-1000.0f) > _13599)) ? asuint(((_13625 == 0.0f) || (_14822 == 0.0f)) ? 0.0f : _14827) : 1176256512u));
+        float wave_14836 = WaveActiveMin(asfloat((((-1000.0f) < _13599) || ((-1000.0f) > _13599)) ? asuint(((_13625 == 0.0f) || (_14822 == 0.0f)) ? 0.0f : _14827) : 1176256512u));
+        // The console compares every lane with its wave's first, lane 0 of the tile.
+        half_put(_108 >> 5u, 1u, wave_14803 == 0u ? 1u : 0u);
+        half_put(_108 >> 5u, 2u, _14792);
+        half_put(_108 >> 5u, 3u, wave_14818 ? 0u : 1u);
+        half_put(_108 >> 5u, 4u, _14805);
+        half_put(_108 >> 5u, 5u, asuint(wave_14820));
+        half_put(_108 >> 5u, 6u, asuint(wave_14821));
+        half_put(_108 >> 5u, 7u, asuint(wave_14836));
+        half_put(_108 >> 5u, 8u, wave_14819);
+        GroupMemoryBarrierWithGroupSync();
+        uint _14803 = (half_or(1u) || !half_same(2u)) ? 0u : 1u;
+        bool _14804 = _14803 != 0u;
+        bool _14818 = !half_or(3u) && half_same(4u);
+        uint _14819 = min(g_half[0][8], g_half[1][8]);
+        float _14820 = half_sum(5u);
+        float _14821 = half_sum(6u);
+        float _14836 = half_min(7u);
         uint _14842 = ((10000.0f < _14836) || (10000.0f > _14836)) ? asuint(_14836) : 0u;
         float _14843 = asfloat(_14842);
         uint4 _14849 = WaveActiveBallot((_14803 == 0u) && (4.0f < float(uint(_14843))));

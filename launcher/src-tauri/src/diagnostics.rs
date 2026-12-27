@@ -278,6 +278,7 @@ fn write_report(
         "Fireball problem report\n\n\
          diagnostics.txt: versions, PC summary, launch settings and recent log lines.\n\
          launcher.log: the launcher and game log.\n\
+         launcher.old.log: the log before it, when there is one.\n\
          crashes.log / prep-crashes.log: crash records, when there are any.\n\
          drawn-pipelines.txt: codes of the graphics pipelines your game used, to cut stutter for everyone.\n\n\
          Personal folders, user and computer names are replaced with placeholders such as <HOME>.\n\
@@ -285,8 +286,11 @@ fn write_report(
             .to_owned(),
     )];
     files.push(("diagnostics.txt", report(config, base, history, MAX_LINES, hw)));
-    if let Some(log) = redacted_tail(&base.join("logs").join("launcher.log"), REPORT_LOG_BYTES, &scrub) {
-        files.push(("launcher.log", log));
+    // A full log is set aside when the next run starts, so a crash just before that is in the old one.
+    for name in ["launcher.log", "launcher.old.log"] {
+        if let Some(log) = redacted_tail(&base.join("logs").join(name), REPORT_LOG_BYTES, &scrub) {
+            files.push((name, log));
+        }
     }
     let runtime = process::runtime_dir(&config.paths.larp_exe).ok();
     let crash = [Some(config.paths.data_dir.clone()), runtime]

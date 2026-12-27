@@ -100,7 +100,7 @@ impl<'a> Layout<'a> {
         if let Some(displayed) = fg.map(|f| f.fps).or(view.fps) {
             layout.push(10.0, HERO, Block::Hero { displayed, real: fg.and(view.fps), frame_ms: view.frame_ms });
         }
-        if fg.is_some() || view.upscaler.as_deref().is_some_and(|n| !n.is_empty()) || view.ray_tracing {
+        if fg.is_some() || view.frame_generation_idle.is_some() || view.upscaler.as_deref().is_some_and(|n| !n.is_empty()) || view.ray_tracing {
             layout.push(10.0, PILLS, Block::Pills(view));
         }
         let lows = view.lows;

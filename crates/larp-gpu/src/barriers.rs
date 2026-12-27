@@ -562,6 +562,16 @@ pub(crate) fn record_textures(list: &ID3D12GraphicsCommandList, barriers: &[Text
     }
 }
 
+/// [`Wait::CopyBefore`] on a list that may be no [`HostList`]: copies behind
+/// what shaders wrote. A legacy unordered access barrier orders such writes
+/// against each other only, not against a copy's read.
+pub(crate) fn copy_behind_writes(list: &ID3D12GraphicsCommandList) {
+    match list.cast::<ID3D12GraphicsCommandList7>() {
+        Ok(list7) => record(&list7, &[Wait::CopyBefore.global()], &[]),
+        Err(e) => crate::host::fail(format_args!("a host list is no ID3D12GraphicsCommandList7 ({e})")),
+    }
+}
+
 /// The barriers that take the whole of a depth texture from the common
 /// layout to DEPTH_STENCIL_WRITE and back: around the pass that draws a
 /// depth plane's twin into the plane (`crate::host::HostList::twin_out`),

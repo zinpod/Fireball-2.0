@@ -5710,6 +5710,18 @@ fn root_srv_at(sent: &mut Sent, list: &HostList, gpu: Option<u64>, param: u32, c
     true
 }
 
+/// Binds the buffer of zeros (`crate::shadow::zeros`) as the root constant
+/// buffer at `param`: one left unset is undefined, or the draw before's.
+/// False if there is no such buffer.
+fn root_cbv_zeros(sent: &mut Sent, list: &HostList, param: u32, compute: bool) -> bool {
+    let Some(gpu) = crate::shadow::zeros() else {
+        return false;
+    };
+    // SAFETY: an open list; the buffer lives as long as the process.
+    unsafe { sent.set(list, compute, param, Arg::Cbv, gpu) };
+    true
+}
+
 /// A kind of root argument a bind sends a host list ([`Sent`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -8169,7 +8181,12 @@ impl State {
                     else {
                         once!(slot, "root view: a shader reads one the title did not set");
                         // A root view left unset is undefined: zeros.
-                        if srv && !root_srv_at(&mut self.sent, list, None, param, compute) {
+                        let set = if srv {
+                            root_srv_at(&mut self.sent, list, None, param, compute)
+                        } else {
+                            root_cbv_zeros(&mut self.sent, list, param, compute)
+                        };
+                        if !set {
                             return false;
                         }
                         continue;
@@ -8199,7 +8216,14 @@ impl State {
                         Some(gpu) => gpu,
                         None => match root_view(list, &mut self.memo, address, size) {
                             Ok(Some(gpu)) => gpu,
-                            Ok(None) => continue,
+                            // Not the constants of the draw before.
+                            Ok(None) => {
+                                once!("root view: constants with no host copy are read as zeros");
+                                if !root_cbv_zeros(&mut self.sent, list, param, compute) {
+                                    return false;
+                                }
+                                continue;
+                            }
                             Err(_) => return false,
                         },
                     };
@@ -10006,11 +10030,16 @@ impl State {
         #[cfg(not(feature = "diagnostics"))]
         list.note_program(|| self.program_text("mesh"));
         let mut base = 0;
+        let mut whole = true;
         while base < x {
             let n = (x - base).min(most);
-            let Some(at) = list.records_place(r, u64::from(n) * rb) else { return false };
+            let Some(at) = list.records_place(r, u64::from(n) * rb) else {
+                whole = false;
+                break;
+            };
             if !self.bind_records_compute(list, &rec.cs) {
-                return false;
+                whole = false;
+                break;
             }
             let records = r.gpu + at;
             list.note_gpu_work();
@@ -10038,7 +10067,8 @@ impl State {
                 #[cfg(feature = "diagnostics")]
                 PrepPath::Direct,
             ) {
-                return false;
+                whole = false;
+                break;
             }
             self.records_topology(list);
             // SAFETY: an open list with the records' draw bound and the
@@ -10050,7 +10080,12 @@ impl State {
             self.sent.forget(false, rec.draw_param);
             base += n;
         }
+        // Also after a part that could not be made: the parts before it left
+        // the list on triangle lists.
         self.records_topology_back(list);
+        if !whole {
+            return false;
+        }
         crate::meshrecords::direct(cut);
         true
     }

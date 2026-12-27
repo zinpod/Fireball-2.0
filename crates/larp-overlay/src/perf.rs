@@ -22,6 +22,8 @@ pub struct PerfView {
     pub frames_ms: Vec<f32>,
     /// What reaches the screen while frame generation runs.
     pub frame_generation: Option<FrameGeneration>,
+    /// Fireball: why frame generation that is asked for shows nothing ("FG waiting"), for its pill.
+    pub frame_generation_idle: Option<String>,
     /// The size rendered at and the size put out.
     pub render: Option<([u32; 2], [u32; 2])>,
     pub lows: Option<Lows>,
@@ -229,6 +231,12 @@ mod tests {
             check_size(&v, 1.0);
             check_size(&v, 2.0);
         }
+        // Frame generation that shows nothing says why, and gets the row alone too.
+        v.frame_generation = None;
+        v.frame_generation_idle = Some("FG needs upscaling".into());
+        check_size(&v, 1.0);
+        let only = PerfView { frame_generation_idle: v.frame_generation_idle.clone(), ..Default::default() };
+        assert!(Layout::new(&only).blocks.iter().any(|(_, b)| matches!(b, Block::Pills(_))));
         // Pills alone still get their row.
         let only = PerfView { ray_tracing: true, ..Default::default() };
         assert!(Layout::new(&only).blocks.iter().any(|(_, b)| matches!(b, Block::Pills(_))));
@@ -263,6 +271,7 @@ mod tests {
             fps: Some(f32::MAX),
             frame_ms: Some(f32::INFINITY),
             frame_generation: Some(FrameGeneration { backend: long.clone(), ratio: 4.0, fps: 9999.0 }),
+            frame_generation_idle: Some(long.clone()),
             render: Some(([u32::MAX; 2], [u32::MAX; 2])),
             lows: Some(Lows { one_percent_ms: 0.0, tenth_percent_ms: f32::NAN, longest_ms: f32::MAX }),
             upscaler: Some(long.clone()),

@@ -1592,7 +1592,7 @@ unsafe impl Sync for Late {}
 
 enum ReadBy {
     Either,
-    /// `ours` can run before the write. Only the drain may read its result.
+    /// A write of the layer's own ([`ours`]): only the drain reads its result.
     DrainOnly,
 }
 

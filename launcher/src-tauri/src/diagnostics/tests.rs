@@ -356,6 +356,66 @@ fn report_tail_keeps_whole_redacted_lines() {
     assert_eq!(redacted_tail(&log, 15, &scrub).unwrap(), "third line\n");
     assert!(redacted_tail(&dir.path().join("missing.log"), 1024, &scrub).is_none());
 }
+
+#[test]
+fn report_carries_the_end_of_the_log_set_aside() {
+    use std::io::Read;
+    // The names to remove come from the environment: run again as a process with made-up ones.
+    const CHILD: &str = "VODKA_TEST_REPORT_NAMES";
+    if std::env::var_os(CHILD).is_none() {
+        let run = process::command(std::env::current_exe().unwrap())
+            .args(["--exact", "diagnostics::tests::report_carries_the_end_of_the_log_set_aside"])
+            .env(CHILD, "1")
+            .env("USERNAME", "Madeup Person")
+            .env("COMPUTERNAME", "MADEUP-BOX")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && out.contains("1 passed"), "{out}");
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    let mut config = Config::default();
+    config.paths.data_dir = base.join("data");
+    config.paths.larp_exe = base.join("fireball.exe");
+    let logs = base.join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    fs::write(logs.join("launcher.log"), "after the restart\n").unwrap();
+    // The archive's names, and the old log's text if it has one.
+    let save = || {
+        let path = write_report(&config, base, &History::default(), &hardware_fixture()).unwrap();
+        let mut zip = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+        let names: Vec<String> = zip.file_names().map(str::to_owned).collect();
+        let old = zip.by_name("launcher.old.log").ok().map(|mut file| {
+            let mut text = String::new();
+            file.read_to_string(&mut text).unwrap();
+            text
+        });
+        (names, old)
+    };
+    let (names, old) = save();
+    assert!(names.iter().any(|name| name == "launcher.log"));
+    assert_eq!(old, None);
+
+    let filler = "x".repeat(1023) + "\n";
+    let mut text = String::from("the oldest line\n");
+    text.push_str(&filler.repeat(REPORT_LOG_BYTES as usize / filler.len()));
+    text.push_str("signed in as madeup person on Madeup-Box today\n");
+    text.push_str(&format!("crash in {}\n", config.paths.data_dir.display()));
+    fs::write(logs.join("launcher.old.log"), text).unwrap();
+    let (names, old) = save();
+    let old = old.unwrap();
+    assert!(names.iter().any(|name| name == "launcher.log"));
+    assert!(old.len() as u64 <= REPORT_LOG_BYTES);
+    assert!(!old.contains("the oldest line"));
+    assert!(
+        old.ends_with("signed in as <PRIVATE> on <PRIVATE> today\ncrash in <DATA>\n"),
+        "the end is kept without personal paths, user or computer names"
+    );
+    assert!(!old.to_lowercase().contains("madeup"));
+}
+
 #[test]
 fn report_keeps_only_valid_pipeline_keys() {
     let dir = tempfile::tempdir().unwrap();

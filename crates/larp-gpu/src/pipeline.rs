@@ -98,6 +98,9 @@ impl<T> Published<T> {
 #[derive(Default)]
 struct CompileState {
     bits: AtomicU8,
+    /// Queued pipelines of the startup that still read its host code
+    /// (`make::early`).
+    readers: std::sync::atomic::AtomicU32,
     translation: Published<Translated>,
 }
 
@@ -146,9 +149,11 @@ static SHADERS: Mutex<Option<HashMap<[u8; 32], Arc<Shader>>>> = Mutex::new(None)
 static KEPT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 // Containers are never let go; translated DXIL may be shed after warmup (shed_dxil).
 
+/// The most host code held at once since the start, in bytes (`KEPT[3]`).
+static DXIL_PEAK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// What the shader table keeps in memory: containers and their bytes,
 /// translations and their bytes.
-#[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
 pub(crate) fn kept() -> [u64; 4] {
     use std::sync::atomic::Ordering::Relaxed;
     [
@@ -198,16 +203,9 @@ pub(crate) fn shed_dxil() {
     let mut count = 0u64;
     let mut freed = 0u64;
     for s in &snapshot {
-        for quad in [false, true] {
-            if let Some(bytes) = s.shed_dxil_if_safe(quad) {
-                count += 1;
-                freed += bytes;
-            }
-        }
-        if let Some(bytes) = s.shed_unreplaced_if_safe() {
-            count += 1;
-            freed += bytes;
-        }
+        let (slots, bytes) = s.shed_all_if_safe();
+        count += slots;
+        freed += bytes;
     }
     if count > 0 {
         tracing::info!(count, freed_mb = format_args!("{:.1}", freed as f64 / (1024.0 * 1024.0)), "shader translations: shed DXIL blobs after warmup (reloaded from shader cache on demand)");
@@ -278,7 +276,8 @@ impl Translated {
         let len = bytes.len() as u64;
         *self.dxil.lock().unwrap_or_else(|e| e.into_inner()) = Some(bytes);
         KEPT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        KEPT[3].fetch_add(len, std::sync::atomic::Ordering::Relaxed);
+        let held = KEPT[3].fetch_add(len, std::sync::atomic::Ordering::Relaxed) + len;
+        DXIL_PEAK.fetch_max(held, std::sync::atomic::Ordering::Relaxed);
     }
     /// Returns the shared binding plan computed once for this translation.
     pub(crate) fn plan(&self) -> Arc<host::Plan> {
@@ -333,6 +332,7 @@ impl Shader {
         reload(&self.container, quad)
     }
     /// Sheds held DXIL when safely reloadable; returns bytes freed. Never sheds `container`.
+    #[cfg(test)]
     pub(crate) fn shed_dxil_if_safe(&self, quad: bool) -> Option<u64> {
         self.shed_dxil_if_safe_with(quad, shed_dxil_enabled(), &crate::shader_cache::cached_dxil)
     }
@@ -348,8 +348,19 @@ impl Shader {
         let slot = if quad { &self.quad } else { &self.translated };
         shed_slot(slot, &self.container, quad, probe)
     }
-    pub(crate) fn shed_unreplaced_if_safe(&self) -> Option<u64> {
-        self.shed_unreplaced_if_safe_with(shed_dxil_enabled(), &crate::shader_cache::cached_dxil)
+    /// Sheds each of its translations that is safely reloadable: how many, and their bytes.
+    fn shed_all_if_safe(&self) -> (u64, u64) {
+        self.shed_all_if_safe_with(shed_dxil_enabled(), &crate::shader_cache::cached_dxil)
+    }
+    fn shed_all_if_safe_with(&self, enabled: bool, probe: &dyn Fn(&[u8], bool) -> Option<Vec<u8>>) -> (u64, u64) {
+        [
+            self.shed_dxil_if_safe_with(false, enabled, probe),
+            self.shed_dxil_if_safe_with(true, enabled, probe),
+            self.shed_unreplaced_if_safe_with(enabled, probe),
+        ]
+        .into_iter()
+        .flatten()
+        .fold((0, 0), |(count, freed), bytes| (count + 1, freed + bytes))
     }
     fn shed_unreplaced_if_safe_with(
         &self,
@@ -1827,12 +1838,12 @@ mod shed_tests {
             packed_shifts: false,
         }
     }
-    fn translated(dxil: Vec<u8>, replaced: bool) -> Translated {
+    pub(super) fn translated(dxil: Vec<u8>, replaced: bool) -> Translated {
         let mut t = Translated { host: host_shader(dxil), used: Vec::new(), stores: false, stores_by_address: false, stores_images: false, threads: None, replaced, dxil: Mutex::new(None), plan: OnceLock::new() };
         t.store_dxil();
         t
     }
-    fn shader(stage: &'static str, container: &[u8], normal: Option<Translated>, quad: Option<Translated>) -> Shader {
+    pub(super) fn shader(stage: &'static str, container: &[u8], normal: Option<Translated>, quad: Option<Translated>) -> Shader {
         let translated = OnceLock::new();
         let _ = translated.set(normal);
         let quad_lock = OnceLock::new();

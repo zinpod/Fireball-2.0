@@ -1137,6 +1137,9 @@ ByteAddressBuffer exposed : register(t1);
 #define UNITS_OF (OUTDOORS + 10)
 // the same two numbers as the final pass is given them.
 #define FINAL (OUTDOORS + 11)
+// Two a cell for `gather`: where it is and its whole weight, then its light with the brightest held
+// (`ready`).
+#define READY (OUTDOORS + 12)
 RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
 RWStructuredBuffer<float4> points : register(u2);
@@ -1473,6 +1476,21 @@ void place(uint3 at : SV_DispatchThreadID) {
 }
 #endif
 
+#ifdef READY_CELLS
+// What `gather` needs of a cell that is the same for each of its 14400 points, worked out once and
+// not 14400 times, and laid side by side as it is read.
+[numthreads(8, 4, 1)]
+void ready(uint3 at : SV_DispatchThreadID) {
+    uint i = at.y * CX + at.x;
+    float4 c = cells[CELLS + 1 + i];
+    float4 light = cells[i];
+    float3 L = light.rgb;
+    L *= min(1.0, cells[HELD].a / max(dot(L, LUMA), 1e-9));
+    cells[READY + 2 * i] = float4(c.xyz, c.w * light.a);
+    cells[READY + 2 * i + 1] = float4(L, 0.0);
+}
+#endif
+
 #ifdef GATHER
 #ifdef WALLS
 // The scene's 3D map (`crate::rtproxy`): its header (the camera's move since it was made, whether
@@ -1570,12 +1588,18 @@ void gather(uint3 at : SV_DispatchThreadID, uint me : SV_GroupIndex) {
     float whole = 0;
     float3 toward = 0, light = 0, red = 0, green = 0, blue = 0;
     for (uint i = 0; i < CELLS; i++) {
+#ifdef EACH_POINT
         float4 c = cells[CELLS + 1 + i];
         float3 L = cells[i].rgb;
         L *= min(1.0, held.a / max(dot(L, LUMA), 1e-9));
+        c.w *= cells[i].a;
+#else
+        float4 c = cells[READY + 2 * i];
+        float3 L = cells[READY + 2 * i + 1].rgb;
+#endif
         float3 d = c.xyz - p;
         float dd = dot(d, d);
-        float w = c.w * cells[i].a / (dd + r2);
+        float w = c.w / (dd + r2);
         float3 dir = d / sqrt(dd + 0.25 * r2);
 #ifdef WALLS
         // Behind a wall it counts for little, and for all where every one is: then nothing better
@@ -1949,7 +1973,7 @@ const AXES_AT: usize = 38;
 /// Bytes of the cells' buffer and of the points'.
 const CELLS: u64 = 64 * 36;
 // The last eight: `HELD`, `STATS`, `SPOILT`, `STREET`, `SKY`, `WATCH`, `OWN` and `RULE` in the shaders.
-const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + 1 + KEPT) * 16;
+const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + 1 + KEPT + 2 * CELLS) * 16;
 const KEPT: u64 = 11;
 // Includes the readiness element at POINTS_READY in the shaders.
 const POINT_BYTES: u64 = (160 * 90 * 3 + 1) * 16;
@@ -1974,6 +1998,12 @@ fn walls_asked() -> bool {
     *ON.get_or_init(|| crate::rtproxy::voxels_on() && std::env::var("LARP_AMBIENT_WALLS").map_or(true, |v| v.trim() != "0"))
 }
 
+/// Whether the cells are made ready once a frame for all points of `gather`
+/// (`LARP_AMBIENT_READY=0`: each point works them out for itself, as before; the light is the same).
+fn ready_asked() -> bool {
+    std::env::var("LARP_AMBIENT_READY").map_or(true, |v| v.trim() != "0")
+}
+
 /// The map's address and the camera's axes; `None`: no map, or not asked for.
 fn walls() -> Option<(u64, [u32; 9])> {
     if !walls_asked() {
@@ -1988,6 +2018,8 @@ struct Pass {
     keep: ID3D12PipelineState,
     mean: ID3D12PipelineState,
     place: ID3D12PipelineState,
+    /// Ahead of each `gather`. `None`: its points work the cells out themselves ([`ready_asked`]).
+    ready: Option<ID3D12PipelineState>,
     gather: ID3D12PipelineState,
     /// `gather` with the 3D map. `None`: it did not compile.
     gather_walls: Option<ID3D12PipelineState>,
@@ -2043,7 +2075,7 @@ fn make_root(device: &ID3D12Device) -> windows::core::Result<ID3D12RootSignature
     ])
 }
 
-fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -> windows::core::Result<Pass> {
+fn make(device: &ID3D12Device, ready: bool, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -> windows::core::Result<Pass> {
     let root = make_root(device)?;
     let pipeline = |part: &str, entry| -> windows::core::Result<ID3D12PipelineState> {
         let code = crate::host::compile(
@@ -2064,11 +2096,13 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
     let keep = pipeline("KEEP", s!("keep"))?;
     let mean = pipeline("KEEP", s!("mean"))?;
     let place = pipeline("PLACE", s!("place"))?;
-    let gather = pipeline("GATHER", s!("gather"))?;
+    let ready = if ready { Some(pipeline("READY_CELLS", s!("ready"))?) } else { None };
+    let points = if ready.is_some() { "GATHER" } else { "GATHER\n#define EACH_POINT" };
+    let gather = pipeline(points, s!("gather"))?;
     let map = {
         use larp_shader::emit::{VOXEL_CELL, VOXEL_HEADER, VOXELS_X, VOXELS_Y, VOXELS_Z};
         format!(
-            "GATHER\n#define WALLS\n#define MAP_CELL {VOXEL_CELL:?}\n#define MAP_HEADER {VOXEL_HEADER}\n#define MAP_X {VOXELS_X}\n#define MAP_Y {VOXELS_Y}\n#define MAP_Z {VOXELS_Z}"
+            "{points}\n#define WALLS\n#define MAP_CELL {VOXEL_CELL:?}\n#define MAP_HEADER {VOXEL_HEADER}\n#define MAP_X {VOXELS_X}\n#define MAP_Y {VOXELS_Y}\n#define MAP_Z {VOXELS_Z}"
         )
     };
     let gather_walls = pipeline(&map, s!("gather"))
@@ -2093,6 +2127,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
         keep,
         mean,
         place,
+        ready,
         gather,
         gather_walls,
         raise,
@@ -2112,7 +2147,7 @@ static PASS: OnceLock<Option<Pass>> = OnceLock::new();
 fn build() -> Option<Pass> {
     let host = host()?;
     // Readiness starts at zero in fresh committed buffers.
-    make(&host.device, |bytes| host.uav_buffer(crate::hostmem::Pool::Bind, bytes))
+    make(&host.device, ready_asked(), |bytes| host.uav_buffer(crate::hostmem::Pool::Bind, bytes))
         .inspect_err(|e| tracing::warn!(error = %e, "no stand-in for the indirect light"))
         .ok()
 }
@@ -2520,6 +2555,7 @@ pub(crate) fn without_depth(list: &HostList, views: &Views) -> bool {
 
 /// Records `pso`, a pass over the reflections' image alone, with `words` for its constants.
 fn bound_pass(list: &HostList, pass: &Pass, pso: &ID3D12PipelineState, views: &Views, words: [u32; WORDS]) {
+    crate::cardzones::own(list, "layer: the stand-in for reflections, without depth");
     let l = &list.list;
     // SAFETY: an open list with the heap of the view set; the title's program
     // has just used the image through this view, so its texture is in the
@@ -3231,6 +3267,14 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
         }
         _ => &pass.gather,
     };
+    // Named in the card's times: they were in those of the title's program just before.
+    crate::cardzones::own(list, match role {
+        Role::Resolve => "layer: the stand-in for the indirect light, after its resolve",
+        Role::Radiance => "layer: the stand-in for the indirect light, what the picture sends out",
+        Role::Air => "layer: the stand-in for the indirect light, in the air",
+        Role::Alpha => "layer: the stand-in for the indirect light, for glass and particles",
+        Role::Miss => "layer: the stand-in for reflections",
+    });
     let l = &list.list;
     // SAFETY: an open list with the heap of the views set; the title's
     // program has just used both views, so their textures are in the states
@@ -3265,6 +3309,9 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
             Role::Resolve => {
                 if constant == 0.0 {
                     run(&pass.place, 8, 9, 1);
+                    if let Some(ready) = &pass.ready {
+                        run(ready, 8, 9, 1);
+                    }
                     run(gather, 20, 45, 1);
                 }
                 if level > 0.0 || constant > 0.0 {
@@ -3275,6 +3322,9 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                 // The points afresh, from this frame's depth: the diffuse
                 // stand-in makes them later in the frame.
                 run(&pass.place, 8, 9, 1);
+                if let Some(ready) = &pass.ready {
+                    run(ready, 8, 9, 1);
+                }
                 run(gather, 20, 45, 1);
                 run(&pass.reflect, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
             }
@@ -3350,6 +3400,11 @@ mod on_a_card {
     impl Rig {
         /// `None` where [`crate::testcard::device`] finds no card.
         fn new() -> Option<Self> {
+            Self::with(true)
+        }
+
+        /// `ready`: whether the cells are made ready once for all points ([`ready_asked`]).
+        fn with(ready: bool) -> Option<Self> {
             let device = crate::testcard::device()?;
             // SAFETY: plain creations on a device of the test's own.
             unsafe {
@@ -3357,7 +3412,7 @@ mod on_a_card {
                 let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() }).ok()?;
                 let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(kind).ok()?;
                 let list: ID3D12GraphicsCommandList = device.CreateCommandList(0, kind, &allocator, None).ok()?;
-                let pass = make(&device, |bytes| Some(resource(&device, D3D12_HEAP_TYPE_DEFAULT, false, bytes))).expect("the passes");
+                let pass = make(&device, ready, |bytes| Some(resource(&device, D3D12_HEAP_TYPE_DEFAULT, false, bytes))).expect("the passes");
                 let heap: ID3D12DescriptorHeap = device
                     .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                         Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
@@ -3489,6 +3544,12 @@ mod on_a_card {
                 for (n, (pso, x, y)) in [(&self.pass.place, 8, 9), (&self.pass.keep, 8, 9), (&self.pass.mean, 1, 1), (gather, 20, 45)].into_iter().enumerate() {
                     if n > 0 {
                         l.EndQuery(&self.clock, D3D12_QUERY_TYPE_TIMESTAMP, n as u32 - 1);
+                    }
+                    // (In the gather's time.)
+                    if let (3, Some(ready)) = (n, &self.pass.ready) {
+                        crate::pipeline::host::set_own_pipeline(l, ready);
+                        l.Dispatch(8, 9, 1);
+                        uav_barrier(l);
                     }
                     crate::pipeline::host::set_own_pipeline(l, pso);
                     l.Dispatch(x, y, 1);
@@ -3818,6 +3879,35 @@ mod on_a_card {
         assert!((empty.0 - through.0).abs() < 0.01 * through.0 && (empty.1 - through.1).abs() < 0.01 * through.1);
         assert!(wall.0 < 0.5 * through.0, "{wall:?} {through:?}");
         assert!(wall.1 > 0.95 * through.1, "{wall:?} {through:?}");
+    }
+
+    /// A 3D map with `solid` in it, in the card's memory, and the axes of a camera that looks along the
+    /// scene's y (its x to the right, z up).
+    fn solid_map(rig: &mut Rig, solid: impl Fn([f32; 3]) -> bool) -> (ID3D12Resource, [f32; 9]) {
+        use larp_shader::emit::{VOXEL_CELL, VOXEL_HEADER, VOXELS_X, VOXELS_Y, VOXELS_Z};
+        let (sizes, header) = ([VOXELS_X, VOXELS_Y, VOXELS_Z].map(|n| n as usize), VOXEL_HEADER as usize);
+        let cells = sizes[0] * sizes[1] * sizes[2];
+        let bytes = header + cells / 8;
+        let up = resource(&rig.device, D3D12_HEAP_TYPE_UPLOAD, false, bytes as u64);
+        let map = resource(&rig.device, D3D12_HEAP_TYPE_DEFAULT, false, bytes as u64);
+        let mut at = std::ptr::null_mut();
+        // SAFETY: an upload buffer of ours; an open list, waited for before the buffer goes.
+        unsafe {
+            up.Map(0, None, Some(&mut at)).unwrap();
+            let words = std::slice::from_raw_parts_mut(at.cast::<u32>(), bytes / 4);
+            words.fill(0);
+            words[3] = 1;
+            for n in 0..cells {
+                let q = [n % sizes[0], n / sizes[0] % sizes[1], n / sizes[0] / sizes[1]];
+                if solid(std::array::from_fn(|a| (q[a] as f32 - (sizes[a] / 2) as f32) * VOXEL_CELL + VOXEL_CELL / 2.0)) {
+                    words[header / 4 + n / 32] |= 1 << (n % 32);
+                }
+            }
+            up.Unmap(0, None);
+            rig.list.CopyBufferRegion(&map, 0, &up, 0, bytes as u64);
+        }
+        rig.run();
+        (map, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0])
     }
 
     const TUNE: Tune = Tune { hold: 0.35, rim: 0.15, rise: 1.2, sink: 2.5, slack: 0.25, sample: 2 };
@@ -4257,6 +4347,57 @@ mod on_a_card {
                 }).count()
             };
             assert_eq!((seen(2), seen(1)), (4, 1), "{dx} {dy}");
+        }
+    }
+
+    /// Cells made ready once give every point the light it worked out for itself, through walls and not,
+    /// and with the brightest held.
+    #[test]
+    fn ready_cells_give_the_same_light() {
+        let (Some(mut each), Some(mut once)) = (Rig::with(false), Rig::with(true)) else { return };
+        let mut held = false;
+        for (hall, walls) in [(0.0, false), (0.1, false), (0.3, false), (0.3, true)] {
+            let mut lit = Vec::new();
+            for rig in [&mut each, &mut once] {
+                rig.map = walls.then(|| solid_map(rig, |p| (-0.5..0.0).contains(&p[0]) && p[1] > 0.0));
+                rig.show(kitchen(hall));
+                rig.frame(Estimator::Stabilized, TUNE, 1.0 / 16.0);
+                held |= rig.cell(HELD)[3] < 1e29;
+                lit.push(rig.read::<[f32; 4]>(CELL_BYTES, 160 * 90 * 3));
+            }
+            let most = lit[0].iter().flatten().fold(0.0f32, |a, v| a.max(v.abs()));
+            assert!(most > 0.0 && lit.iter().flatten().flatten().all(|v| v.is_finite()));
+            let off = lit[0].iter().flatten().zip(lit[1].iter().flatten()).fold(0.0f32, |a, (x, y)| a.max((x - y).abs()));
+            println!("hall {hall}, walls {walls}: brightest {most:.4}, farthest off {off:.3e}");
+            assert!(off <= 1e-4 * most, "{hall} {walls}: {off} of {most}");
+        }
+        assert!(held, "no frame held its brightest cells: that part was not tried");
+    }
+
+    /// The card's time for the points, worked out by each of them and with the cells made ready, taken
+    /// in turns (`cargo test -- --ignored --nocapture ready_costs`).
+    #[test]
+    #[ignore]
+    fn ready_costs() {
+        let (Some(mut each), Some(mut once)) = (Rig::with(false), Rig::with(true)) else { return };
+        for walls in [false, true] {
+            let mut took = [Vec::new(), Vec::new()];
+            for rig in [&mut each, &mut once] {
+                rig.map = walls.then(|| solid_map(rig, |p| (-0.5..0.0).contains(&p[0]) && p[1] > 0.0));
+                rig.show(kitchen(0.3));
+            }
+            for n in 0..400 {
+                for (took, rig) in took.iter_mut().zip([&mut each, &mut once]) {
+                    rig.frame(Estimator::Stabilized, TUNE, 1.0 / 16.0);
+                    // The first frames bring the card's clock up.
+                    if n >= 100 { took.push(rig.took[2]); }
+                }
+            }
+            let [before, after] = took.map(|mut t| { t.sort_by(f64::total_cmp); (t[t.len() / 2], t[t.len() / 20], t[t.len() * 19 / 20]) });
+            println!(
+                "walls {walls}: gather, median (5th to 95th percentile): each point {:.3} ms ({:.3} to {:.3}), cells made ready {:.3} ms ({:.3} to {:.3}), {:+.3} ms",
+                before.0, before.1, before.2, after.0, after.1, after.2, after.0 - before.0
+            );
         }
     }
 

@@ -1782,9 +1782,11 @@ impl Shard {
         if self.scratch.len() + len > SHARD_SCRATCH_CAP {
             return false;
         }
+        // Numbered before its bytes are taken, as a staged one: numbered
+        // after, older bytes could go behind another shard's newer ones.
+        let seq = next_seq();
         let scratch_off = append_taken(&mut self.scratch, from, len);
         let at = (from - start) as u64;
-        let seq = next_seq();
         self.pending_min_at = self.pending_min_at.min(at);
         self.pending_max_end = self.pending_max_end.max(at + len as u64);
         self.pending_small.push(ShardedSmallWrite {

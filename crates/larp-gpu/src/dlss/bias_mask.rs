@@ -1,6 +1,7 @@
 //! Isolate the two sources of DLSS history rejection when diagnosing shimmer.
 //! Inspired by ZerefDragnee1l's LarpCity #1558. VODKA normally supplies the
-//! title mask to SR and RR, with a luminance fallback only for RR.
+//! title mask to SR and RR. The luminance mask, only for RR, has to be asked
+//! for (`LARP_DLSS_BIAS_MASK=fallback`).
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -38,7 +39,7 @@ impl Policy {
     fn select(self, rr: bool, title: bool, fallback: bool) -> Source {
         if title && self.title_allowed() {
             Source::Title
-        } else if rr && fallback && matches!(self, Self::Auto | Self::Fallback) {
+        } else if rr && fallback && self == Self::Fallback {
             Source::Luminance
         } else {
             Source::None
@@ -80,15 +81,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_uses_the_title_then_rr_luminance() {
+    fn default_uses_only_the_titles_mask() {
         for setting in ["", "1", "auto", "unexpected"] {
             let mode = Policy::parse(setting);
             for rr in [false, true] {
                 assert_eq!(mode.select(rr, true, true), Source::Title);
                 assert_eq!(mode.select(rr, false, false), Source::None);
+                assert_eq!(mode.select(rr, false, true), Source::None);
             }
-            assert_eq!(mode.select(true, false, true), Source::Luminance);
-            assert_eq!(mode.select(false, false, true), Source::None);
         }
     }
 

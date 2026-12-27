@@ -160,7 +160,7 @@ const AUTO_OWN: bool = false;
 
 /// Why AMD's generator (0) or our own (1) was given up for the run alone, once it was: the other
 /// goes on. What stops both is in [`GAVE_UP`].
-static DOWN: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
+static DOWN: [OnceLock<Refusal>; 2] = [OnceLock::new(), OnceLock::new()];
 
 /// Whether our own generator stands in [`Generator::Fsr`]'s place, given what was `asked`
 /// ([`ASKED_GENERATOR`]), whether AMD's runtime and ours generate (`amd`, `ours`) and the newest
@@ -207,6 +207,8 @@ static FSR_RUNS: Mutex<Option<String>> = Mutex::new(None);
 
 /// Why a generator was given up for the run, once it was.
 static GAVE_UP: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
+/// FSR's side (ours too) was given up for the title's slow frames ([`Overload`]), not for errors.
+static TOO_SLOW: AtomicBool = AtomicBool::new(false);
 
 /// Frame generation does without [`prepare`] only where the layer does not
 /// answer the title's upscaler.
@@ -224,17 +226,18 @@ fn can(generator: Generator) -> bool {
 
 /// Why AMD's generator, or our `own`, does not generate in this run, if it does not.
 fn side_refusal(own: bool) -> Option<Refusal> {
-    if let Some(why) = DOWN[usize::from(own)].get() {
-        return Some(Refusal { blocked: Blocked::Stopped, why: format!("given up for the rest of the run: {why}") });
+    if let Some(refusal) = DOWN[usize::from(own)].get() {
+        return Some(refusal.clone());
     }
     if own { None } else { FFX_FOUND.get().and_then(|found| found.clone().err()) }
 }
 
 /// AMD's generator, or our `own`, is given up for the run; the other goes on where it is asked for,
-/// or under Auto.
-fn side_down(own: bool, why: std::fmt::Arguments) {
+/// or under Auto. `blocked` is why, for the menu.
+fn side_down(own: bool, blocked: Blocked, why: std::fmt::Arguments) {
     let name = if own { crate::fsrfg::OWN } else { "FSR" };
-    if DOWN[usize::from(own)].set(why.to_string()).is_ok() {
+    let refusal = Refusal { blocked, why: format!("given up for the rest of the run: {why}") };
+    if DOWN[usize::from(own)].set(refusal).is_ok() {
         RESERVED_EACH.store(0, Relaxed);
         tracing::error!("{name} frame generation is off for the rest of the run: {why}");
     }
@@ -243,13 +246,13 @@ fn side_down(own: bool, why: std::fmt::Arguments) {
 /// The most frames `generator` can generate to one of the title's, or why
 /// it cannot in this run.
 fn offered_by(generator: Generator) -> Result<u32, String> {
-    if let Some(why) = GAVE_UP[generator.index()].get() {
-        return Err(format!("given up for the rest of the run: {why}"));
-    }
     if generator == Generator::Fsr
         && let Some(refusal) = side_refusal(own())
     {
         return Err(refusal.why);
+    }
+    if let Some(why) = GAVE_UP[generator.index()].get() {
+        return Err(format!("given up for the rest of the run: {why}"));
     }
     OFFERED[generator.index()]
         .get()
@@ -393,8 +396,8 @@ pub fn status() -> String {
             None => format!("Intel XeSS frame generation is on (chosen at startup){cap_note}, waiting for the upscaler's frames; these entries count in a run without it."),
         };
     }
-    if let Some(why) = SAFE_START.get() {
-        return format!("Off for this run: the last run lost the card ({why}). It is as asked again at the next start.");
+    if let Some(why) = SAFE_START.why() {
+        return format!("Off for this run: the last run lost the card ({why}). Choose it again to turn it on now; it is as asked again at the next start.");
     }
     let asked = asked();
     if asked == 0 {
@@ -440,21 +443,91 @@ fn fsr_version() -> String {
 
 /// What was asked for (none in a safe start, [`card_loss_marker`]).
 fn asked() -> u32 {
-    if SAFE_START.get().is_some() {
+    if SAFE_START.why().is_some() {
         return 0;
     }
     ASKED.load(Relaxed)
 }
 
-/// Why frame generation stays off this run: the last run lost the card.
-static SAFE_START: OnceLock<String> = OnceLock::new();
+/// Frame generation off for a run after one that lost the card, until the
+/// player chooses it again.
+struct SafeStart {
+    why: OnceLock<String>,
+    lifted: AtomicBool,
+}
+
+impl SafeStart {
+    const fn new() -> Self {
+        SafeStart { why: OnceLock::new(), lifted: AtomicBool::new(false) }
+    }
+
+    /// Why frame generation stays off now, if it does.
+    fn why(&self) -> Option<&str> {
+        self.why.get().filter(|_| !self.lifted.load(Relaxed)).map(String::as_str)
+    }
+
+    /// True if this ended it.
+    fn lift(&self) -> bool {
+        self.why.get().is_some() && !self.lifted.swap(true, Relaxed)
+    }
+}
+
+static SAFE_START: SafeStart = SafeStart::new();
+
+/// The player chose frame generation in the menu: a safe start ends, and
+/// the choice counts from the title's next present.
+pub fn chosen_in_menu() {
+    if SAFE_START.lift() {
+        tracing::info!("frame generation: chosen in the menu, the safe start is over");
+    }
+}
+
+/// Why frame generation that is asked for shows nothing now, in a word or
+/// two for the F9 panel; `None` where none is asked for.
+pub(crate) fn idle_note() -> Option<&'static str> {
+    if crate::xefg::presents() || ASKED.load(Relaxed) == 0 {
+        return None;
+    }
+    Some(if SAFE_START.why().is_some() {
+        "FG off this run"
+    } else if ASKED_GENERATOR.load(Relaxed) == 3 {
+        // Asked for at the start, and missing or failed there.
+        "FG unavailable"
+    } else if offered().is_err() {
+        refused_note(ASKED_GENERATOR.load(Relaxed), Generator::BOTH.map(stopped))
+    } else if !crate::dlss::on() {
+        "FG needs upscaling"
+    } else {
+        "FG waiting"
+    })
+}
+
+/// `generator` ran and was given up: for FSR's place, whichever of the two is meant.
+fn stopped(generator: Generator) -> bool {
+    match side_refusal(own()).filter(|_| generator == Generator::Fsr) {
+        Some(refusal) => matches!(refusal.blocked, Blocked::Stopped | Blocked::TooSlow),
+        None => GAVE_UP[generator.index()].get().is_some(),
+    }
+}
+
+/// [`idle_note`] where nothing can generate, given what was `asked` and which generators were
+/// given up. Under Auto one that stopped says more than one that never was there.
+fn refused_note(asked: u32, [dlss, fsr]: [bool; 2]) -> &'static str {
+    let stopped = match asked {
+        1 => dlss,
+        2 | 4 => fsr,
+        _ => dlss || fsr,
+    };
+    if stopped { "FG stopped" } else { "FG unavailable" }
+}
+
 /// The file a lost card is noted in, for the next start.
 static MARKER: OnceLock<std::path::PathBuf> = OnceLock::new();
 
 /// Names the file that notes a lost card for the next start (beside the
 /// crash log), and reads it: a run after one that lost the card (device
-/// removed, or a card wait of seconds) starts with frame generation off,
-/// once; the note is then removed, so the start after is as asked.
+/// removed, or a card wait that never ended) starts with frame generation
+/// off, once; the note is then removed, so the start after is as asked.
 pub fn card_loss_marker(path: std::path::PathBuf) {
     crate::poolheap::card_loss_marker(path.with_file_name("card-lost-tiles.txt"));
     if let Some(why) = take_marker(&path) {
@@ -463,7 +536,7 @@ pub fn card_loss_marker(path: std::path::PathBuf) {
             "frame generation: off for this run (a safe start: the last run lost the card); it is as asked again at \
              the next start"
         );
-        let _ = SAFE_START.set(why);
+        let _ = SAFE_START.why.set(why);
     }
     let _ = MARKER.set(path);
 }
@@ -476,9 +549,55 @@ pub(crate) fn take_marker(path: &std::path::Path) -> Option<String> {
     Some(if why.is_empty() { "the card was lost".to_owned() } else { why })
 }
 
+/// What the notes for the next start stand for.
+struct Loss {
+    /// Waits for the card that are long and have not ended.
+    waits: u32,
+    /// The device was removed: nothing takes the notes back.
+    lost: bool,
+}
+
+impl Loss {
+    /// A long wait ended with the device still there; true if the notes go.
+    fn wait_over(&mut self) -> bool {
+        self.waits = self.waits.saturating_sub(1);
+        self.waits == 0 && !self.lost
+    }
+}
+
+static LOSS: Mutex<Loss> = Mutex::new(Loss { waits: 0, lost: false });
+
 /// Notes for the next start that the card was lost (`why`, one line).
-/// Only where frame generation was on: nothing else changes at that start.
 pub(crate) fn note_card_loss(why: &str) {
+    let mut loss = held(&LOSS);
+    loss.lost = true;
+    write_loss(why);
+}
+
+/// Notes a long wait for the card while it lasts, for a run that ends in
+/// it. [`card_wait_over`] takes the note back: a card that answers in the
+/// end was busy, not lost.
+pub(crate) fn note_card_wait(why: &str) {
+    let mut loss = held(&LOSS);
+    loss.waits += 1;
+    if !loss.lost {
+        write_loss(why);
+    }
+}
+
+/// A wait [`note_card_wait`] noted has ended, with the device still there.
+pub(crate) fn card_wait_over() {
+    let mut loss = held(&LOSS);
+    if loss.wait_over() {
+        if let Some(path) = MARKER.get() {
+            let _ = std::fs::remove_file(path);
+        }
+        crate::poolheap::forget_card_loss();
+    }
+}
+
+/// Only where frame generation was on: nothing else changes at that start.
+fn write_loss(why: &str) {
     crate::poolheap::note_card_loss(why);
     if generated_each() == 0 && ASKED.load(Relaxed) == 0 {
         return;
@@ -516,13 +635,26 @@ impl Overload {
     fn note(&mut self, now: Instant, step: Duration, over_budget: bool, own: bool) -> bool {
         let step = step.as_secs_f64();
         self.average = if self.average == 0.0 { step } else { self.average * 0.9 + step * 0.1 };
-        let slow = self.average >= if own { Self::SLOW_OWN } else { Self::SLOW }[usize::from(over_budget)];
-        if !slow {
+        if !self.slow(over_budget, own) {
             self.since = None;
             return false;
         }
         let since = *self.since.get_or_insert(now);
         now.saturating_duration_since(since) >= Self::SUSTAINED
+    }
+
+    fn slow(&self, over_budget: bool, own: bool) -> bool {
+        self.average >= if own { Self::SLOW_OWN } else { Self::SLOW }[usize::from(over_budget)]
+    }
+
+    /// AMD's generator is too slow here, and our own is not: ours can go on, with its own eight
+    /// seconds.
+    fn hand_over(&mut self, over_budget: bool, own: bool) -> bool {
+        let ours = !own && !self.slow(over_budget, true);
+        if ours {
+            self.since = None;
+        }
+        ours
     }
 }
 
@@ -841,6 +973,8 @@ static FAILED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
+/// The title's frames with no spacing to generate for ([`Cadence::arrive`]).
+static UNPACED: AtomicU64 = AtomicU64::new(0);
 static RESETS: AtomicU64 = AtomicU64::new(0);
 static LATE: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
@@ -1535,9 +1669,13 @@ impl Cadence {
         let Some(kept) = self.kept else { return true };
         let elapsed = now.saturating_duration_since(kept);
         let tolerance = interval / 4;
-        // A real-only recovery breaks the pair. Its next arrival may be a
-        // full interval later, so only enforce the lower bound in that case.
-        elapsed >= tolerance && (!self.paired || elapsed <= interval - tolerance)
+        // Half an interval is the aim. A frame that comes later than that
+        // still gains by a picture in between until a whole one has passed:
+        // then the picture before has been up for as long as a frame, and
+        // the title's own is due. A real-only recovery breaks the pair. Its
+        // next arrival may be a full interval later, so only the lower bound
+        // counts in that case.
+        elapsed >= tolerance && (!self.paired || elapsed < interval)
     }
 
     fn earliest_real(&self) -> Option<Instant> {
@@ -1869,9 +2007,12 @@ impl Presenting {
         self.kept_failures = 0;
     }
 
+    /// Shows the title's picture alone. A frame that was generated to still
+    /// leads up to the next one: only the caller knows of one that was not,
+    /// and [`Presenting::cut`]s there.
     fn real_only(&mut self, host: &Host, reason: &'static str) -> bool {
         tracing::trace!(reason, "FSR real frame only");
-        self.cut();
+        OBSERVED.clear();
         if let Some(at) = self.cadence.earliest_real() {
             wait_for_picture(at);
         }
@@ -2292,16 +2433,26 @@ pub(crate) fn present(
     let step = p.cadence.arrive(arrival, focused_window(swap_chain));
     if let Some(step) = step {
         let over_budget = crate::cardmem::figures().is_some_and(|f| f.over_budget());
-        if held(&OVERLOAD).note(arrival, step, over_budget, own()) {
-            give_up(
-                generator,
-                format_args!(
-                    "the title's own frames came {:.0} ms apart for 8 s{} (frame generation needs far faster \
-                     ones and was adding to a card that could not keep up)",
-                    step.as_secs_f64() * 1000.0,
-                    if over_budget { " with the card over its memory budget" } else { "" }
-                ),
+        let ours = own();
+        let mut overload = held(&OVERLOAD);
+        if overload.note(arrival, step, over_budget, ours) {
+            let why = format!(
+                "the title's own frames came {:.0} ms apart for 8 s{} (frame generation needs far faster \
+                 ones and was adding to a card that could not keep up)",
+                overload.average * 1000.0,
+                if over_budget { " with the card over its memory budget" } else { "" }
             );
+            if overload.hand_over(over_budget, ours) {
+                side_down(false, Blocked::TooSlow, format_args!("{why}"));
+                // Ours is made next: a card short of memory does not hold both. Chosen by name
+                // AMD's stays, as this frame would start to make it again.
+                if own() && let Some(old) = p.feature.take() {
+                    p.retire(Box::new(old));
+                }
+            } else {
+                TOO_SLOW.store(true, Relaxed);
+                give_up(generator, format_args!("{why}"));
+            }
         }
     }
     let inputs = take_submitted();
@@ -2320,6 +2471,7 @@ pub(crate) fn present(
     }
     let Some(step) = step else {
         tracing::trace!("FSR warm-up or discontinuity, presenting real frame");
+        UNPACED.fetch_add(1, Relaxed);
         p.cut();
         return false;
     };
@@ -2387,7 +2539,7 @@ pub(crate) fn present(
                 p.refused = Some(wanted);
                 // Auto goes on with the other one.
                 if ASKED_GENERATOR.load(Relaxed) == 0 {
-                    side_down(wanted.own, format_args!("it could not be made"));
+                    side_down(wanted.own, Blocked::Stopped, format_args!("it could not be made"));
                 }
             }
         }
@@ -2480,7 +2632,7 @@ pub(crate) fn present(
         }
     }, |_| wanted.own || !crate::ffx::FAULT.load(Relaxed));
     if !wanted.own && crate::ffx::FAULT.load(Relaxed) {
-        side_down(false, format_args!("a FidelityFX call faulted inside AMD's runtime"));
+        side_down(false, Blocked::Stopped, format_args!("a FidelityFX call faulted inside AMD's runtime"));
     }
     // What the list names, until it has run.
     p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.clone())));
@@ -2510,10 +2662,11 @@ pub(crate) fn present(
             p.failures += 1;
             if p.failures >= FAILURES_TO_GIVE_UP {
                 p.failures = 0;
-                side_down(wanted.own, format_args!("{FAILURES_TO_GIVE_UP} generations failed in a row, the last: {why}"));
+                side_down(wanted.own, Blocked::Stopped, format_args!("{FAILURES_TO_GIVE_UP} generations failed in a row, the last: {why}"));
             }
         }
         // The title's picture is in ours: shown from there, once.
+        p.cut();
         return p.real_only(host, "generation failed");
     }
     RESERVED_EACH.store(each, Relaxed);
@@ -2525,13 +2678,18 @@ pub(crate) fn present(
     debug_assert_eq!(each, 1);
     if !p.cadence.permit(Instant::now(), caught_up) {
         DROPPED.fetch_add(1, Relaxed);
+        // Not shown, but the generator has this frame: the next is generated
+        // from it. Starting anew would lose that one's generated picture too.
         return p.real_only(host, if caught_up { "catch-up" } else { "spacing" });
     }
     let first = p.show(host, Shown::Generated(0), true);
     let previous = p.cadence.kept_due.filter(|_| p.cadence.paired);
     let Some(due) = p.cadence.interval.and_then(|interval| first.due(interval, previous)) else {
         DROPPED.fetch_add(1, Relaxed);
-        p.cut();
+        // The spacing was missed while the list was recorded, as above.
+        if !matches!(first, Show::NotSubmitted) {
+            p.cut();
+        }
         return match first {
             Show::Called { hr, .. } if hr > 0 => {
                 // Occlusion and other statuses are ambiguous. Do not replay.
@@ -3316,6 +3474,79 @@ fn pacer(host: &'static Host) {
     }
 }
 
+/// What became of the title's frames under AMD's or our own generator since
+/// the last line.
+#[cfg(any(test, not(feature = "diagnostics")))]
+struct Outcome {
+    title: u64,
+    /// Generated pictures that a present put on the screen.
+    shown: u64,
+    /// Generated, and let go for their spacing or a failed present.
+    dropped: u64,
+    /// Of the title's frames, those that came while the one before waited.
+    late: u64,
+    no_inputs: u64,
+    no_camera: u64,
+    /// Read back at once by the title (photos), and frames while the generator is made.
+    aside: u64,
+    /// The first ones, after a gap of over 100 ms, and without the window in front.
+    unpaced: u64,
+    failed: u64,
+    /// Generated with no frame before them: no picture in between.
+    anew: u64,
+}
+
+#[cfg(any(test, not(feature = "diagnostics")))]
+impl Outcome {
+    fn line(&self, name: &str) -> Option<String> {
+        if self.title == 0 {
+            return None;
+        }
+        Some(format!(
+            "frame generation ({name}) since the last line: {} generated pictures shown to {} frames of the game \
+             ({:.0}%), {} generated with nothing before them; not shown: {} for their spacing, {} without the upscaler's inputs, {} without a \
+             camera, {} for a photo or while the generator was made, {} after a gap or in the background, \
+             {} failed; {} frames came before the last one was shown",
+            self.shown,
+            self.title,
+            self.shown as f64 * 100.0 / self.title as f64,
+            self.anew,
+            self.dropped,
+            self.no_inputs,
+            self.no_camera,
+            self.aside,
+            self.unpaced,
+            self.failed,
+            self.late,
+        ))
+    }
+}
+
+/// The frame rate's log line, every few seconds: whether generated pictures
+/// reach the screen. Streamline and XeSS say so themselves, and a build with
+/// diagnostics counts the same in [`report`].
+#[cfg(not(feature = "diagnostics"))]
+pub(crate) fn line() {
+    let take = |v: &AtomicU64| v.swap(0, Relaxed);
+    let outcome = Outcome {
+        title: take(&TITLE_FRAMES),
+        shown: take(&GENERATED_PRESENTED),
+        dropped: take(&DROPPED),
+        late: take(&LATE),
+        no_inputs: take(&NO_INPUTS),
+        no_camera: take(&NO_CAMERA),
+        aside: take(&STEPPED_ASIDE),
+        unpaced: take(&UNPACED),
+        failed: take(&FAILED[Generator::Fsr.index()]),
+        anew: take(&RESETS),
+    };
+    if running() == Some(Generator::Fsr)
+        && let Some(line) = outcome.line(Generator::Fsr.name())
+    {
+        tracing::info!("{line}");
+    }
+}
+
 /// The report's line (diagnostics builds): what was counted since the last;
 /// inactive owners remain visible until their outstanding work drains.
 #[cfg(feature = "diagnostics")]
@@ -3341,6 +3572,7 @@ pub(crate) fn report(frames: f64) {
     tracing::debug!(?fsr_holds, ?dlss_holds, attempts = take(&ATTEMPTS), successes = presented,
         generated_successes = take(&GENERATED_PRESENTED), statuses = take(&STATUS),
         errors = take(&ERRORS), resize_canceled = take(&CANCELED), undelivered = take(&UNDELIVERED),
+        unpaced = take(&UNPACED),
         "FSR presentation outcomes");
     tracing::debug!(
         "  frame generation {}: per second {:.1} frames generated by DLSS and {:.1} by FSR, {:.1} presented by \
@@ -3525,6 +3757,20 @@ mod tests {
             let mut o = Overload::default();
             assert_eq!((0..400).any(|i| o.note(t + ms(step) * i, ms(step), over, true)), trips, "{step} ms, over budget {over}");
         }
+        // Too slow for AMD's: ours goes on where it still can, and has its own eight seconds.
+        for (step, over, ours) in [(55, false, true), (47, true, true), (68, false, false), (55, true, false)] {
+            let mut o = Overload::default();
+            let at = (0..400).find(|&i| o.note(t + ms(step) * i, ms(step), over, false)).expect("too slow for AMD's");
+            assert_eq!(o.hand_over(over, false), ours, "{step} ms, over budget {over}");
+            assert!(!o.hand_over(over, true), "nothing comes after ours");
+            if ours {
+                assert!((at + 1..at + 400).all(|i| !o.note(t + ms(step) * i, ms(step), over, true)));
+                // Slower still: ours goes too, but not before its time.
+                let start = t + ms(step) * (at + 400);
+                let end = (0..400).find(|&i| o.note(start + ms(90) * i, ms(90), over, true)).expect("too slow for ours");
+                assert!(ms(90) * end >= Overload::SUSTAINED);
+            }
+        }
         // A hitch now and then (one slow frame in four) does not trip.
         let mut o = Overload::default();
         let mut now = t;
@@ -3557,6 +3803,63 @@ mod tests {
         assert!(!path.exists(), "read once, then removed");
         assert_eq!(super::take_marker(&path), None, "the start after is as asked");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_log_says_how_many_generated_pictures_were_shown() {
+        use super::Outcome;
+        let mut o = Outcome {
+            title: 200, shown: 140, dropped: 30, late: 2, no_inputs: 4, no_camera: 5, aside: 6, unpaced: 8, failed: 7, anew: 3,
+        };
+        let line = o.line("Fireball").unwrap();
+        assert!(line.starts_with(
+            "frame generation (Fireball) since the last line: 140 generated pictures shown to 200 frames of the game (70%)"
+        ));
+        assert!(line.contains("not shown: 30 for their spacing, 4 without the upscaler's inputs, 5 without a camera, 6 for"));
+        assert!(line.contains(" 8 after a gap or in the background, 7 failed; 2 frames"), "{line}");
+        o.title = 0;
+        assert_eq!(o.line("Fireball"), None);
+    }
+
+    #[test]
+    fn f9_says_stopped_where_auto_had_only_the_generator_that_stopped() {
+        use super::refused_note;
+        // A GTX 1660: DLSS was never there, FSR's place was given up.
+        for (asked, stopped, note) in [
+            (0, [false, true], "FG stopped"),
+            (2, [false, true], "FG stopped"),
+            (4, [false, true], "FG stopped"),
+            (1, [false, true], "FG unavailable"),
+            (0, [true, false], "FG stopped"),
+            (0, [false, false], "FG unavailable"),
+        ] {
+            assert_eq!(refused_note(asked, stopped), note, "{asked} {stopped:?}");
+        }
+    }
+
+    #[test]
+    fn a_safe_start_holds_until_the_player_chooses_again() {
+        let start = super::SafeStart::new();
+        assert!(!start.lift() && start.why().is_none(), "an ordinary start has nothing to end");
+        let start = super::SafeStart::new();
+        start.why.set("device removed".to_owned()).unwrap();
+        assert_eq!(start.why(), Some("device removed"));
+        assert!(start.lift());
+        assert_eq!(start.why(), None);
+        assert!(!start.lift(), "said once");
+    }
+
+    #[test]
+    fn only_a_wait_that_ended_with_the_card_there_takes_the_note_back() {
+        use super::Loss;
+        let mut one = Loss { waits: 1, lost: false };
+        assert!(one.wait_over());
+        // Two threads wait: the note stays until both have their answer.
+        let mut two = Loss { waits: 2, lost: false };
+        assert!(!two.wait_over());
+        assert!(two.wait_over());
+        // A removed device signals every fence, which ends the waits too.
+        assert!(!Loss { waits: 1, lost: true }.wait_over());
     }
 
     #[test]
@@ -3688,6 +3991,8 @@ mod tests {
                     assert!(!cadence.permit(due, false));
                     assert!(!cadence.permit(due + us(period / 2), true));
                     assert!(cadence.permit(entry + us(period), false));
+                    // Late, but the picture in between still halves the wait.
+                    assert!(cadence.permit(due + us(period * 9 / 10), false));
                     assert!(!cadence.permit(due + us(period), false));
                 }
             }

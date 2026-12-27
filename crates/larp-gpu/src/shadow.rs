@@ -5728,6 +5728,12 @@ fn lookup(address: u64, len: u64, end: u64) -> Result<Option<Arc<Shadow>>, Uploa
         if candidate.is_none() && !needs_card {
             return Ok(None);
         }
+        // Before another thread can find it: a sweep ([`card_dirty`]) without
+        // it would leave what that thread refreshed off its submission. One
+        // that is not stored ends, and its entry with it.
+        if let Some(copy) = candidate.as_ref().filter(|c| c.card.is_some()) {
+            CARDED.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(copy));
+        }
         // On allocation failure, recheck the entry once. Another thread
         // may have won, or a mapped write may now be possible.
         let mut no_memory = false;
@@ -5821,9 +5827,6 @@ fn lookup(address: u64, len: u64, end: u64) -> Result<Option<Arc<Shadow>>, Uploa
             }
             if let Some(old) = old {
                 crate::host::retire(old);
-            }
-            if copy.card.is_some() {
-                CARDED.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(copy));
             }
             crate::cardmem::placeline::note(copy);
             note_small(copy);
@@ -6441,6 +6444,10 @@ pub(crate) fn place_move(copy: &Arc<Shadow>, bytes: u64, frame: u64) -> bool {
     };
     let Some(replacement) = replacement else { return false };
     let replacement = Arc::new(replacement);
+    if !copy.window {
+        // Before another thread can find it, as in [`lookup`].
+        CARDED.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&replacement));
+    }
     let old = if copy.window {
         let mut map = LOOSE.write().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = map.get_mut(&(start, len)).filter(|s| Arc::ptr_eq(s, copy)) else {
@@ -6466,7 +6473,6 @@ pub(crate) fn place_move(copy: &Arc<Shadow>, bytes: u64, frame: u64) -> bool {
         let old = entry.shadow.replace(replacement.clone()).expect("matched the old shadow");
         crate::descriptor::stage::changed(start, entry.end);
         drop(map);
-        CARDED.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&replacement));
         old
     };
     old.place.promoted();

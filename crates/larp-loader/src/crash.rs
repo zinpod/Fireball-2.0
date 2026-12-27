@@ -1114,6 +1114,7 @@ fn always_stepped_over(site: &str, next: u8) -> bool {
 /// # Safety
 /// `info` is the exception pointers the system passed to the handler.
 unsafe fn step_over_stall_break(info: *mut EXCEPTION_POINTERS) -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
     // SAFETY: the system passes valid exception pointers.
     let (record, context) = unsafe { (&*(*info).ExceptionRecord, &mut *(*info).ContextRecord) };
     if record.ExceptionCode != EXCEPTION_BREAKPOINT {
@@ -1133,10 +1134,22 @@ unsafe fn step_over_stall_break(info: *mut EXCEPTION_POINTERS) -> bool {
     if !always_stepped_over(site.as_str(), code[1]) {
         return false;
     }
-    static SAID: std::sync::Once = std::sync::Once::new();
-    SAID.call_once(|| eprintln!("larp: the title's frame-stall break (int3) at {site} was stepped over, as a debugger would"));
+    // As in a report: no stdio lock, and a closed stderr is no error. `eprintln!` would panic on
+    // one, and a panic cannot leave the handler.
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        report_stall_break(&mut SehStderr, site.as_str());
+    }
     context.Rip = at as u64 + 1;
     true
+}
+
+fn report_stall_break(out: &mut dyn Write, site: &str) {
+    let line = fixed!(
+        1024,
+        "larp: the title's frame-stall break (int3) at {site} was stepped over, as a debugger would"
+    );
+    report_line(out, line.as_str());
 }
 
 /// `module+rva`, or the bare address.
@@ -2348,6 +2361,24 @@ mod heap_tests {
 
 #[cfg(test)]
 mod stall_break_tests {
+    /// The handler goes on when the launcher's end of stderr is closed; a panic there would end
+    /// the game.
+    #[test]
+    fn the_stepped_over_line_survives_a_closed_stderr() {
+        use super::report_stall_break;
+        let (reader, mut broken) = std::io::pipe().unwrap();
+        drop(reader);
+        report_stall_break(&mut broken, "larp-image-b99f876b74d4a77f.dll+0x2279daa");
+
+        let mut text = Vec::new();
+        report_stall_break(&mut text, "larp-image-b99f876b74d4a77f.dll+0x2279daa");
+        assert_eq!(
+            String::from_utf8(text).unwrap(),
+            "larp: the title's frame-stall break (int3) at larp-image-b99f876b74d4a77f.dll+0x2279daa \
+             was stepped over, as a debugger would\n"
+        );
+    }
+
     #[test]
     fn the_frame_stall_break_is_always_stepped_over() {
         use super::always_stepped_over;

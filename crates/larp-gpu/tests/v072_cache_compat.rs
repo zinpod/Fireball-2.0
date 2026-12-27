@@ -228,7 +228,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "dfa62c038ce7788f3afc362247d43f2fb5d59dab0fc4503462cf7128df85afbd",
+        "7d8d34efe9e15d198823e2437c8080d17fec05ede33d6bdb416a8e9e28bb7fdf",
     );
 }
 
@@ -329,22 +329,24 @@ fn shipped_replacements() {
         assert_eq!(
             digest,
             expected[name.as_str()],
-            "SHA-256 differs from 0.9.2's package: {name}"
+            "SHA-256 differs from the release list: {name}"
         );
     }
 }
 
 // The replacement shaders of Fireball 0.9.2's published Fireball-win64.zip (SHA-256
 // 3ec24ca5f8824e6763a60c37feed94fe34be5ff3247b14a75859376bae2a2948), so an update
-// keeps players' prepared shaders. Built with Windows SDK 10.0.26100.0 DXC from a
-// checkout with CRLF line endings: the text files' hashes follow those too.
+// keeps players' prepared shaders. Two are newer, changed in 0.9.5 on purpose:
+// 07c93bfb77fecebb.compute.dxil and 4e816e1ef600ddcf.compute.dxil. Built with
+// Windows SDK 10.0.26100.0 DXC from a checkout with CRLF line endings: the text
+// files' hashes follow those too.
 const SHA256SUMS: &str = "\
 de3daa9ed4448c0a306cff3dc79f18f15428899816ecbdde098fea1123be51bd  002e93a6cc2aa355.compute.dxil
 1d48092f7ddacfac7162f30d7f12e4801a52840c5072d732af0931e748c80908  002e93a6cc2aa355.compute.interface
 7126f85a9f064e7dccc50e3bb2ebbce23331ecee544da7cb6b2c5ff1f0e739bb  002e93a6cc2aa355.compute.views
 3c8229cb935c48aac4aa437f4c009710399874f9bf46faab8859ea2409ae60e8  02737aba304c298a.compute.dxil
 877c95c95cdf63b96a6f7a9369f70e439598fe886a46930c163bd4e344c05c1c  02737aba304c298a.compute.views
-26f77c07f86637ee3987ef438ac2899547018e2e54ed160f49fa37889f92f84f  07c93bfb77fecebb.compute.dxil
+a01054f0364d8720cf10f2215226a799bd22f1d4552e0f5d6da0df1b11147eeb  07c93bfb77fecebb.compute.dxil
 f075e8bae00fd0f80d636bb15bf5c68c0ea430870de2efdfc5ce2fcf6fff67c3  07c93bfb77fecebb.compute.interface
 73129455323847d38a3d3d6e7b79b5e841417beaf42933924bacb4298f336391  07c93bfb77fecebb.compute.views
 f18974b2d75cbb4a7914078a9403428b71c0850f100ac00615c3a9035e9e2e7d  07fb4c723c4241ed.compute.dxil
@@ -404,7 +406,7 @@ c759c0fa0ba6fc056f8573176b3271844c9d38b0799d40627e921e394a871bda  41d9434155880e
 e16d4b6d9b6f933e4adc3e728f59c208b6e1a345410972dd846021292d2ca3c5  43ce3255529b200a.compute.views
 dc8a61ce561ac1f01c03a85095ae631c1f84c4860f216e32fd79fb8932801144  47c46db387f30d7e.compute.dxil
 8a89cb407d20fccec866b7b1df8ff997a4498619b8cf363cdcfa4e2e435b7c09  47c46db387f30d7e.compute.views
-336c32ba82b94e7b172ca32bb59f9b5dfa8067a4257caa1dacde4c4dc33b606c  4e816e1ef600ddcf.compute.dxil
+6ffb1072ef76f8a82ce0acbaad876281abd320f044739ba12de4473a7f0f6825  4e816e1ef600ddcf.compute.dxil
 6395f1a1c9fdeb8ee5bb9c76e8d90a10f74b9d63c0360a5978ed3a53b11d8c28  4e816e1ef600ddcf.compute.views
 dd51702e3d325fa83c6bb70f02234b0ea7253d12e3fe7d9ea28316df8f788886  51ada146938b49a2.compute.dxil
 3d6eeba8a1ab25a37a93877f12d2abe8bf2e5465a24ad2bb7d787597a8197656  51ada146938b49a2.compute.views

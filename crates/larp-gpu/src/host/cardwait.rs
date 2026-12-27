@@ -40,6 +40,8 @@ pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
     let start = Instant::now();
     let bound = bound();
     let mut on_slow = Some(on_slow);
+    // SAFETY: a plain query on the live device.
+    let removed = || super::host().is_some_and(|host| unsafe { host.device.GetDeviceRemovedReason() }.is_err());
     loop {
         let slice = if mode == Mode::Watchdog {
             1000
@@ -52,9 +54,10 @@ pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
             let elapsed = start.elapsed();
             if elapsed >= Duration::from_secs(1) {
                 tracing::warn!(what, ms = elapsed.as_millis() as u64, "card wait ended");
-                if elapsed >= Duration::from_secs(5) {
-                    crate::dlssfg::note_card_loss(&format!("a card wait of {} ms ({what})", elapsed.as_millis()));
-                }
+            }
+            // Noted below. A removed device ends the wait too, and keeps its note.
+            if on_slow.is_none() && !removed() {
+                crate::dlssfg::card_wait_over();
             }
             return;
         }
@@ -64,10 +67,7 @@ pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
                 result.0
             ));
         }
-        // SAFETY: a plain query on the live device.
-        if let Some(host) = super::host()
-            && unsafe { host.device.GetDeviceRemovedReason() }.is_err()
-        {
+        if removed() {
             super::fail(format_args!(
                 "host GPU device removed while waiting for {what}"
             ));
@@ -86,6 +86,7 @@ pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
         if elapsed >= Duration::from_secs(5)
             && let Some(on_slow) = on_slow.take()
         {
+            crate::dlssfg::note_card_wait(&format!("a card wait that had not ended after {} s ({what})", elapsed.as_secs()));
             on_slow();
         }
     }

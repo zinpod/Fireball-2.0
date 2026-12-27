@@ -68,6 +68,11 @@ Surface point_of(uint2 at) {
     return p;
 }
 
+// How much of a surface's vector lies between the later picture and the one made. It goes evenly in
+// the world, and so not on the screen when it comes nearer: a road that runs out from under the
+// camera is farther along its vector half way.
+float share_back(float now_at, float then_at) { return back * then_at / lerp(now_at, then_at, back); }
+
 // The same number worked out by another program may differ in its last bits.
 #define SAME 256u
 uint nearness(float z) { return asuint(1.0 / z); }
@@ -97,7 +102,7 @@ void main(uint3 at : SV_DispatchThreadID) {
     uint nearest_to = nearness(lerp(p.now_at, p.then_at, back)), earlier = nearness(p.then_at);
     int2 first;
     float4 share;
-    round_about(float2(at.xy) + 0.5 + p.motion * back * size, first, share);
+    round_about(float2(at.xy) + 0.5 + p.motion * share_back(p.now_at, p.then_at) * size, first, share);
     int i;
     for (i = 0; i < 4; i++) {
         int2 to = first + int2(i & 1, i >> 1);
@@ -122,7 +127,7 @@ void main(uint3 at : SV_DispatchThreadID) {
     uint nearest_to = nearness(lerp(p.now_at, p.then_at, back));
     int2 first;
     float4 share;
-    round_about(float2(at.xy) + 0.5 + p.motion * back * size, first, share);
+    round_about(float2(at.xy) + 0.5 + p.motion * share_back(p.now_at, p.then_at) * size, first, share);
     for (int i = 0; i < 4; i++) {
         int2 to = first + int2(i & 1, i >> 1);
         if (share[i] > 0.05 && inside(to) && middle[to] <= nearest_to + SAME) field_out[to] = float4(p.motion, min(p.now_at, FARTHEST), min(p.then_at, FARTHEST));
@@ -157,7 +162,8 @@ float3 still_world(float2 middle_of, float z) {
 float4 carried_on(float4 g, int2 q, int2 p) {
     // The sky.
     if (g.z > 0.5 * planes.y) return g;
-    float2 middle_of = (float2(q) + 0.5) / size - g.xy * back;
+    float part = share_back(g.z, g.w);
+    float2 middle_of = (float2(q) + 0.5) / size - g.xy * part;
     int2 c = clamp(int2(floor(middle_of * size)), int2(0, 0), int2(size) - 1);
     float one = 1.0 / distance_of(depth[c]);
     // The depth there is another surface's: nothing is known of how this one goes on.
@@ -173,19 +179,21 @@ float4 carried_on(float4 g, int2 q, int2 p) {
     bool stands = dot(off, off) < 1.0;
     float z = g.z;
     [unroll] for (int n = 0; n < 5; n++) {
-        float2 to = here - g.xy * back;
+        float2 to = here - g.xy * part;
         z = 1.0 / clamp(one + dot(change, to * size - float2(c) - 0.5), 0.4 * one, 2.5 * one);
         if (stands) {
             float3 m = still_world(to, z);
             g.xy = m.xy;
             g.w = m.z;
+            part = share_back(z, m.z);
         }
     }
     if (!stands) g.w *= z / g.z;
     g.z = z;
     return g;
 }
-// The vector of each texel of the picture made, and whether its surface was to be seen then and now.
+// The vector of each texel of the picture made; its `share_back`, below 0 where its surface was not
+// to be seen then; and whether it is to be seen now.
 [numthreads(8, 8, 1)]
 void main(uint3 at : SV_DispatchThreadID) {
     int2 p = int2(at.xy);
@@ -214,14 +222,15 @@ void main(uint3 at : SV_DispatchThreadID) {
             }
         }
     }
-    float2 to_then = f.xy * (1.0 - back) * size, to_now = f.xy * back * size;
+    float part = share_back(f.z, f.w);
+    float2 to_then = f.xy * (1.0 - part) * size, to_now = f.xy * part * size;
     bool hidden_then = false, hidden_now = false;
     for (int i = 0; i < 4; i++) {
         float2 corner = float2(p) + float2(i & 1, i >> 1);
         hidden_then = hidden_then || covered_then(int2(floor(corner + to_then)), f.w);
         hidden_now = hidden_now || covered_now(int2(floor(corner - to_now)), f.z);
     }
-    filled_out[p] = float4(f.xy, hidden_then ? 0.0 : 1.0, hidden_now ? 0.0 : 1.0);
+    filled_out[p] = float4(f.xy, hidden_then ? -part : part, hidden_now ? 0.0 : 1.0);
 }
 #endif
 
@@ -244,8 +253,8 @@ void main(uint3 at : SV_DispatchThreadID) {
     if (at.x >= uint(w) || at.y >= uint(h)) return;
     float2 uv = (float2(at.xy) + 0.5) / float2(w, h);
     float4 f = filled.SampleLevel(smooth, texel_at(uv), 0);
-    float2 to_then = f.xy * (1.0 - back), to_now = f.xy * back;
-    bool then_seen = f.z > 0.5 && on_screen(uv + to_then), now_seen = f.w > 0.5 && on_screen(uv - to_now);
+    float2 to_then = f.xy * (1.0 - abs(f.z)), to_now = f.xy * abs(f.z);
+    bool then_seen = f.z > 0.0 && on_screen(uv + to_then), now_seen = f.w > 0.5 && on_screen(uv - to_now);
     float along = 0.0, stand = 0.0;
     for (int i = 0; i < 5; i++) {
         float2 d = i == 4 ? 0.0 : (float2(i & 1, i >> 1) * 2.0 - 1.0) * 4.0 / float2(1920.0, 1080.0);
@@ -263,12 +272,13 @@ void main(uint3 at : SV_DispatchThreadID) {
 void main(uint3 at : SV_DispatchThreadID) {
     if (at.x >= uint(picture.x) || at.y >= uint(picture.y)) return;
     float2 uv = (float2(at.xy) + 0.5) / picture;
-    float2 motion = filled.SampleLevel(smooth, texel_at(uv), 0).xy;
-    float2 to_then = motion * (1.0 - back), to_now = motion * back;
+    float3 f = filled.SampleLevel(smooth, texel_at(uv), 0).xyz;
+    float2 to_then = f.xy * (1.0 - abs(f.z)), to_now = f.xy * abs(f.z);
     // Half seen counts as hidden: the edge of what covers it is blurred over a texel.
-    float2 seen = filled.SampleLevel(smooth, uv, 0).zw;
-    float then_share = seen.x > 0.999 && on_screen(uv + to_then) ? 1.0 : 0.0;
-    float now_share = seen.y > 0.999 && on_screen(uv - to_now) ? 1.0 : 0.0;
+    bool seen_then = all(filled.GatherBlue(smooth, uv) > 0.0);
+    bool seen_now = filled.SampleLevel(smooth, uv, 0).w > 0.999;
+    float then_share = seen_then && on_screen(uv + to_then) ? 1.0 : 0.0;
+    float now_share = seen_now && on_screen(uv - to_now) ? 1.0 : 0.0;
     // Of the two, the nearer in time counts for more.
     float part = then_share == now_share ? 1.0 - back : now_share;
     float3 c = lerp(then.SampleLevel(smooth, uv + to_then, 0).rgb, now.SampleLevel(smooth, uv - to_now, 0).rgb, part);

@@ -88,6 +88,16 @@ pub(crate) unsafe fn add_ref_alive(this: This) -> bool {
         .is_ok()
 }
 
+/// Gives back a reference unless it is the last one, which the caller then
+/// still has. Whether it was given back.
+pub(crate) fn release_unless_last(this: This) -> bool {
+    // SAFETY: `this` is one of our objects, and the caller has a reference.
+    unsafe { &*this }
+        .refs
+        .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |n| (n > 1).then(|| n - 1))
+        .is_ok()
+}
+
 pub(crate) extern "system" fn release(this: This) -> u32 {
     // SAFETY: `this` is one of our objects.
     let refs = &unsafe { &*this }.refs;

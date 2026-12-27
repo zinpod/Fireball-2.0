@@ -2283,7 +2283,9 @@ fn claim_pending(
     active: usize,
     workers: usize,
 ) -> Option<Arc<Recording>> {
-    if ready.is_empty() || smallest && active < workers {
+    // Free workers have first pick, but only of as much as they can take:
+    // asleep on one list, the submitter would leave the surplus queued.
+    if ready.is_empty() || smallest && ready.len() <= workers.saturating_sub(active) {
         return None;
     }
     // The smallest is usually still queued. Avoid a search of READY
@@ -4182,7 +4184,8 @@ mod scheduler_tests {
             assert!(first.is_none());
             assert_eq!(wake, n);
             let ready = &mut held(&queue).queue;
-            assert!(claim_pending(ready, &pending, true, 5, 6).is_none());
+            let queued = ready.len();
+            assert!(claim_pending(ready, &pending, true, 0, queued).is_none());
             assert!(Arc::ptr_eq(&take_ready(ready, true, true).unwrap(), jobs.last().unwrap()));
             for expected in &jobs[..2] {
                 assert!(Arc::ptr_eq(&claim_pending(ready, &pending, true, 6, 6).unwrap(), expected));
@@ -4192,6 +4195,22 @@ mod scheduler_tests {
             assert_eq!(ready.len(), 1);
             assert!(Arc::ptr_eq(&ready[0], &other));
         }
+    }
+
+    #[test]
+    fn submitter_helps_with_what_free_workers_cannot_take() {
+        let jobs: Vec<_> = (1..=4).map(|words| {
+            let r = job(true);
+            r.handed_words.store(words, Release);
+            r
+        }).collect();
+        let mut ready = VecDeque::from(jobs.clone());
+        // One worker of six is free, for four lists.
+        for expected in &jobs[..3] {
+            assert!(Arc::ptr_eq(&claim_pending(&mut ready, &jobs, true, 5, 6).unwrap(), expected));
+        }
+        assert!(claim_pending(&mut ready, &jobs, true, 5, 6).is_none(), "the last is the worker's");
+        assert_eq!(ready.len(), 1);
     }
 
     #[test]

@@ -3562,11 +3562,19 @@ pub(crate) fn land_needed() {
         NEEDED_ANY.store(false, Release);
         std::mem::take(&mut *jobs)
     };
+    // What no worker has yet is run first, while the workers finish theirs:
+    // a wait for one of those must not spend the budget of the others.
+    // Unclaimed jobs stay on the worker queue once the budget is spent.
+    let mut rest = Vec::new();
     for job in jobs {
-        // Leave unclaimed jobs on the worker queue once the budget is spent.
         if Instant::now() < deadline && let Some(detile) = job.claim() {
             run_loaded_detile(job.handle, detile);
-        } else if !job.landing.wait_timeout(deadline.saturating_duration_since(Instant::now())) {
+        } else {
+            rest.push(job);
+        }
+    }
+    for job in rest {
+        if !job.landing.wait_timeout(deadline.saturating_duration_since(Instant::now())) {
             LAND_TIMEOUTS.fetch_add(1, Relaxed);
         }
     }
@@ -4901,19 +4909,18 @@ mod loaded_tests {
         }
         let before = LAND_TIMEOUTS.load(Relaxed);
         land_needed();
+        // The job no worker had is run, though those before it are slow.
+        assert_uploaded(queued.handle, &c);
         // Inspect actual waits instead of imposing a wall-clock upper bound
         // on the test thread, which may itself have been descheduled.
         assert!(first.landing.waited.load(Relaxed));
         assert!(!second.landing.waited.load(Relaxed));
-        assert_eq!(LAND_TIMEOUTS.load(Relaxed), before + 3);
-        assert!(queued.cell.lock().unwrap().is_some());
+        assert_eq!(LAND_TIMEOUTS.load(Relaxed), before + 2);
         assert!(take().is_empty());
         run_loaded_detile(first.handle, first_detile);
         assert_uploaded(first.handle, &a);
         run_loaded_detile(second.handle, second_detile);
         assert_uploaded(second.handle, &b);
-        queued.run();
-        assert_uploaded(queued.handle, &c);
     }
 
     #[test]

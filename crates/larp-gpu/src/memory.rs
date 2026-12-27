@@ -78,6 +78,8 @@ struct Memory {
     free: Vec<u32>,
     /// Numbers handed out so far: each hand-out's id (`Numbered::id`).
     handed: u64,
+    /// How often an idle copy ([`IDLE_FRAMES`]) was named again.
+    woken: std::cell::Cell<u64>,
     /// Per host view heap (by address): the first slot of its run, the
     /// hand-out whose view each slot shows (0: the null view), and
     /// `handed` when the run was last brought up to date.
@@ -111,6 +113,11 @@ impl Numbered {
     fn span(&self) -> (u64, u64) {
         let (start, len) = self.shadow.span();
         self.section.map_or((start, len), |(at, n)| (start + at, n))
+    }
+
+    /// Whether nothing named it in the [`IDLE_FRAMES`] frames before `now`.
+    fn idle(&self, now: u64) -> bool {
+        self.used.get() + IDLE_FRAMES <= now
     }
 
     fn key(&self) -> (usize, u64) {
@@ -211,6 +218,7 @@ impl Memory {
             by_shadow: HashMap::new(),
             free: Vec::new(),
             handed: 0,
+            woken: std::cell::Cell::new(0),
             heaps: HashMap::new(),
             frame: u64::MAX,
             now: crate::frame::current(),
@@ -230,7 +238,7 @@ impl Memory {
         let n = self.entry(page).0;
         if n != 0 {
             if let Some(Some(c)) = self.copies.get(n as usize - 1) {
-                c_used(c, self.now);
+                self.named(c);
             }
             return Ok(());
         }
@@ -318,9 +326,17 @@ impl Memory {
             }
         }
         if let Some(Some(c)) = self.copies.get(n) {
-            c_used(c, self.now);
+            self.named(c);
         }
         Ok(())
+    }
+
+    /// Something names a page of `c` now.
+    fn named(&self, c: &Numbered) {
+        if c.idle(self.now) {
+            self.woken.set(self.woken.get() + 1);
+        }
+        c.used.set(c.used.get().max(self.now));
     }
 
     /// Directory entry `page` as the CPU wrote it: the copy's number (0:
@@ -400,6 +416,9 @@ impl Memory {
             }
         }
         self.by_shadow.remove(&c.key());
+        // The last hold of it if the title's buffer has ended: a list still
+        // running can have reached it through a pointer it read.
+        crate::host::retire(c.shadow);
         self.free.push(n as u32);
         GIVEN_BACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -420,19 +439,27 @@ impl Memory {
                 unsafe { at.write_volatile(0) };
             }
         }
-        if !pages.is_empty() {
-            // Each is an access that read 0 or was dropped.
-            static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 50 {
-                tracing::warn!(
-                    pages = pages.len(),
-                    first = format_args!("{:#x}", u64::from(pages[0]) * PAGE),
-                    "title memory by address: shaders touched pages that had no copy (those accesses read 0 or were dropped); the copies are made now"
-                );
-            }
+        if pages.is_empty() {
+            return;
         }
-        for page in pages {
-            let _ = self.map(u64::from(page) * PAGE);
+        let started = std::time::Instant::now();
+        let left = left_without(&pages, |page| self.map(u64::from(page) * PAGE));
+        // Each is an access that read 0 or was dropped. A page that gets no
+        // copy is noted again every frame a shader touches it: the first 50
+        // are said, then ever fewer.
+        static SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        if n <= 50 || n.is_power_of_two() {
+            tracing::warn!(
+                frames = n,
+                pages = pages.len(),
+                first = format_args!("{:#x}", u64::from(pages[0]) * PAGE),
+                made = pages.len() - left.len(),
+                failed = left.len(),
+                first_failed = left.first().map(|(page, why)| format!("{:#x}: {why}", u64::from(*page) * PAGE)),
+                us = started.elapsed().as_micros() as u64,
+                "title memory by address: shaders touched pages that had no copy (those accesses read 0 or were dropped)"
+            );
         }
     }
 
@@ -444,9 +471,20 @@ impl Memory {
     }
 }
 
-/// Notes copy `c` named in frame `now`.
-fn c_used(c: &Numbered, now: u64) {
-    c.used.set(c.used.get().max(now));
+/// Those of `pages` that `map` could not give a copy, each with why.
+fn left_without(pages: &[u32], mut map: impl FnMut(u32) -> Result<(), &'static str>) -> Vec<(u32, &'static str)> {
+    pages.iter().filter_map(|&page| map(page).err().map(|why| (page, why))).collect()
+}
+
+#[test]
+fn every_page_is_tried_and_each_failure_kept_with_its_reason() {
+    let mut tried = Vec::new();
+    let left = left_without(&[7, 8, 9], |page| {
+        tried.push(page);
+        if page == 7 { Ok(()) } else { Err("no copy holds the page") }
+    });
+    assert_eq!(tried, [7, 8, 9]);
+    assert_eq!(left, [(8, "no copy holds the page"), (9, "no copy holds the page")]);
 }
 
 fn memory() -> std::sync::MutexGuard<'static, Option<Memory>> {
@@ -641,7 +679,8 @@ pub(crate) fn ready(
     // it has not brought up to date, or not declared written, would be read
     // as it stands and its stores never looked for. Keyed by hand-out (a
     // number given back and handed out again is another copy), and looked
-    // over only when numbers were handed out since the list last looked.
+    // over only when numbers were handed out, or idle copies (below) named
+    // again, since the list last looked.
     // Keys: bits 63 and 62 set, then the kind in bits 61..59, apart from
     // textures' and the others'.
     //
@@ -658,7 +697,7 @@ pub(crate) fn ready(
     let looks = [(0, 2, true), (1, 3, writes)];
     let now = m.now;
     for (epoch, each, wanted) in looks {
-        if !wanted || !list.first_use(key(epoch, m.handed)) {
+        if !wanted || !list.first_use(key(epoch, m.handed + m.woken.get())) {
             continue;
         }
         let count = |w: usize, bytes: u64| {
@@ -669,14 +708,16 @@ pub(crate) fn ready(
             WHOLE[W_LISTS].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         for c in m.copies.iter().flatten() {
-            if !list.first_use(key(each, c.id)) {
-                continue;
-            }
             let (start, len) = c.span();
-            if c.used.get() + IDLE_FRAMES <= now {
+            // Before its key, which is for the look that brings it up to
+            // date: this list may name it yet.
+            if c.idle(now) {
                 if each == 2 {
                     count(W_IDLE, len);
                 }
+                continue;
+            }
+            if !list.first_use(key(each, c.id)) {
                 continue;
             }
             if each == 2 {

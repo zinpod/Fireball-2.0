@@ -222,6 +222,10 @@ The log reports frame intervals of 65 ms or more after startup. Search for `hitc
 
 Each hitch report shows the time and volume of data copied from the game's memory during preparation (`copies_ms`, `copies_mb`). `copyback_ms` measures time spent comparing and copying results back, and `copyback_mb` counts the data that changed. Both pairs measure activity between consecutive presents. Worker activity can cross frame boundaries, so compare several reports from the same view before attributing a slowdown to copying or streaming.
 
+`stages_ms` splits the time since the last present spent submitting work, by stage, and `longest_submission_ms` is the same for the longest submission. `lock` and `waits` are time spent waiting for other work. `execute` and `after` come after preparation. The line `submissions, ms per frame by stage` gives the averages every few seconds.
+
+`title_fence_waits` and `title_fence_ms` count the game's own waits for the graphics card that ended since the last present, and their time together. Several threads can wait at once, so the sum can exceed the frame.
+
 Optional environment variables for troubleshooting are listed below. Restart the game after changing one.
 
 | Variable | Effect |
@@ -235,6 +239,8 @@ Optional environment variables for troubleshooting are listed below. Restart the
 | `LARP_IN_WORLD_PIPELINE_WORKERS=2` | Limit pipeline workers after startup to two, capped by the startup worker count. |
 | `LARP_LAZY_PIPELINES=1` | Skip replay of the full pipeline list. Compute, bake, cull and previously used graphics pipelines still load at startup. Leave Lazy Pipeline Compilation off for the smoothest first visit to a scene. |
 | `LARP_DRAWN_RETRY=0` | Restore the previous startup order and memory rules for graphics pipelines from earlier sessions, for comparisons: with under 2 GiB of RAM free they are released and not retried. By default those that make a draw wait are made first and kept while 2 GiB of commit and 256 MiB of RAM are free, up to an estimated 256 MiB. Released ones are retried in batches at the end of loading and while playing, when memory allows. |
+| `LARP_SHED_EARLY=0` | Keep the host code of every shader read at startup in RAM until the whole pipeline list is made, as before, for comparisons. By default each is released once no queued pipeline reads it and the shader cache on disk has the same bytes. |
+| `LARP_AMBIENT_READY=0` | Low-end mode: have each point of the indirect light's stand-in work out every cell of the picture for itself, as before, for comparisons. By default what is the same for all points is worked out once a frame. The light is the same. |
 | `LARP_PIPELINE_BANNER=startup` | Show compilation progress only during startup. The launcher's hide option still takes precedence. |
 | `LARP_KEEP_GRAPHICS_PIPELINES=base` | Keep extra base pipelines in RAM. `all` adds quad variants. Both can increase startup time and memory use. Extra retention stops below 4 GiB of physical or commit headroom. Leave unset for selective preloading. |
 | `LARP_RR_PREWARM_SR=0` | Skip early creation of the fallback upscaler on high-memory GPUs. |

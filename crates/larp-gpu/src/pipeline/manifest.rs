@@ -165,6 +165,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_FG_HUDLESS",
     // Which of our own light passes runs.
     "LARP_AMBIENT_WALLS",
+    "LARP_AMBIENT_READY",
     "LARP_WARM_SIBLINGS",
     "LARP_IN_WORLD_PIPELINE_WORKERS",
     "LARP_HITCH_MS",
@@ -304,6 +305,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_VIEW_STRIPES",
     "LARP_UPLOAD_TAILS",
     "LARP_SHED_DXIL",
+    "LARP_SHED_EARLY",
     "LARP_COMPACT_TEXTURES",
     "LARP_COMPACT_TIMING",
     "LARP_GPU_DETILE",
@@ -564,6 +566,14 @@ pub(crate) fn expected(key: &str) -> Option<String> {
     let key = hex16(key)?;
     let name = *state(loaded).entries.get(&key)?;
     Some(to_hex(&name))
+}
+
+/// Whether a pipeline with `key` made only for its blob is passed over
+/// undescribed, if that blob is still on disk.
+pub(super) fn lists(key: &str) -> bool {
+    active().is_some_and(|loaded| {
+        loaded.mode == Mode::On && hex16(key).is_some_and(|key| state(loaded).entries.contains_key(&key))
+    })
 }
 
 /// The title pipeline with `key` was made, loaded or passed over under the
@@ -1124,7 +1134,7 @@ mod tests {
             "LARP_ASYNC_COMPUTE", "LARP_HOST_RAM_FLOOR_MB", "LARP_RECORD_PRIORITY", "LARP_TEXTURE_AT_CACHE",
             "LARP_TITLE_PRIORITY_MAX", "LARP_CORES", "LARP_AUDIO_CORES", "LARP_AUDIO_LOGICAL_CAP",
             "LARP_AUDIO_MMCSS", "LARP_AUDIO_TIMING",
-            "LARP_MIXER_CADENCE", "LARP_PIPELINE_RECOVERY", "LARP_DRAWN_RETRY", "LARP_RAIN_FIX",
+            "LARP_MIXER_CADENCE", "LARP_PIPELINE_RECOVERY", "LARP_DRAWN_RETRY", "LARP_SHED_EARLY", "LARP_AMBIENT_READY", "LARP_RAIN_FIX",
             "LARP_PIPELINE_WORKERS", "LARP_IN_WORLD_PIPELINE_WORKERS", "LARP_PRELOAD_THREADS", "LARP_PRELOAD_CPU",
             "LARP_CONTROLS", "LARP_NV_COMPILER_PRIO", "LARP_LAZY_PIPELINES", "LARP_LAZY_DRAWN_REPLAY",
             "LARP_CUT_PSO_PRELOAD", "LARP_WARM_SIBLINGS",

@@ -456,17 +456,19 @@ pub(super) fn resolve_trigger_transition(sent: Triggers, wanted: Triggers) -> Tr
 
 // A failed release needs one more report even if the title stays idle.
 // Keep this per pad and per side. Only fresh transitions can arm a retry.
+// The same goes for the motors: a stop that was lost leaves the pad shaking.
 #[cfg(any(windows, test))]
 #[derive(Default)]
 struct ReleaseRetry {
     left: bool,
     right: bool,
+    motors: bool,
 }
 
 #[cfg(any(windows, test))]
 impl ReleaseRetry {
     fn pending(&self) -> bool {
-        self.left || self.right
+        self.left || self.right || self.motors
     }
 
     fn needs_write(&self, output_changed: bool) -> bool {
@@ -493,6 +495,12 @@ impl ReleaseRetry {
             |prev: Trigger, next: Trigger| prev[0] != 0 && prev[0] != 0x05 && next[0] == 0x05;
         self.left = released(previous.left, fresh.left);
         self.right = released(previous.right, fresh.right);
+    }
+
+    /// The report that took the motors from `previous` to `wanted` was lost.
+    /// Every report carries the speeds, so sending any other repeats the stop.
+    fn motors_failed(&mut self, previous: (u16, u16), wanted: (u16, u16)) {
+        self.motors = previous != (0, 0) && wanted == (0, 0);
     }
 }
 
@@ -1818,7 +1826,7 @@ mod host {
             if retry.needs_write(changed) && reports.output > 0 && !wrote.is_null() {
                 let fresh = resolve_trigger_transition(sent_triggers, wanted_triggers);
                 let outgoing_triggers = retry.prepare(fresh);
-                sent = wanted;
+                let sent_motors = std::mem::replace(&mut sent, wanted);
                 sent_lightbar = lightbar;
                 let report = rumble_report_with_lightbar(
                     kind,
@@ -1830,8 +1838,11 @@ mod host {
                     lightbar,
                 );
                 let ok = write(handle, wrote, &report);
-                if !ok && kind == Sony::DualSense {
-                    retry.failed(sent_triggers, fresh);
+                if !ok {
+                    retry.motors_failed(sent_motors, wanted);
+                    if kind == Sony::DualSense {
+                        retry.failed(sent_triggers, fresh);
+                    }
                 }
                 sent_triggers = wanted_triggers;
                 if !ok && !write_failed && !RELEASING.load(Ordering::Acquire) {
@@ -2555,6 +2566,20 @@ mod tests {
         assert_eq!(resent.left, active.left);
         assert_eq!(resent.right, effect_off());
         retry.failed(wanted, unchanged);
+        assert!(!retry.needs_write(false));
+    }
+
+    #[test]
+    fn a_lost_motor_stop_is_sent_once_more() {
+        let mut retry = super::ReleaseRetry::default();
+        retry.motors_failed((0x8000, 0), (0, 0));
+        // The reader cached the stop even though the write failed.
+        assert!(retry.needs_write(false));
+        assert_eq!(retry.prepare(Triggers::default()), Triggers::default());
+        retry.motors_failed((0, 0), (0, 0));
+        assert!(!retry.needs_write(false));
+        // A lost start is the title's to ask for again.
+        retry.motors_failed((0, 0), (0x8000, 0));
         assert!(!retry.needs_write(false));
     }
 

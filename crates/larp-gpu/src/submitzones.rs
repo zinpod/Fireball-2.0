@@ -11,8 +11,14 @@
 //! with it, and the stage goes on after it: zones end in the order they
 //! began.
 //! A reader of the trace finds the frames by "the title's present".
+//!
+//! The stages of a submission are timed in every build ([`Clock`]): the
+//! frame line and the hitch line say where preparing one went ([`take`]).
 
 use std::cell::RefCell;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::Instant;
 use larp_tracy::Zone;
 
 /// A place or stage that has a zone.
@@ -129,30 +135,34 @@ fn of(place: Place) -> Zone {
 pub(crate) struct Opened {
     zone: Option<Zone>,
     outer: Option<Zone>,
+    timed: Timed,
 }
 
 /// In `place` until the guard goes.
 pub(crate) fn enter(place: Place) -> Opened {
+    let timed = Clock::nest();
     if !larp_tracy::ON {
-        return Opened { zone: None, outer: None };
+        return Opened { zone: None, outer: None, timed };
     }
     let zone = of(place);
     let outer = STAGE.with(|s| s.take());
-    Opened { zone: Some(zone), outer }
+    Opened { zone: Some(zone), outer, timed }
 }
 
 /// `Host::submit` until the guard goes: its first stage is the lock.
 pub(crate) fn submission() -> Opened {
+    let timed = Clock::start(Instant::now());
     if !larp_tracy::ON {
-        return Opened { zone: None, outer: None };
+        return Opened { zone: None, outer: None, timed };
     }
     let zone = larp_tracy::zone!("submission");
     let outer = STAGE.with(|s| s.replace(Some(of(Place::Lock))));
-    Opened { zone: Some(zone), outer }
+    Opened { zone: Some(zone), outer, timed }
 }
 
 impl Drop for Opened {
     fn drop(&mut self) {
+        Clock::leave(self.timed);
         if !larp_tracy::ON {
             return;
         }
@@ -167,6 +177,7 @@ impl Drop for Opened {
 
 /// The next stage of a submission (or the next part of a place).
 pub(crate) fn to(place: Place) {
+    Clock::to(place as usize);
     if !larp_tracy::ON {
         return;
     }
@@ -192,4 +203,239 @@ pub(crate) fn within(kind: Kind) -> Zone {
 pub(crate) fn host<R>(f: impl FnOnce() -> R) -> R {
     let _host = within(Kind::Host);
     f()
+}
+
+/// The stages of a submission, [`Place::Lock`] to [`Place::Sync`], in their
+/// order; the last is the waits for flights inside any of them.
+const STAGES: usize = Place::Sync as usize + 2;
+const WAITS: usize = STAGES - 1;
+const NAMES: [&str; STAGES] = [
+    "lock", "plan", "blocked", "sweep", "begin", "ask", "steps", "preludes", "flush", "snapshots", "pieces", "textures",
+    "small", "card", "execute", "after", "sync", "waits",
+];
+
+/// What an [`Opened`] did to its thread's clock.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Timed {
+    /// It started the clock.
+    Submission,
+    /// It is a place inside a submission: its time stays the stage's.
+    Nested,
+    Not,
+}
+
+/// The time a submission on this thread spent in each stage so far.
+struct Clock {
+    stage: usize,
+    since: Instant,
+    /// Places open inside the submission.
+    nested: u32,
+    /// Microseconds waited for flights since `since`.
+    waited: u64,
+    us: [u64; STAGES],
+}
+
+thread_local! {
+    static CLOCK: RefCell<Option<Clock>> = const { RefCell::new(None) };
+}
+
+impl Clock {
+    fn start(now: Instant) -> Timed {
+        CLOCK.with_borrow_mut(|c| match c {
+            Some(c) => {
+                c.nested += 1;
+                Timed::Nested
+            }
+            None => {
+                *c = Some(Clock { stage: Place::Lock as usize, since: now, nested: 0, waited: 0, us: [0; STAGES] });
+                Timed::Submission
+            }
+        })
+    }
+
+    fn nest() -> Timed {
+        CLOCK.with_borrow_mut(|c| match c {
+            Some(c) => {
+                c.nested += 1;
+                Timed::Nested
+            }
+            None => Timed::Not,
+        })
+    }
+
+    /// The stage so far, up to `now`.
+    fn charge(&mut self, now: Instant) {
+        let us = now.saturating_duration_since(self.since).as_micros() as u64;
+        let waited = std::mem::take(&mut self.waited).min(us);
+        self.us[self.stage] += us - waited;
+        self.us[WAITS] += waited;
+        self.since = now;
+    }
+
+    fn to(stage: usize) {
+        CLOCK.with_borrow_mut(|c| {
+            if let Some(c) = c
+                && c.nested == 0
+                && stage < WAITS
+            {
+                c.charge(Instant::now());
+                c.stage = stage;
+            }
+        });
+    }
+
+    fn leave(timed: Timed) {
+        match timed {
+            Timed::Not => {}
+            Timed::Nested => CLOCK.with_borrow_mut(|c| {
+                if let Some(c) = c {
+                    c.nested -= 1;
+                }
+            }),
+            Timed::Submission => {
+                if let Some(mut c) = CLOCK.take() {
+                    c.charge(Instant::now());
+                    SINCE.add(&c.us);
+                }
+            }
+        }
+    }
+}
+
+/// This thread waited `us` microseconds for flights, up to now: not the
+/// stage's own time.
+pub(crate) fn waited(us: u64) {
+    CLOCK.with_borrow_mut(|c| {
+        if let Some(c) = c {
+            c.waited += us;
+        }
+    });
+}
+
+/// The submissions since the last [`take`].
+struct Since {
+    all: [AtomicU64; STAGES],
+    /// The longest one's own time, and its stages.
+    longest: Mutex<(u64, Stages)>,
+}
+
+static SINCE: Since = Since::new();
+
+impl Since {
+    const fn new() -> Self {
+        Since { all: [const { AtomicU64::new(0) }; STAGES], longest: Mutex::new((0, Stages([0; STAGES]))) }
+    }
+
+    fn add(&self, us: &[u64; STAGES]) {
+        for (all, &us) in self.all.iter().zip(us) {
+            if us != 0 {
+                all.fetch_add(us, Relaxed);
+            }
+        }
+        let own = Stages(*us).own();
+        let mut longest = self.longest.lock().unwrap_or_else(|e| e.into_inner());
+        if own > longest.0 {
+            *longest = (own, Stages(*us));
+        }
+    }
+
+    fn take(&self) -> (Stages, Stages) {
+        let all = Stages(self.all.each_ref().map(|a| a.swap(0, Relaxed)));
+        let longest = std::mem::take(&mut *self.longest.lock().unwrap_or_else(|e| e.into_inner()));
+        (all, longest.1)
+    }
+}
+
+/// Microseconds in each stage.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Stages([u64; STAGES]);
+
+impl Stages {
+    /// Without the lock and the waits, which are other work's time.
+    fn own(&self) -> u64 {
+        self.0[Place::Lock as usize + 1..WAITS].iter().sum()
+    }
+
+    pub(crate) fn add(&mut self, other: &Stages) {
+        for (a, b) in self.0.iter_mut().zip(other.0) {
+            *a += b;
+        }
+    }
+
+    /// Each stage's share of one of `frames`.
+    pub(crate) fn per_frame(&self, frames: u64) -> Stages {
+        Stages(self.0.map(|us| us / frames.max(1)))
+    }
+}
+
+/// The stages that took 0.05 ms or more, in ms.
+impl std::fmt::Display for Stages {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut any = false;
+        for (name, &us) in NAMES.iter().zip(&self.0).filter(|(_, us)| **us >= 50) {
+            write!(f, "{}{name} {:.1}", if any { ", " } else { "" }, us as f64 / 1e3)?;
+            any = true;
+        }
+        if any { Ok(()) } else { f.write_str("none") }
+    }
+}
+
+/// The stages of all submissions since the last call, and of the longest one.
+pub(crate) fn take() -> (Stages, Stages) {
+    SINCE.take()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_stage_is_charged_without_its_waits() {
+        let t = Instant::now();
+        let mut c = Clock { stage: Place::Steps as usize, since: t, nested: 0, waited: 300, us: [0; STAGES] };
+        c.charge(t + Duration::from_micros(1000));
+        assert_eq!((c.us[Place::Steps as usize], c.us[WAITS], c.waited), (700, 300, 0));
+        // A wait longer than the stage by rounding is not charged below zero.
+        c.waited = 50;
+        c.charge(t + Duration::from_micros(1010));
+        assert_eq!((c.us[Place::Steps as usize], c.us[WAITS]), (700, 310));
+    }
+
+    #[test]
+    fn places_inside_a_submission_leave_its_stage() {
+        assert!(Clock::nest() == Timed::Not, "no submission on this thread");
+        let outer = Clock::start(Instant::now());
+        assert!(outer == Timed::Submission);
+        Clock::to(Place::Flush as usize);
+        let stage = || CLOCK.with_borrow(|c| c.as_ref().map(|c| c.stage));
+        let inner = Clock::nest();
+        assert!(inner == Timed::Nested);
+        Clock::to(Place::AskOnce as usize);
+        assert_eq!(stage(), Some(Place::Flush as usize));
+        Clock::leave(inner);
+        Clock::to(Place::Execute as usize);
+        assert_eq!(stage(), Some(Place::Execute as usize));
+        // Not through `leave`: the counts are the whole process's.
+        CLOCK.take();
+        assert_eq!(stage(), None);
+    }
+
+    #[test]
+    fn the_longest_submission_is_kept_by_its_own_time() {
+        let since = Since::new();
+        let of = |lock: u64, steps: u64, waits: u64| {
+            let mut us = [0; STAGES];
+            (us[Place::Lock as usize], us[Place::Steps as usize], us[WAITS]) = (lock, steps, waits);
+            us
+        };
+        since.add(&of(0, 2_000, 0));
+        since.add(&of(90_000, 100, 90_000));
+        let (all, longest) = since.take();
+        assert_eq!(all, Stages(of(90_000, 2_100, 90_000)));
+        assert_eq!(longest, Stages(of(0, 2_000, 0)));
+        assert_eq!(all.per_frame(2).to_string(), "lock 45.0, steps 1.1, waits 45.0");
+        assert_eq!(since.take(), (Stages::default(), Stages::default()));
+        assert_eq!(Stages::default().to_string(), "none");
+    }
 }

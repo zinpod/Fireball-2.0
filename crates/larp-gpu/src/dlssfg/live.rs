@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use super::{DLSS_MOST_SETTLED, GAVE_UP, Generator, MOST_GENERATED, OFFERED, most_now};
+use super::{DLSS_MOST_SETTLED, GAVE_UP, Generator, MOST_GENERATED, OFFERED, SAFE_START, TOO_SLOW, most_now};
 use crate::streamline::{self, Cause};
 
 /// The generators F10 offers. XeSS is not a [`Generator`]: its swap chain
@@ -89,6 +89,8 @@ pub enum Blocked {
     RequiresNvidia,
     /// Given up after errors.
     Stopped,
+    /// Given up because the game's own frames came too slowly.
+    TooSlow,
     /// The layer did not take over the game's upscaler at startup.
     NoUpscaler,
     GameBuild,
@@ -99,7 +101,7 @@ pub enum Blocked {
 impl Blocked {
     /// A restart loads it, with the launcher set up for it.
     pub fn restart(self) -> bool {
-        matches!(self, Blocked::Startup | Blocked::XessChosen | Blocked::NeedsUnlock | Blocked::Stopped)
+        matches!(self, Blocked::Startup | Blocked::XessChosen | Blocked::NeedsUnlock | Blocked::Stopped | Blocked::TooSlow)
     }
 }
 
@@ -140,6 +142,9 @@ pub struct Live {
     /// The layer's upscaler is on. Its dispatch feeds every generator, so
     /// none is [`Live::ready`] without it.
     pub upscaling: bool,
+    /// The last run lost the card, so this one generates nothing until the
+    /// player chooses it again ([`super::chosen_in_menu`]).
+    pub safe_start: bool,
 }
 
 impl Default for Live {
@@ -150,6 +155,7 @@ impl Default for Live {
             dlss_stack: DlssStack::Native,
             running: None,
             upscaling: false,
+            safe_start: false,
         }
     }
 }
@@ -238,13 +244,21 @@ pub(super) fn dlss_blocked() -> Blocked {
 
 fn offered(generator: Generator) -> Result<u32, Blocked> {
     if GAVE_UP[generator.index()].get().is_some() {
-        return Err(Blocked::Stopped);
+        let slow = generator == Generator::Fsr && TOO_SLOW.load(Relaxed);
+        return Err(if slow { Blocked::TooSlow } else { Blocked::Stopped });
     }
     match OFFERED[generator.index()].get() {
         Some(Ok(most)) => Ok(most_now(generator, *most)),
         Some(Err(refusal)) => Err(refusal.blocked),
         None => Err(Blocked::NoUpscaler),
     }
+}
+
+/// AMD's generator or our own, from what holds it alone (`side`) and what holds their shared place.
+/// Its own reason goes first: where one is not installed and the other was too slow, only the other
+/// was too slow.
+fn in_place(side: Option<Blocked>, shared: Result<u32, Blocked>) -> Result<u32, Blocked> {
+    side.map_or(shared, Err)
 }
 
 /// How every generator stands now.
@@ -257,9 +271,8 @@ pub fn live() -> Live {
         Xess::Idle { installed: crate::xefg::installed() }
     };
     let known = DLSS_MOST_SETTLED.load(Relaxed) || streamline::stepped_down_max().is_some();
-    let [fsr, own] = [false, true].map(|own| {
-        offered(Generator::Fsr).and_then(|most| super::side_refusal(own).map_or(Ok(most), |refusal| Err(refusal.blocked)))
-    });
+    let shared = offered(Generator::Fsr);
+    let [fsr, own] = [false, true].map(|own| in_place(super::side_refusal(own).map(|refusal| refusal.blocked), shared));
     Live {
         dlss_stack: if streamline::mfg_unlocker_resident() {
             DlssStack::Unlocker
@@ -270,6 +283,8 @@ pub fn live() -> Live {
         },
         running: OBSERVED.get(),
         upscaling: crate::dlss::on(),
+        // XeSS is taken at startup and does not wait for this.
+        safe_start: SAFE_START.why().is_some() && !crate::xefg::presents(),
         ..assess(offered(Generator::Dlss).map(|most| (most, known)), fsr, own, super::own_when(0), xess)
     }
 }
@@ -340,6 +355,24 @@ mod tests {
         }
         // With DLSS there it goes first either way.
         assert_eq!(assess(Ok((1, true)), Ok(1), Ok(1), false, IDLE).auto, Some(Backend::Dlss));
+    }
+
+    #[test]
+    fn a_generator_that_never_ran_keeps_its_own_reason_when_the_other_was_too_slow() {
+        let slow = Err(Blocked::TooSlow);
+        for (amd, ours, shared, fsr, own) in [
+            // AMD's runtime is not installed, and ours was too slow.
+            (Some(Blocked::NotInstalled), None, slow, Err(Blocked::NotInstalled), slow),
+            // AMD's failed, and ours was too slow after it.
+            (Some(Blocked::Stopped), None, slow, Err(Blocked::Stopped), slow),
+            // Handed over: ours goes on.
+            (Some(Blocked::TooSlow), None, Ok(1), slow, Ok(1)),
+            (None, None, slow, slow, slow),
+            (None, None, Err(Blocked::GameBuild), Err(Blocked::GameBuild), Err(Blocked::GameBuild)),
+            (None, None, Ok(1), Ok(1), Ok(1)),
+        ] {
+            assert_eq!((in_place(amd, shared), in_place(ours, shared)), (fsr, own), "{amd:?} {ours:?} {shared:?}");
+        }
     }
 
     #[test]

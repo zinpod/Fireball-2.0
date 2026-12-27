@@ -48,6 +48,8 @@
 //! `LARP_STREAMED_FINAL_CHECK=1` checks the title's statement
 //! (`crate::finals`).
 
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use smallvec::SmallVec;
@@ -110,6 +112,54 @@ fn note_windows(w: Windows) {
     );
 }
 
+/// Ranges of title memory (window A), apart, with their bytes in all.
+#[derive(Default)]
+struct Ranges {
+    by_start: BTreeMap<usize, usize>,
+    bytes: u64,
+}
+
+impl Ranges {
+    const fn new() -> Self {
+        Self { by_start: BTreeMap::new(), bytes: 0 }
+    }
+
+    /// Takes `[start, end)` out, cutting what it meets.
+    fn remove(&mut self, start: usize, end: usize) {
+        while let Some((&a, &b)) = self.by_start.range(..end).next_back()
+            && b > start
+            && start < end
+        {
+            self.by_start.remove(&a);
+            self.bytes -= (b.min(end) - a.max(start)) as u64;
+            if a < start {
+                self.by_start.insert(a, start);
+            }
+            if b > end {
+                self.by_start.insert(end, b);
+            }
+        }
+    }
+
+    fn insert(&mut self, start: usize, end: usize) {
+        self.remove(start, end);
+        if start < end {
+            self.by_start.insert(start, end);
+            self.bytes += (end - start) as u64;
+        }
+    }
+}
+
+/// The pages given up ([`give_up`]) whose chunk the title has not given back
+/// or placed anew: empty, and committed all the same. Only counted, for the
+/// memory summary.
+static EMPTIED: Mutex<Ranges> = Mutex::new(Ranges::new());
+
+/// The bytes of [`EMPTIED`].
+pub(crate) fn emptied_bytes() -> u64 {
+    EMPTIED.lock().unwrap_or_else(|e| e.into_inner()).bytes
+}
+
 /// The window-B address of title address `at` if it lies in window A (a
 /// write of ours there meets a chunk's final range at that address).
 pub(crate) fn alias(at: usize) -> Option<usize> {
@@ -156,7 +206,14 @@ pub fn placed(windows: Windows, chunks: &[(usize, usize)]) {
         let Some(end) = start.checked_add(size) else { continue };
         crate::finals::make(Class::Streamed, start, end, title, "a placement");
     }
-    give_up(&given);
+    let emptied = give_up(&given);
+    let mut now = EMPTIED.lock().unwrap_or_else(|e| e.into_inner());
+    for &(title, size) in &chunks {
+        now.remove(title, title.saturating_add(size));
+    }
+    for (a, b) in emptied {
+        now.insert(a, b);
+    }
 }
 
 /// The content of `pages` (title memory, committed; sorted, apart) goes back
@@ -165,11 +222,12 @@ pub fn placed(windows: Windows, chunks: &[(usize, usize)]) {
 /// where it refuses, `VirtualAlloc` with `MEM_RESET` (under Wine both come
 /// to `madvise(MADV_DONTNEED)` on the range: the memory goes back at once
 /// and a later read finds zeros). What each did is counted
-/// (`crate::mips::given_up`).
-fn give_up(pages: &[(usize, usize)]) {
+/// (`crate::mips::given_up`). Those it took are returned.
+fn give_up(pages: &[(usize, usize)]) -> SmallVec<[(usize, usize); 16]> {
     use windows_sys::Win32::System::Memory::{DiscardVirtualMemory, MEM_RESET, PAGE_NOACCESS, VirtualAlloc};
+    let mut taken = SmallVec::new();
     if pages.is_empty() {
-        return;
+        return taken;
     }
     let _zone = larp_tracy::zone!("streamed: loaded textures' pages given up");
     let (mut discarded, mut reset, mut refused) = (0u64, 0u64, 0u64);
@@ -181,17 +239,20 @@ fn give_up(pages: &[(usize, usize)]) {
         let done = unsafe { DiscardVirtualMemory(a as *mut _, len) } == 0;
         if done {
             discarded += len as u64;
+            taken.push((a, b));
             continue;
         }
         // SAFETY: as above; the protection is ignored for a reset.
         let done = !unsafe { VirtualAlloc(a as *const _, len, MEM_RESET, PAGE_NOACCESS) }.is_null();
         if done {
             reset += len as u64;
+            taken.push((a, b));
         } else {
             refused += len as u64;
         }
     }
     crate::mips::given_up(discarded, reset, refused);
+    taken
 }
 
 /// The title finished writing the vertices of a vertex-buffer editor copy
@@ -228,6 +289,7 @@ pub fn released(windows: Windows, title: usize, size: usize, how: Release) {
     note_windows(windows);
     #[cfg(feature = "diagnostics")]
     TOLD[1].fetch_add(1, Relaxed);
+    EMPTIED.lock().unwrap_or_else(|e| e.into_inner()).remove(title, title.saturating_add(size.max(1)));
     let start = windows.bound(title);
     crate::finals::end(
         start,
@@ -311,7 +373,60 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::placement_chunks;
+    use super::{Ranges, placement_chunks};
+
+    /// Against a page map, over a fixed run of made up placements and releases.
+    #[test]
+    fn emptied_ranges_count_each_page_once() {
+        let mut ranges = Ranges::new();
+        let mut pages = [false; 64];
+        let mut seed = 1u32;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % n
+        };
+        for _ in 0..20_000 {
+            let (a, b) = (next(65), next(65));
+            let on = next(2) == 0;
+            if on { ranges.insert(a, b) } else { ranges.remove(a, b) }
+            if a < b {
+                pages[a..b].fill(on);
+            }
+            assert_eq!(ranges.bytes, pages.iter().filter(|&&p| p).count() as u64);
+            let mut listed = [false; 64];
+            for (&a, &b) in &ranges.by_start {
+                assert!(a < b && !listed[a..b].contains(&true));
+                listed[a..b].fill(true);
+            }
+            assert_eq!(listed, pages);
+        }
+        ranges.remove(0, usize::MAX);
+        assert!(ranges.by_start.is_empty() && ranges.bytes == 0);
+    }
+
+    /// What the system took is what is counted.
+    #[cfg(windows)]
+    #[test]
+    fn given_up_pages_are_counted_until_taken_out() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+        let len = 8 * 4096;
+        // SAFETY: an allocation of the test's own.
+        let at = unsafe { VirtualAlloc(std::ptr::null(), len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) } as usize;
+        assert_ne!(at, 0);
+        let taken = super::give_up(&[(at, at + 2 * 4096), (at + 4 * 4096, at + len)]);
+        assert_eq!(taken.as_slice(), &[(at, at + 2 * 4096), (at + 4 * 4096, at + len)]);
+        let mut now = Ranges::new();
+        for (a, b) in taken {
+            now.insert(a, b);
+        }
+        assert_eq!(now.bytes, 6 * 4096);
+        now.remove(at, at + 5 * 4096);
+        assert_eq!(now.bytes, 3 * 4096);
+        now.remove(at, at + len);
+        assert_eq!(now.bytes, 0);
+        // SAFETY: the allocation above, no longer used.
+        unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
+    }
 
     #[test]
     fn placement_chunks_filter_zero_ranges_without_spilling() {

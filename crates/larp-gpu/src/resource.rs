@@ -1952,13 +1952,51 @@ fn hosted(this: This, make: bool) -> Option<Made> {
 /// `stated_late`): if slots wait for its copy, the copy is made now, and its
 /// making fills it from the statement. Whether it was. `resource` may be
 /// gone by now (whoever found it holds nothing of it): it is looked up
-/// under the table's lock, which a texture leaves before it is freed.
+/// under the table's lock, which a texture leaves before it is freed, and
+/// referenced from there on. The copy is made with that lock free: every
+/// other thread that makes or releases a texture takes it. A submission
+/// calls this under its lock, so the reference is never the texture's last
+/// release here ([`LastReleases`]).
 pub(crate) fn host_copy_stated(resource: This) -> bool {
-    let all = textures();
-    all.contains(&(resource as usize))
-        && crate::descriptor::waits(resource as usize)
-        && host_waits(resource)
-        && hosted(resource, true).is_some()
+    with_held(resource as usize, |resource| {
+        crate::descriptor::waits(resource as usize) && host_waits(resource) && hosted(resource, true).is_some()
+    })
+}
+
+/// `f` of the title texture at `address`, referenced meanwhile and the
+/// table's lock free. False, and `f` not called, if it is gone.
+fn with_held(address: usize, f: impl FnOnce(This) -> bool) -> bool {
+    held_texture(address).is_some_and(|held| {
+        let done = f(held.get());
+        held.release_later_if_last();
+        done
+    })
+}
+
+/// References that were the last of their textures where a submission lock
+/// may be held: `Resource::drop`, which takes other locks, must not run
+/// there. [`LastReleases`] gives them back.
+static LAST_HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+/// Whether [`LAST_HELD`] has any; changed only under its lock.
+static LAST_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Dropped by the title's call that submits, once it holds no lock: frees
+/// the textures whose last reference a submission was left with.
+pub(crate) struct LastReleases;
+
+impl Drop for LastReleases {
+    fn drop(&mut self) {
+        if !LAST_PENDING.load(Ordering::Acquire) {
+            return;
+        }
+        let last = {
+            let mut queue = LAST_HELD.lock().unwrap_or_else(|e| e.into_inner());
+            LAST_PENDING.store(false, Ordering::Release);
+            std::mem::take(&mut *queue)
+        };
+        // With the queue's lock free.
+        drop(last);
+    }
 }
 
 /// The host copy of title texture `this` if it is made, without making it
@@ -2430,6 +2468,17 @@ unsafe impl Send for Held {}
 impl Held {
     pub(crate) fn get(&self) -> This {
         self.0
+    }
+
+    /// Gives the reference back now, or if it is the texture's last, leaves
+    /// it to [`LastReleases`].
+    fn release_later_if_last(self) {
+        let held = std::mem::ManuallyDrop::new(self);
+        if !object::release_unless_last(held.0) {
+            let mut queue = LAST_HELD.lock().unwrap_or_else(|e| e.into_inner());
+            queue.push(std::mem::ManuallyDrop::into_inner(held));
+            LAST_PENDING.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -4046,6 +4095,41 @@ pub(crate) mod placed_unmap_tests {
     }
 
     #[test]
+    fn a_stated_texture_is_held_with_the_table_free() {
+        // Alone: other tests submit and release textures too.
+        if crate::descriptor::stage::run_isolated(
+            "resource::placed_unmap_tests::a_stated_texture_is_held_with_the_table_free",
+        ) {
+            return;
+        }
+        let memory = Box::new([0u8; 256]);
+        let at = memory.as_ptr() as u64;
+        let weak = Arc::downgrade(&texture_at_table(at, &DESC).unwrap());
+        let this = weak.upgrade().unwrap().get().unwrap();
+        // Not the last reference: given back at once, nothing left over.
+        assert!(with_held(this as usize, |_| true));
+        assert!(!LAST_PENDING.load(Ordering::Acquire));
+        let ran = with_held(this as usize, |held| {
+            assert_eq!(held, this);
+            // Its last other holder lets go meanwhile.
+            cleanup(at);
+            reap_evicted_held();
+            // Another thread can take the table while this one is in here.
+            std::thread::spawn(|| drop(textures())).join().unwrap();
+            assert!(textures().contains(&(this as usize)), "freed under its user");
+            resource(this).desc.width == 4
+        });
+        assert!(ran);
+        // The last reference was ours. A submission is under its lock where
+        // `with_held` returns to it, so the texture is not freed by then.
+        assert!(textures().contains(&(this as usize)), "freed under the submission's lock");
+        // The title's call that submits gives it back when it returns.
+        crate::queue::submit_nothing();
+        assert!(!textures().contains(&(this as usize)), "never freed");
+        assert!(!LAST_PENDING.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn feed_pins_placed_objects_until_the_callback_returns() {
         let memory = Box::new([0u8; 256]);
         let at = memory.as_ptr() as u64;
@@ -4118,6 +4202,9 @@ pub(crate) mod placed_unmap_tests {
         assert!(identities.iter().all(|p| textures().contains(p)));
         drop(serial);
         reap_evicted_held();
+        // Another test can have taken the queue first, and still be dropping
+        // our objects. It holds the lock until it is done.
+        drop(REAP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()));
         let all = textures();
         for (&p, slot) in identities.iter().zip(memory.iter()) {
             // Another test can already have reused a freed object pointer.

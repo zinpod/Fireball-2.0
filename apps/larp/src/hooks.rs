@@ -290,7 +290,6 @@ extern "system" fn fence_wait_detour(obj: *const c_void, expected: u64, desc: *c
         }
     }
     // One sample across wakes and retries, excluding spins and the original call.
-    #[cfg(feature = "diagnostics")]
     let finish_wait = larp_gpu::fence::waits::start_title();
     loop {
         // SAFETY: `addr` is an aligned live fence qword and `observed` is a local u64.
@@ -299,12 +298,10 @@ extern "system" fn fence_wait_detour(obj: *const c_void, expected: u64, desc: *c
         };
         observed = value.load(Ordering::Acquire);
         if observed == u64::MAX {
-            #[cfg(feature = "diagnostics")]
             finish_wait();
             return fallback();
         }
         if fence_reached(observed, expected) {
-            #[cfg(feature = "diagnostics")]
             finish_wait();
             let hit = if woken { &WAKE_HITS } else { &TIMEOUT_HITS };
             let hits = hit.fetch_add(1, Ordering::Relaxed) + 1;

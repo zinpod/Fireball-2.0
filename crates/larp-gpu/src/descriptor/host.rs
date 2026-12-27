@@ -1927,12 +1927,32 @@ impl HostHeap {
     /// qualify. Dynamic slots, address-only records and registry holds have
     /// independent lifetimes. The caller has drained the host queues.
     pub(super) fn unmake_reset_views(
-        &self, start: u64, step: u64, keys: &std::collections::HashSet<u64>, retry: &mut std::collections::HashSet<u64>,
+        &self, start: u64, step: u64, keys: &std::collections::HashSet<u64>, copies: &std::collections::HashSet<usize>,
+        retry: &mut std::collections::HashSet<u64>, placed: &mut Vec<(u64, u64)>,
     ) -> u32 {
         let mut cleared = 0;
         for (i, ready) in self.made_ready.iter().enumerate() {
             let key = ready.load(std::sync::atomic::Ordering::Acquire);
-            if key == 0 || !keys.contains(&key) {
+            if key == 0 {
+                continue;
+            }
+            let retired = || {
+                self.kept_raw.get(i).is_some_and(|k| super::names_retired(key, k.0.load(std::sync::atomic::Ordering::Acquire), copies))
+            };
+            if !copies.is_empty() && retired() {
+                let index = i as u32;
+                let handle = start + step * u64::from(index);
+                let mut made = self.made.lock(index);
+                // (Asked again under the lock every making holds. One held or freed is made
+                // again, or null, when that ends.)
+                if made.get() == key && retired() && crate::texevents::linger_over(handle) {
+                    self.unmake(&mut made, index);
+                    placed.push((handle, key));
+                    cleared += 1;
+                }
+                continue;
+            }
+            if !keys.contains(&key) {
                 continue;
             }
             // A recording thread could have remade this slot after the

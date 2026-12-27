@@ -613,6 +613,8 @@ mod sampler {
         each: u32,
         xess: Option<u32>,
         running: Option<crate::dlssfg::Generator>,
+        /// Why it shows nothing where it is asked for.
+        idle: Option<&'static str>,
     }
 
     impl FrameGen {
@@ -621,6 +623,7 @@ mod sampler {
                 each: crate::dlssfg::generated_each(),
                 xess: crate::xefg::status().map(|(_, shown_each)| shown_each),
                 running: crate::dlssfg::running(),
+                idle: crate::dlssfg::idle_note(),
             }
         }
 
@@ -693,12 +696,16 @@ mod sampler {
         fn view_with(&self, fg: FrameGen, diagnosis: Option<advisor::Diagnosis>) -> PerfView {
             let full = Size::of(self.toggles) == Size::Full;
             let rate = self.rate();
+            let frame_generation = rate.and_then(|(fps, _)| self.generated(fg, fps));
+            // Not before there are presents to judge by.
+            let idle = fg.idle.filter(|_| frame_generation.is_none() && rate.is_some() && self.presents.len() > 1);
             PerfView {
                 version: overlay::version().into(),
                 fps: rate.map(|(fps, _)| fps as f32),
                 frame_ms: rate.map(|(_, ms)| ms),
                 frames_ms: self.times.iter().copied().collect(),
-                frame_generation: rate.and_then(|(fps, _)| self.generated(fg, fps)),
+                frame_generation,
+                frame_generation_idle: idle.map(String::from),
                 render: crate::dlss::dispatch_sizes().map(|[rw, rh, ow, oh]| ([rw, rh], [ow, oh])),
                 lows: super::frame_lows(self.minute.iter().copied()),
                 upscaler: crate::dlss::upscaler_name().map(String::from),
@@ -878,6 +885,13 @@ mod sampler {
                 let paused = s.view_with(dlss, None);
                 assert_eq!(paused.lows, plain.lows);
                 assert!(paused.frame_generation.is_none());
+                // Asked for and not shown, the panel says so; shown, only the rate.
+                let waiting = FrameGen { idle: Some("FG waiting"), ..dlss };
+                assert_eq!(s.view_with(waiting, None).frame_generation_idle.as_deref(), Some("FG waiting"));
+                assert_eq!(s.view_with(off, None).frame_generation_idle, None);
+                s.presents[1].1 = 1200;
+                assert_eq!(s.view_with(waiting, None).frame_generation_idle, None);
+                s.presents[1].1 = 1100;
                 assert_eq!(s.view_with(xess, None).frame_generation, Some(FrameGeneration {
                     backend: "XeSS".into(), fps: 200.0, ratio: 2.0,
                 }));

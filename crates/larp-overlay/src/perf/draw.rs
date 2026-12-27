@@ -193,6 +193,8 @@ fn pills(c: &mut Canvas, t: &Theme, r: Rect, view: &PerfView) {
     let upscaler = view.upscaler.as_deref().filter(|n| !n.is_empty());
     if let Some(fg) = &view.frame_generation {
         list.push((badge(fg, upscaler), true));
+    } else if let Some(why) = &view.frame_generation_idle {
+        list.push((why.clone(), false));
     }
     if let Some(name) = upscaler {
         let text = mode(view.render).map_or_else(|| name.to_owned(), |mode| format!("{name} {mode}"));

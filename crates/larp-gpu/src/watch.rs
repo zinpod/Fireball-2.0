@@ -975,8 +975,7 @@ pub(crate) fn writes_marked_into(
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
     let (bfirst, blast) = (first * PAGE / BLOCK, (last * PAGE).div_ceil(BLOCK));
     // Lock-free fast path for known clean published guarded view spans.
-    if guarded && light_refresh() && PUBLISHED.all(bfirst, blast) {
-        let now = ASKED.fetch_add(1, Ordering::AcqRel) + 1;
+    if guarded && let Some(now) = published_ask(bfirst, blast) {
         journal_read_range_into(first, last, marks, out);
         return Some(now);
     }
@@ -1089,6 +1088,18 @@ pub(crate) fn clean_guarded_or_journal(
     Some(ep)
 }
 
+/// The number of an asking about blocks all published clean; none if they are
+/// not. It is taken before the look: a write between a look and a later number
+/// could be noted by another thread under a number below it, after this one
+/// read the journal, and would count as seen by a copy that has not.
+fn published_ask(bfirst: usize, blast: usize) -> Option<u64> {
+    if !light_refresh() || !PUBLISHED.all(bfirst, blast) {
+        return None;
+    }
+    let now = ASKED.fetch_add(1, Ordering::AcqRel) + 1;
+    PUBLISHED.all(bfirst, blast).then_some(now)
+}
+
 /// [`writes`] for memory already known to be guarded `MEM_MAPPED` view
 /// memory: skips the `GetWriteWatch` syscall (which always fails on views).
 /// Fills the caller's `out` (cleared first), as [`writes_into`] does.
@@ -1104,13 +1115,15 @@ pub(crate) fn writes_guarded_marked_into(
     }
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
     let (bfirst, blast) = (first * PAGE / BLOCK, (last * PAGE).div_ceil(BLOCK));
-    if light_refresh() && PUBLISHED.all(bfirst, blast) {
-        let now = ASKED.fetch_add(1, Ordering::AcqRel) + 1;
+    if let Some(now) = published_ask(bfirst, blast) {
         journal_read_range_into(first, last, marks, out);
         return Some(now);
     }
     #[cfg(feature = "diagnostics")]
     let started = std::time::Instant::now();
+    // Before the look, as in [`published_ask`]: the asking's number if the
+    // blocks are found clean.
+    let before = ASKED.fetch_add(1, Ordering::AcqRel) + 1;
     let (guarded, pending_note) = guard(first * PAGE, last * PAGE)?;
     #[cfg(feature = "diagnostics")]
     {
@@ -1123,7 +1136,7 @@ pub(crate) fn writes_guarded_marked_into(
     let now = if guarded.is_empty() {
         drop(pending_note);
         wait_pending_journal_notes(first, last);
-        ASKED.fetch_add(1, Ordering::AcqRel) + 1
+        before
     } else {
         let now = ASKED.fetch_add(1, Ordering::AcqRel) + 1;
         let whole: Vec<(usize, u16)> = guarded.into_iter().map(|p| (p, u16::MAX)).collect();
@@ -2698,10 +2711,19 @@ pub(crate) fn our_write<R>(at: usize, len: usize, write: impl FnOnce() -> R) -> 
     crate::finals::written(at, len, true);
     // Buffer objects of `crate::bufobj`'s class there leave it.
     crate::bufobj::layer_writes(at, len);
-    // Textures of the title's events (`crate::texevents`) there: what the
-    // card wrote through a view of the memory is in title memory only now,
-    // so they are counted and uploaded again, as for [`writing`].
-    crate::texevents::ours(at, len);
+    opened_write(at, len, write, |at, len| {
+        // What the card wrote through a view of the memory is in title memory
+        // only now: its textures are uploaded again, as for [`writing`].
+        write_told(at, len);
+        // In the heap fed in the card's memory: the bytes go up to it too.
+        crate::heapfeed::layer_wrote(at, len);
+    })
+}
+
+/// `write` with the blocks of `[at, at + len)` open and the guards' lock
+/// held, then `told` with the lock free: a consumer told before the bytes are
+/// in could take the old ones on another thread, and nothing tells it again.
+fn opened_write<R>(at: usize, len: usize, write: impl FnOnce() -> R, told: impl FnOnce(usize, usize)) -> R {
     let end = at.saturating_add(len);
     let _stripes = lock_block_stripes(at, end);
     let mut g = guards_mut();
@@ -2711,8 +2733,7 @@ pub(crate) fn our_write<R>(at: usize, len: usize, write: impl FnOnce() -> R) -> 
     let r = write();
     drop(g);
     drop(_stripes);
-    // In the heap fed in the card's memory: the bytes go up to it too.
-    crate::heapfeed::layer_wrote(at, len);
+    told(at, len);
     r
 }
 
@@ -3487,6 +3508,30 @@ pub(crate) mod calls {
 }
 
 #[cfg(test)]
+mod told_after_write_tests {
+    /// A drain between the telling and the bytes uploaded the old ones for good.
+    #[test]
+    fn consumers_are_told_once_the_bytes_are_in() {
+        let mut memory = vec![0u8; 64];
+        let at = memory.as_mut_ptr() as usize;
+        let steps = std::cell::RefCell::new(Vec::new());
+        let r = super::opened_write(
+            at,
+            64,
+            || {
+                steps.borrow_mut().push("written");
+                7
+            },
+            |a, n| {
+                assert_eq!((a, n), (at, 64));
+                steps.borrow_mut().push("told");
+            },
+        );
+        assert_eq!((r, steps.into_inner()), (7, vec!["written", "told"]));
+    }
+}
+
+#[cfg(test)]
 mod watch_tests {
     use super::*;
     use std::sync::{Arc, Barrier, Mutex};
@@ -4101,7 +4146,9 @@ mod watch_tests {
 
         let (ask_after1, out1) = handle.join().expect("worker panicked");
         assert!(done.load(Ordering::Acquire));
-        assert!(ask_after1 > write_ask1);
+        // Numbered before its look: the write counts as newer, and its copy
+        // is brought up to date once more rather than never.
+        assert!(ask_after1 < write_ask1);
         assert!(out1.contains(&(p0, write_ask1)));
 
         // Case 2: non-empty guarded branch drops its own PendingNote before waiting for peer PendingNote

@@ -185,7 +185,11 @@ struct HeapSnapshot {
 /// holding a registry lock while waiting for individual slots.
 static VIEW_HEAPS: Mutex<Vec<(u64, Weak<host::HostHeap>)>> = Mutex::new(Vec::new());
 
-pub(crate) fn unmake_reset_views(keys: &std::collections::HashSet<u64>) -> u32 {
+/// Also the slots that show one of `copies` through a placed view ([`names_retired`]). Where
+/// a texture the host writes lies at such a view's address again, the slot is made of that one.
+pub(crate) fn unmake_reset_views(
+    keys: &std::collections::HashSet<u64>, copies: &std::collections::HashSet<usize>,
+) -> (u32, usize) {
     let heaps: Vec<_> = VIEW_HEAPS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -194,10 +198,47 @@ pub(crate) fn unmake_reset_views(keys: &std::collections::HashSet<u64>) -> u32 {
         .collect();
     let step = u64::from(increment(VIEWS_KIND).expect("view descriptor size"));
     let mut retry = std::collections::HashSet::new();
-    let cleared = heaps.into_iter().map(|(start, heap)| heap.unmake_reset_views(start, step, keys, &mut retry)).sum();
+    let mut placed = Vec::new();
+    let cleared = heaps
+        .into_iter()
+        .map(|(start, heap)| heap.unmake_reset_views(start, step, keys, copies, &mut retry, &mut placed))
+        .sum();
     crate::poolheap::retry_views(retry);
     crate::poolheap::reset_cleared(cleared);
-    cleared
+    // With no slot's lock held. The title may have written the same words for its new texture
+    // while the slot showed the old one: a write that changes nothing makes nothing.
+    for &(handle, key) in &placed {
+        let Some(View::Placed(false, resource, desc)) = view_at(key as u32, (key >> 32) as u32) else { continue };
+        let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+        // (As `host::placed_texture`. One of the same shape that cannot be cast is shown by a
+        // copy. No texture there, or one of another shape: the view is of the old one, and a
+        // making would only add a texture of the old size, kept for the run.)
+        let format = if desc[0] != 0 { desc[0] } else { resource[8] };
+        let cast = crate::resource::cast_at(address, &resource, format);
+        if matches!(cast, Some(Ok(_) | Err(crate::resource::Left::NotCastable))) {
+            mirror_now(handle);
+        }
+    }
+    (cleared, placed.len())
+}
+
+/// Whether the slot made from the record words `key` shows one of `copies` (`shown`: the host
+/// resource it holds) through a view placed in memory. Such a view names no object and never
+/// expires. An object's view is ended by its key instead.
+fn names_retired(key: u64, shown: usize, copies: &std::collections::HashSet<usize>) -> bool {
+    (key >> 32) as u32 >> KIND_SHIFT == PLACED && copies.contains(&shown)
+}
+
+#[test]
+fn only_a_placed_view_of_a_retired_copy_is_ended_by_what_it_shows() {
+    let copies = std::collections::HashSet::from([0x10]);
+    let key = |kind: u32| u64::from(kind << KIND_SHIFT | 5) << 32 | 9;
+    assert!(names_retired(key(PLACED), 0x10, &copies));
+    assert!(!names_retired(key(PLACED), 0x20, &copies));
+    for kind in [0, CONSTANT, MIP] {
+        assert!(!names_retired(key(kind), 0x10, &copies), "{kind}");
+    }
+    assert!(!names_retired(key(PLACED), 0, &copies) && !names_retired(0, 0x10, &copies));
 }
 
 impl ShaderHeaps {
@@ -2275,7 +2316,34 @@ fn placed_record(handle: u64, view: &View) {
     // the old texture's copy, which the old texture's release then nulls
     // (`unmake_shown` -> black textures). Always remake on placed create,
     // queuing into `pending` if the shader-visible heap is not yet materialized.
-    remake(handle, host::By::Write);
+    // Not a buffer's: its slot would be null until the next heap pass, for
+    // lists that pick it meanwhile, and what its record names is the same
+    // bytes. A copy of them that changed is the heap pass's to find.
+    if placed_buffer(view) {
+        mirror(handle, host::By::Write);
+    } else {
+        remake(handle, host::By::Write);
+    }
+}
+
+/// Whether `view` is one of a buffer placed in memory (not a structure's).
+fn placed_buffer(view: &View) -> bool {
+    const BUFFER: u32 = 1;
+    const STRUCTURE: u32 = 11;
+    matches!(view, View::Placed(unordered, resource, desc) if resource[0] == BUFFER && (*unordered || desc[1] != STRUCTURE))
+}
+
+#[test]
+fn only_a_placed_buffer_keeps_its_slot_when_its_view_is_made_again() {
+    let view = |unordered, dimension: u32, shape: u32| {
+        let (mut resource, mut desc) = ([0; 14], [0; 16]);
+        (resource[0], desc[1]) = (dimension, shape);
+        View::Placed(unordered, resource, desc)
+    };
+    assert!(placed_buffer(&view(false, 1, 1)) && placed_buffer(&view(true, 1, 1)));
+    for other in [view(false, 1, 11), view(false, 3, 4), view(true, 3, 4), View::Constant(0x1000, 256)] {
+        assert!(!placed_buffer(&other), "{other:?}");
+    }
 }
 
 /// Device method.

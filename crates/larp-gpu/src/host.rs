@@ -2647,6 +2647,9 @@ pub fn require_gameplay_device() -> Result<(), &'static str> {
     PREWARMED.call_once(|| {
         crate::query::prewarm(8);
         crate::detile_gpu::prewarm();
+        // Else compiled on the first indirect draw, with every thread that
+        // records one waiting for it.
+        let _ = crate::indirect::own_pipeline();
         if heap_scatter_on() {
             let _ = HEAP_SCATTER.get_or_init(|| HeapScatter::init(host));
         }
@@ -9588,6 +9591,7 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     LATE_WAITED[why.min(10)].fetch_add(us, Ordering::Relaxed);
     SUBMISSION_US[1].fetch_add(us, Ordering::Relaxed);
     note_hitch_us(HITCH_GPU_WAIT, us);
+    crate::submitzones::waited(us);
 }
 
 /// The single copy slot of [`Host::read_now`]. If signalling or waiting fails,
@@ -10944,8 +10948,12 @@ impl Host {
             (|| -> windows::core::Result<()> {
                 // What shaders of submissions before wrote, first.
                 order_uav_inputs(&list, owned.iter().map(|send| &send.copy.buffer));
-                // In the order they were made: a later one holds later bytes.
-                for send in &owned {
+                // Copies in one list have no order, and a later one holds later
+                // bytes: one that a later one covers is not made.
+                let covered = covered_by_later(owned.iter().map(|send| {
+                    (std::sync::Arc::as_ptr(&send.copy) as usize, send.dst_at, send.dst_at + send.len)
+                }));
+                for (send, _) in owned.iter().zip(covered).filter(|(_, covered)| !covered) {
                     list.CopyBufferRegion(&send.copy.buffer, send.dst_at, &send.upload, send.offset, send.len);
                 }
                 if !ahead {
@@ -13959,8 +13967,18 @@ impl Host {
             // view or slot lock is held while waiting for the relay.
             self.settle(&mut submitted, WHY_SYNC);
             if let Some(keys) = crate::poolheap::reset_views() {
-                let slots = crate::descriptor::unmake_reset_views(&keys);
-                tracing::debug!(slots, "alias pool: cleared stale object views after a frame reset");
+                let copies = crate::poolheap::stale_copies();
+                let (slots, placed) = crate::descriptor::unmake_reset_views(&keys, &copies);
+                // At info, once a reset. `copies_left` is counted right after the clear, when
+                // what lets go a little later can still hold some. The later line "a retired
+                // layout's memory was let go" is the one that says the memory is free.
+                tracing::info!(
+                    slots,
+                    placed,
+                    copies = copies.len(),
+                    copies_left = crate::poolheap::stale_copies().len(),
+                    "alias pool: cleared stale views after a frame reset"
+                );
             }
         }
         let behind = late && flying();
@@ -14646,6 +14664,7 @@ impl Host {
                             WaitForSingleObject(self.event, INFINITE);
                         }
                         stood(started);
+                        crate::submitzones::waited(started.elapsed().as_micros() as u64);
                         working(true);
                     }
                     // Not sent, or sent and not waited for: what follows
@@ -17962,6 +17981,34 @@ pub(crate) fn read_into(src: *const u8, dst: &mut [u8]) -> bool {
     read_title(src, dst)
 }
 
+/// Which of the writes `(into, from, to)`, in order, a later one into the same
+/// place covers whole.
+fn covered_by_later(writes: impl DoubleEndedIterator<Item = (usize, u64, u64)>) -> Vec<bool> {
+    let mut later = std::collections::HashMap::<usize, (u64, u64)>::new();
+    let mut covered: Vec<bool> = writes
+        .rev()
+        .map(|(into, from, to)| {
+            if later.get(&into).is_some_and(|&(a, b)| a <= from && to <= b) {
+                return true;
+            }
+            later.insert(into, (from, to));
+            false
+        })
+        .collect();
+    covered.reverse();
+    covered
+}
+
+#[cfg(test)]
+mod covered_by_later_tests {
+    #[test]
+    fn only_the_last_whole_write_of_a_copy_is_made() {
+        let writes = [(1, 0, 64), (2, 0, 64), (1, 0, 64), (3, 0, 64), (3, 0, 32), (1, 0, 64)];
+        assert_eq!(super::covered_by_later(writes.into_iter()), [true, false, true, false, false, false]);
+        assert!(super::covered_by_later(std::iter::empty()).is_empty());
+    }
+}
+
 /// [`read_into`] with no count of reads inside buffers the GPU owns: for
 /// the one reader that is meant to read them, the upload of a taken
 /// buffer's bytes to its copy on the card (`crate::shadow`).
@@ -18551,6 +18598,8 @@ struct Meter {
     intervals: Vec<u32>,
     prep_copies: HitchCopies,
     back_copies: HitchCopies,
+    /// The stages of the submissions since the last logged line, and its frames.
+    stages: (crate::submitzones::Stages, u64),
     /// The caption the window had, once read.
     caption: Option<Vec<u16>>,
     plots: Plots,
@@ -18577,6 +18626,7 @@ impl Meter {
             intervals: Vec::new(),
             prep_copies: HitchCopies::default(),
             back_copies: HitchCopies::default(),
+            stages: Default::default(),
             caption: None,
             plots: Plots::new(),
         }
@@ -18621,8 +18671,12 @@ impl Meter {
     fn frame(&mut self, hwnd: HWND) {
         let now = std::time::Instant::now();
         let h_us = HITCH_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
+        let (stages, longest) = crate::submitzones::take();
+        self.stages.0.add(&stages);
+        self.stages.1 += 1;
+        let (title_waits, title_us) = crate::fence::waits::title();
         #[cfg(feature = "diagnostics")]
-        let fence_waits = crate::fence::waits::drain();
+        let null_waits = crate::fence::waits::null_events();
         let drawn_now = crate::draw::drawn();
         let frame_draws = drawn_now.saturating_sub(HITCH_DRAWN_PREV.swap(drawn_now, Ordering::Relaxed));
         let thresh = hitch_threshold_us();
@@ -18665,13 +18719,17 @@ impl Meter {
                     copyback_mb = format_args!("{:.2}", back[1] as f64 / 1e6),
                     draws = frame_draws,
                     making = crate::pipeline::making(),
+                    title_fence_waits = title_waits,
+                    title_fence_ms = format_args!("{:.1}", f64::from(title_us) / 1e3),
+                    stages_ms = %stages,
+                    longest_submission_ms = %longest,
                     "hitch: frame interval exceeded threshold"
                 );
                 #[cfg(feature = "diagnostics")]
-                if let Some([(title_count, title_us), (null_count, null_us)]) = fence_waits {
+                if let Some((null_count, null_us)) = null_waits {
                     tracing::warn!(
                         dt_us,
-                        title_wait_on_address_count = title_count,
+                        title_wait_on_address_count = title_waits,
                         title_wait_on_address_us = title_us,
                         null_event_condvar_count = null_count,
                         null_event_condvar_us = null_us,
@@ -18902,6 +18960,8 @@ impl Meter {
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
             self.intervals_line();
+            #[cfg(not(feature = "diagnostics"))]
+            crate::dlssfg::line();
             crate::submitahead::line(frames);
             crate::reflex::line();
             #[cfg(feature = "diagnostics")]
@@ -19011,6 +19071,8 @@ impl Meter {
                  {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions",
                 making = crate::pipeline::making(),
             );
+            let (stages, over) = std::mem::take(&mut self.stages);
+            tracing::info!(frames = over, "submissions, ms per frame by stage: {}", stages.per_frame(over));
             crate::cardzones::report();
             crate::rt::proxy_report(); // low-end mode only: the ray tracing proxies' counts
             crate::meshrecords::log_report(); // hosts without mesh shaders only

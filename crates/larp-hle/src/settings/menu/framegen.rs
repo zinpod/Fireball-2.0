@@ -38,9 +38,35 @@ impl Report {
 
 pub(super) fn report(s: &State, key: &str) -> Report {
     let Some(choice) = choice(s) else { return Report::default() };
+    let fixed = [MULTIPLIER, GENERATOR].map(|key| option(s, key).is_some_and(|opt| opt.env.is_some()));
+    of(&s.menu.frame_gen, choice, fixed, key)
+}
+
+/// `fixed`: the environment holds the multiplier's row, and the generator's, so neither can be
+/// chosen again.
+fn of(live: &Live, choice: Choice, fixed: [bool; 2], key: &str) -> Report {
+    if live.safe_start && choice.rate >= 2 && matches!(key, MULTIPLIER | GENERATOR) {
+        let (applies, now) = match fixed {
+            [false, false] => (
+                "When chosen again",
+                " To use it now, set the multiplier to Off and back, or pick another generator.",
+            ),
+            [false, true] => ("When chosen again", " To use it now, set the multiplier to Off and back."),
+            [true, false] => ("When chosen again", " To use it now, pick another generator."),
+            [true, true] => ("After a restart", ""),
+        };
+        return Report::blocked(
+            "Off this run",
+            applies,
+            format!(
+                "The graphics card stopped responding in the last run, so frame generation is off for this one.{now} \
+                 It is back on at the next start."
+            ),
+        );
+    }
     match key {
-        MULTIPLIER => multiplier(&s.menu.frame_gen, choice),
-        GENERATOR => generator(&s.menu.frame_gen, choice),
+        MULTIPLIER => multiplier(live, choice),
+        GENERATOR => generator(live, choice),
         _ => Report::default(),
     }
 }
@@ -168,12 +194,15 @@ fn limit(live: &Live, c: Choice) -> Report {
     }
 }
 
-/// Auto found nothing: say why for the generator this GPU would use.
+/// Auto found nothing: say why for the generator that stopped in this session, else for the one
+/// this GPU would use.
 fn none(live: &Live) -> Report {
-    let first = match live.of(Backend::Dlss) {
+    let stopped = [Backend::Fsr, Backend::Fireball].into_iter()
+        .find(|&b| matches!(live.of(b), Err(Blocked::Stopped | Blocked::TooSlow)));
+    let first = stopped.unwrap_or(match live.of(Backend::Dlss) {
         Err(Blocked::RequiresNvidia) => Backend::Fsr,
         _ => Backend::Dlss,
-    };
+    });
     live.of(first).err().map_or_else(Report::default, |why| blocked(live, first, why))
 }
 
@@ -192,6 +221,10 @@ fn reason(backend: Backend, why: Blocked) -> String {
         }
         Blocked::RequiresNvidia => format!("{name} needs an NVIDIA RTX GPU."),
         Blocked::Stopped => format!("{name} stopped after repeated errors. Restart the game to try it again."),
+        Blocked::TooSlow => format!(
+            "{name} turned itself off because the game ran too slowly for it. Lower the graphics settings, then restart \
+             the game to try it again."
+        ),
         Blocked::NoUpscaler => "Turn on DLSS, FSR or XeSS upscaling, then restart the game.".into(),
         Blocked::GameBuild => "Frame generation does not support this game build.".into(),
         Blocked::Unsupported(advice) => advice.into(),
@@ -225,7 +258,7 @@ mod tests {
 
     fn session(dlss: Result<Cap, Blocked>, fsr: Result<Cap, Blocked>, xess: Result<Cap, Blocked>) -> Live {
         // Ours is there wherever FSR's runtime could be: these are the cases without it.
-        let generators = [dlss, fsr, xess, Err(Blocked::Stopped)];
+        let generators = [dlss, fsr, xess, Err(Blocked::GameBuild)];
         let auto = [Backend::Xess, Backend::Dlss, Backend::Fsr].into_iter()
             .find(|&b| generators[b as usize].is_ok());
         Live { generators, auto, upscaling: true, ..Live::default() }
@@ -264,6 +297,7 @@ mod tests {
             (Blocked::XessChosen, "Restart required", "XeSS was chosen"),
             (Blocked::NeedsUnlock, "Restart required", "in the launcher"),
             (Blocked::Stopped, "Restart required", "errors"),
+            (Blocked::TooSlow, "Restart required", "too slowly"),
             (Blocked::NotInstalled, "Not installed", "Install it"),
             (Blocked::RequiresNvidia, "NVIDIA only", "NVIDIA RTX"),
             (Blocked::NoUpscaler, "Unavailable", "upscaling"),
@@ -282,6 +316,27 @@ mod tests {
         }
     }
 
+    /// GTX 1660 SUPER, the run after a lost card: 2x is saved and FSR is there, but nothing generates.
+    #[test]
+    fn a_safe_start_says_why_frame_generation_is_off() {
+        let live = Live { safe_start: true, ..session(Err(Blocked::NeedsUnlock), Ok(TWO), Err(Blocked::Startup)) };
+        for key in [MULTIPLIER, GENERATOR] {
+            let report = of(&live, pick(2, Some(Backend::Fsr)), [false; 2], key);
+            assert!(report.blocked);
+            assert_eq!(report.tag.as_deref(), Some("Off this run"));
+            assert!(report.notice.unwrap().contains("set the multiplier to Off and back"));
+            assert_eq!(of(&live, pick(1, Some(Backend::Fsr)), [false; 2], key), Report::default());
+            let chosen = Live { safe_start: false, ..live.clone() };
+            assert_eq!(of(&chosen, pick(2, Some(Backend::Fsr)), [false; 2], key), Report::default());
+            // A row the environment holds cannot be chosen again, so it is not advised.
+            for (fixed, off, pick_other) in [([true, false], false, true), ([false, true], true, false), ([true; 2], false, false)] {
+                let notice = of(&live, pick(2, Some(Backend::Fsr)), fixed, key).notice.unwrap();
+                assert_eq!((notice.contains("Off and back"), notice.contains("pick another")), (off, pick_other), "{notice}");
+                assert!(notice.ends_with("one. It is back on at the next start.") == fixed.iter().all(|&f| f), "{notice}");
+            }
+        }
+    }
+
     #[test]
     fn auto_without_a_generator_explains_the_one_this_gpu_would_use() {
         let amd = session(Err(Blocked::RequiresNvidia), Err(Blocked::NotInstalled), Err(Blocked::NotInstalled));
@@ -291,6 +346,25 @@ mod tests {
             for report in [multiplier(&live, pick(2, None)), generator(&live, pick(2, None))] {
                 assert_eq!(report.tag.as_deref(), Some(tag));
                 assert!(report.notice.unwrap().starts_with(name));
+            }
+        }
+    }
+
+    /// GTX 1660 on Auto: DLSS was never there, so its reason is not why nothing generates.
+    #[test]
+    fn auto_says_why_the_generator_it_used_stopped() {
+        let slow = Err(Blocked::TooSlow);
+        for (fsr, own, starts, part) in [
+            (slow, slow, "FSR", "too slowly"),
+            (Err(Blocked::NotInstalled), slow, "Fireball", "too slowly"),
+            (Err(Blocked::Stopped), Err(Blocked::Stopped), "FSR", "errors"),
+        ] {
+            let mut live = session(Err(Blocked::NeedsUnlock), fsr, Err(Blocked::Startup));
+            live.generators[Backend::Fireball as usize] = own;
+            for report in [multiplier(&live, pick(2, None)), generator(&live, pick(2, None))] {
+                assert_eq!((report.tag.as_deref(), report.blocked), (Some("Restart required"), true));
+                let notice = report.notice.unwrap();
+                assert!(notice.starts_with(starts) && notice.contains(part), "{notice}");
             }
         }
     }

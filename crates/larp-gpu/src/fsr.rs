@@ -79,6 +79,16 @@ struct DispatchUpscale {
     flags: u32,
 }
 
+impl DispatchUpscale {
+    /// The title's description as the runtime gets it: with nothing chained to it, and a
+    /// pre-exposure that cannot spoil the history it is kept in.
+    fn checked(mut self) -> Self {
+        self.header.next = std::ptr::null_mut();
+        self.pre_exposure = crate::dlss::sanitize_pre_exposure(self.pre_exposure);
+        self
+    }
+}
+
 const _: () = {
     assert!(std::mem::size_of::<ffx::Resource>() == 0x30);
     assert!(std::mem::size_of::<CreateUpscale>() == 0x30);
@@ -451,8 +461,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             |host, stated| {
                 let missing: Vec<usize> = REQUIRED.into_iter().chain([OUTPUT]).filter(|&i| host[i].is_none()).collect();
                 if missing.is_empty() {
-                    let mut d = title;
-                    d.header.next = std::ptr::null_mut();
+                    let mut d = title.checked();
                     d.command_list = list.list.as_raw();
                     // AURA: lone bright pixels out of the colour FSR reads (`crate::firefly`).
                     let firefly = host[0].as_ref().and_then(|color| crate::firefly::before(list, state, color));
@@ -617,6 +626,15 @@ mod dispatch_tests {
             (0, uav, read), (4, uav, read), (5, uav, read), (6, read, uav),
             (6, uav, read), (5, read, uav), (4, read, uav), (0, read, uav),
         ]);
+    }
+
+    #[test]
+    fn the_runtime_never_gets_a_pre_exposure_it_cannot_use() {
+        // SAFETY: numbers and null pointers, for all of which zero is a value.
+        let title: DispatchUpscale = unsafe { std::mem::zeroed() };
+        for (pre_exposure, given) in [(f32::NAN, 1.0), (0.0, 1.0), (f32::INFINITY, 1.0), (-2.0, 1.0), (0.25, 0.25)] {
+            assert_eq!(DispatchUpscale { pre_exposure, ..title }.checked().pre_exposure, given, "{pre_exposure}");
+        }
     }
 
     #[test]

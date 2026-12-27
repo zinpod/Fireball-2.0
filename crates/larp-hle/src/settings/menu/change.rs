@@ -180,6 +180,14 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
         return;
     }
     s.menu.status = None;
+    // Asked for by hand, frame generation runs also after a run that lost the card: here, as a
+    // quick step to Off and back changes nothing below.
+    if opt.def.target == Target::FrameGenerator
+        || opt.def.target == Target::FrameGeneration && to.is_some_and(|i| opt.def.choices[i].value > 0.0)
+    {
+        larp_gpu::dlssfg::chosen_in_menu();
+        s.menu.frame_gen.safe_start = false;
+    }
     if opt.wanted == to {
         if previews(opt.def) {
             ours(opt.def, opt.written());

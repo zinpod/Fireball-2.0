@@ -620,12 +620,16 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         });
     let [moved, moved_bytes, dropped, no_room] = crate::mips::compacted();
     let a = crate::hostmem::now();
-    let pools = a
-        .largest(crate::hostmem::Place::Card)
-        .iter()
-        .map(|(pool, bytes)| format!("{pool:?} {}", mb(*bytes)))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let list = |place| {
+        a.largest(place)
+            .iter()
+            .map(|(pool, bytes)| format!("{pool:?} {}", mb(*bytes)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let pools = list(crate::hostmem::Place::Card);
+    let pc_held = list(crate::hostmem::Place::Pc);
+    let [_, shader_bytes, _, code_bytes] = crate::pipeline::kept();
     let free = mb(a.free[crate::hostmem::Place::Card as usize]);
     let [placed_card_free_mb, placed_fixed_tiles_free_mb, placed_geometry_tiles_free_mb] =
         crate::heaps::card_free_mb();
@@ -658,6 +662,8 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         heaps_mb = mb(heaps),
         taken_mb = mb(taken),
         kept_mb = mb(crate::mips::kept_bytes()),
+        // Pages of loaded textures in the PC's memory: empty, still committed.
+        streamed_emptied_mb = mb(crate::streamed::emptied_bytes()),
         moved,
         moved_mb = mb(moved_bytes),
         dropped,
@@ -690,6 +696,11 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         compacted_from_mb = mb(rt.compacted_from),
         compacted_to_mb = mb(rt.compacted_to),
         compactions_abandoned = rt.compactions_abandoned,
+        // What the layer holds in the PC's memory, part of committed_mb.
+        pc_held = %pc_held,
+        pc_heaps_free_mb = mb(a.free[crate::hostmem::Place::Pc as usize]),
+        title_shaders_mb = mb(shader_bytes),
+        shader_code_mb = mb(code_bytes),
         "card memory summary"
     );
     // LARP_LOG_STREAM_PRESSURE=1 adds placement counters to the regular

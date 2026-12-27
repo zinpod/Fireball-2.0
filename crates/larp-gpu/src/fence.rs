@@ -9,7 +9,6 @@ use std::sync::{Arc, Condvar, Mutex};
 use crate::object::{self, FENCE, HRESULT, Iid, Object, S_OK, Table, This, guid};
 use crate::resource::PAGEABLE_IIDS;
 
-#[cfg(feature = "diagnostics")]
 pub mod waits;
 
 pub(crate) const FENCE_IIDS: [Iid; 4] = [
