@@ -2,213 +2,136 @@
   <img src="assets/readme/banner.svg" alt="Fireball" width="100%">
 </p>
 
-<h3 align="center">Grand Theft Auto VI (Xbox Series) on your Windows PC, from your own copy.</h3>
-
 <p align="center">
-  <a href="https://github.com/zinpod/Fireball-2.0/releases/latest"><img src="assets/readme/button-download.svg" alt="Download the latest release" height="46"></a>
-  <a href="https://discord.gg/KvUDjP8DKW"><img src="assets/readme/button-discord.svg" alt="Join the Discord" height="46"></a>
-  <a href="https://github.com/zinpod/Fireball-2.0/issues/new/choose"><img src="assets/readme/button-report.svg" alt="Report a problem" height="46"></a>
+  <a href="https://github.com/zinpod/Fireball-2.0/releases/latest"><img src="assets/readme/button-download.svg" alt="Download" height="44"></a>
+  <a href="https://github.com/zinpod/Fireball-2.0"><img src="assets/readme/button-star.svg" alt="Star it" height="44"></a>
+  <a href="https://discord.gg/KvUDjP8DKW"><img src="assets/readme/button-discord.svg" alt="Discord" height="44"></a>
 </p>
 
-<p align="center">
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#what-you-get">What you get</a> ·
-  <a href="#what-you-need">What you need</a> ·
-  <a href="#install">Install</a> ·
-  <a href="#in-game">In game</a> ·
-  <a href="#best-settings-for-your-card">Best settings</a> ·
-  <a href="#known-problems">Known problems</a> ·
-  <a href="#fix-it-yourself">Fixes</a> ·
-  <a href="#reporting-a-problem">Reporting</a> ·
-  <a href="#credits">Credits</a>
-</p>
+Fireball runs the Xbox Series version of Grand Theft Auto VI on a Windows PC. You bring your own copy of the game, Fireball does the rest.
 
-<p align="center">
-  <img src="assets/readme/launcher.webp" alt="The Fireball launcher: a Play button, the console profile, resolution, upscaler and frame generation on one page" width="100%">
-</p>
+It's free. If it works for you, give us a star at the top of the page so more people find it.
 
-> [!IMPORTANT]
-> **There are no game files, game code or game assets here**, no keys and no copy of the game's executable, and nothing here explains how to get them. You need your own copy, with its files already readable on disk. Fireball doesn't decrypt anything or work around any protection, and it doesn't connect the game to Xbox or Rockstar services.
->
-> What Fireball makes from your game (translated shaders, compiled pipelines, caches and your saves) stays on your PC. Never share those files.
+![The Fireball launcher](assets/readme/launcher.webp)
 
-> [!WARNING]
-> **Fireball is still an early build.** Expect rough edges, and read [Known problems](#known-problems) before you turn on frame generation.
+It isn't really an emulator. The console has the same kind of processor as your PC, so the game's code runs as it is. Fireball stands in for the console's system software and translates the graphics to DirectX 12.
 
-## How it works
+You can upscale with DLSS, FSR or XeSS, play on an ultrawide or HDR screen, use a controller or your own key bindings, and load mods. If an update runs worse for you, the launcher can put an older version back without touching your saves.
 
-Fireball runs the Xbox Series build of the game natively on Windows, on Direct3D 12. It isn't an emulator in the usual sense: the console's processor is x86-64, like the one in your PC, so the game's own code runs as it is.
+It's still an early build, so expect some jank. Read [what's broken right now](#known-problems) before you turn on frame generation.
 
-<p align="center">
-  <img src="assets/readme/diagram.svg" alt="Your copy of the game goes into Fireball. The game code runs as it is, the console's system software is reimplemented and the graphics programs are translated for your graphics card. The result runs on Windows and Direct3D 12." width="100%">
-</p>
+**You won't find the game here.** There are no game files, keys or game code in this repo, and we won't tell you how to get them. Your copy has to be readable on your disk already: Fireball doesn't decrypt anything, get around any protection or connect the game to Xbox or Rockstar services. The shaders, caches and saves it makes from your game stay on your PC. Don't share them.
 
-There are two programs in the download:
+## Will it run on my PC?
 
-- **`fireball-launcher.exe`** is the one you open. It installs what's needed, holds your settings, updates itself and starts the game.
-- **`fireball.exe`** is the compatibility layer that runs the game.
+![Four cars parked outside a motel: RTX, Radeon, GTX and Arc](assets/readme/lineup.svg)
 
-## What you get
-
-| Feature | What it does |
+| Card | Does it work? |
 | --- | --- |
-| 🔥 **One launcher for everything** | Setup, settings, saves, mods and updates in one place, in 14 languages. |
-| 🖼️ **Your choice of upscaler** | DLSS, FSR, XeSS or the game's own TAAU, plus DLSS Ray Reconstruction on RTX cards. |
-| ⚡ **Frame generation** | DLSS, FSR or XeSS. Read [Known problems](#known-problems) first. |
-| 💡 **Low-end mode** | Stand-in lighting for cards without RTX, like the GTX 16 series. It turns on by itself. |
-| 🎛️ **Settings while you play** | **F10** changes graphics, controls and key bindings without leaving the game. **F9** shows what your PC is doing. |
-| 🎮 **Play your way** | Mouse and keyboard with your own bindings, or Xbox and PlayStation controllers. |
-| 🖥️ **Ultrawide and HDR** | 21:9, 32:9 and 16:10 screens with the HUD laid out for them, and HDR10 with its own sliders. |
-| 🧩 **Mods** | Drop trusted `.dll` or `.asi` mods into the `mods` folder and switch them on in the launcher. |
-| ⏪ **A way back** | If an update is worse for you, **Other versions** in the launcher installs an older one. Your saves stay in place. |
+| RTX 20 series and newer | Supported, with hardware ray tracing |
+| Radeon RX 6000 and newer | Experimental, with hardware ray tracing |
+| GTX 16 series, RX 5000 and older | Experimental. Low-end mode swaps in simpler lighting and turns on by itself |
+| Intel Arc | We haven't tested it. If you try it, tell us how it goes |
 
-## What you need
+You also need 64-bit Windows 10 or 11 and a processor with AVX2, which is most Intel chips since 2013 and every Ryzen. We recommend 8 GB of video memory and 16 GB of RAM, plus several GB of free disk space for shaders.
 
-| Part | What Fireball needs |
-| --- | --- |
-| **Windows** | Windows 10 or 11, 64-bit |
-| **Processor** | Any with AVX2: most Intel processors from 2013 on, and AMD Ryzen |
-| **Graphics card** | DirectX 12, **8 GB of video memory or more** recommended |
-| **RAM** | 16 GB recommended |
-| **Disk** | Several GB free for the shader cache |
-| **The game** | Your own copy of the Xbox Series version |
+Linux is experimental, and the releases don't include a Linux build. The [Linux guide](linux/README.md) covers it.
 
-**How each kind of card does:**
+<h3 id="install"><img src="assets/readme/head-install.svg" alt="Install" width="100%"></h3>
 
-| Card | Support |
-| --- | --- |
-| NVIDIA RTX 20 series and newer | ✅ Supported, with hardware ray tracing. Tested on an RTX 3060 12 GB. |
-| AMD Radeon RX 6000 and newer | 🧪 Experimental, with hardware ray tracing. Tested on an RX 7600 8 GB. |
-| GTX 16 series, RX 5000 and older | 🧪 Uses **Low-end mode**. Tested on a GTX 1660 Super. |
-| Intel Arc | ❔ Untested |
+1. Grab `Fireball-Setup.exe` from the [latest release](https://github.com/zinpod/Fireball-2.0/releases/latest). It doesn't need admin rights. If you'd rather not install anything, take `Fireball-win64.zip` and extract it to its own folder, outside the game folder.
+2. Open Fireball and pick your game folder.
+3. Install the runtimes it recommends.
+4. Let it prepare the shaders. The first time takes a while. If it stops, start it again. It keeps the ones that are done.
+5. Press Play.
 
-Linux support is experimental, and releases don't include a Linux build. See the [Linux guide](linux/README.md).
-
-<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
-
-## Install
-
-1. Open the [latest release](https://github.com/zinpod/Fireball-2.0/releases/latest) and download **one** of these:
-   - **`Fireball-Setup.exe`**, the installer. It needs no admin rights.
-   - **`Fireball-win64.zip`**, the portable version. Extract it to its own folder, outside the game folder.
-2. Start Fireball and choose your game folder when it asks.
-3. Install the recommended runtimes when Fireball offers them.
-4. Prepare the shaders and let it finish. The first time takes a while. If it stops, start it again: finished shaders are kept.
-5. Press **Play**.
-
-> [!TIP]
-> Keep your shader cache when you update. The first start after an update can take a little longer while Fireball checks it.
+When you update, keep your shader cache. The first start may take a little longer while Fireball checks it.
 
 <details>
-<summary><b>Check your download</b></summary>
+<summary>Fireball doesn't open</summary>
 <br>
 
-Download `SHA256SUMS.txt` from the same release, then run this in PowerShell:
+If Windows says the Microsoft Edge WebView2 Runtime is missing, install the Evergreen version from Microsoft and try again. Also make sure `fireball-launcher.exe`, `fireball.exe` and the `shader-replace` folder are still in the same folder.
+
+</details>
+
+<details>
+<summary>Check your download</summary>
+<br>
+
+Get `SHA256SUMS.txt` from the same release and run this in PowerShell. The result should match the line for that file.
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\Fireball-Setup.exe
 ```
 
-The result must match the line for that file in `SHA256SUMS.txt`.
-
 </details>
 
-<details>
-<summary><b>Fireball doesn't open</b></summary>
-<br>
+<h3 id="in-game"><img src="assets/readme/head-game.svg" alt="In the game" width="100%"></h3>
 
-- If Windows says the Microsoft Edge WebView2 Runtime is missing, install the Evergreen WebView2 Runtime from Microsoft and start Fireball again.
-- Keep `fireball-launcher.exe`, `fireball.exe` and the `shader-replace` folder together in the same folder.
+![The F10 settings menu and the F9 performance card](assets/readme/menus.webp)
 
-</details>
+<sub>The numbers in this picture are made up. They're not a benchmark.</sub>
 
-## In game
+<kbd>F10</kbd> opens the settings. Most of them change right away, and each one says if it needs a restart.
 
-<table>
-  <tr>
-    <td width="76%"><img src="assets/readme/f10.png" alt="The F10 menu, open on its Graphics tab"></td>
-    <td width="24%" valign="top"><img src="assets/readme/f9.png" alt="The F9 performance card"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>F10</b>: settings</td>
-    <td align="center"><b>F9</b>: performance</td>
-  </tr>
-</table>
+<kbd>F9</kbd> shows your frame rate and how hard your PC is working. Press it again for more detail, and once more to hide it. <kbd>F11</kbd> dismisses a warning on it.
 
-<p align="center"><sub>Pictures of Fireball 0.9.5's own menus. The numbers in them are examples, not measured results.</sub></p>
+<kbd>Alt</kbd>+<kbd>Enter</kbd> switches borderless full screen.
 
-| Key | What it does |
-| --- | --- |
-| **F9** | Shows the performance card. Press it again for the full card, and once more to hide it. |
-| **F10** | Opens the settings menu. Most settings apply at once, and each one says if it needs a restart. |
-| **F11** | Dismisses a warning on the performance card. |
-| **Alt+Enter** | Switches borderless full screen. |
+### Settings to start with
 
-## Best settings for your card
-
-These are starting points. Press **F9** to see whether your graphics card or your processor is the limit.
+Use the Series S profile on all of these.
 
 | Card | Start with |
 | --- | --- |
-| **NVIDIA RTX**, 8 to 12 GB | Series S profile, DLSS Balanced or Quality, Reflex on. Medium textures on 8 GB. |
-| **AMD Radeon**, 8 GB | Series S profile, FSR Balanced, low ray tracing, medium textures, low or medium Mirror quality. |
-| **GTX 16 series and similar** | Series S profile, Low-end mode on **Auto**, FSR Performance, low textures. Leave frame generation off, or try FSR **2×** if the game already runs well without it. |
+| RTX, 8 to 12 GB | DLSS Balanced or Quality, Reflex on. Medium textures if you have 8 GB |
+| Radeon, 8 GB | FSR Balanced, low ray tracing, medium textures, low or medium Mirror quality |
+| GTX 16 series | FSR Performance, low textures, Low-end mode on Auto |
 
-**Start with frame generation off.** It works best when the game already runs at 40 fps or more without it. Then try **2×** first: higher settings add more input delay and more trails behind moving things.
+Leave frame generation off at first. If the game already runs at 40 fps or more, try 2×. Anything higher adds more input delay and more trails behind moving things. On a GTX 16 card, use FSR 2× if you try it at all.
 
-## Known problems
+<h3 id="known-problems"><img src="assets/readme/head-problems.svg" alt="When it breaks" width="100%"></h3>
 
-> [!CAUTION]
-> **The game can crash with frame generation on.** We haven't found the cause yet. In the 0.9.5 crashes we looked at, Fireball's own frame generation was on. It's gone since 0.9.6, but the others share some of its code. If the game crashes for you, turn frame generation **Off**.
+The big one: **the game can crash with frame generation on.** We don't know why yet. If it happens to you, turn frame generation off.
 
-- **Black flicker** was seen in 0.9.5 with frame generation on. A change in 0.9.6 should help on G-Sync and FreeSync screens, but nobody has confirmed it yet.
-- **Red flashes on walls** have been seen on a GTX 1660 Super in Low-end mode. Changes in 0.9.6 should help, but nobody has confirmed it yet.
-- **FSR frame generation can switch itself off.** It stops until you restart the game after about 8 seconds below 20 fps, or below 40 fps when video memory is over its budget.
-- **8 GB cards run short of video memory.** Keep textures at medium, and restart the game after big graphics changes if it feels slower.
-- **Reflex Frame Warp** is experimental and can smear characters and cars.
+Other things we know about:
 
-## Fix it yourself
+- The screen could flicker black in 0.9.5 with frame generation on. 0.9.6 has a change that should help on G-Sync and FreeSync screens, but nobody has confirmed it yet.
+- Walls can flash red in Low-end mode. We've seen it on a GTX 1660 Super. 0.9.6 should help there too, also not confirmed.
+- FSR frame generation turns itself off after about 8 seconds below 20 fps, or below 40 fps when you're over your video memory. Restart the game to get it back.
+- 8 GB cards run short of video memory. Stick to medium textures, and restart the game if it gets slow after a big graphics change.
+- Reflex Frame Warp is experimental and can smear people and cars.
 
-| Problem | Try this |
-| --- | --- |
-| **Stutter the first time you visit a place** | Let shader preparation run to the end before you play. |
-| **Slower after a graphics change** | Restart the game. On 8 GB cards, lower textures, ray tracing or Mirror quality. |
-| **It froze or the screen went black** | Choose **Start with safe settings** if the launcher offers it. Update your graphics driver, and close overlays and recording tools. |
-| **Trails behind moving things** | Turn off Reflex Frame Warp first, then try frame generation at 2× or off. |
-| **An update doesn't show up** | Restart the launcher, or download the [latest release](https://github.com/zinpod/Fireball-2.0/releases/latest) yourself. |
+### Try this first
 
-## Reporting a problem
+If it stutters the first time you go somewhere, let the shader preparation run to the end before you play.
 
-1. Close the game. In the launcher, click **Save report** and keep the zip.
-2. Write down what happened, what you expected, and the steps to make it happen again.
-3. Add your processor, graphics card, video memory, RAM, Windows version and driver version.
-4. Post it on [Discord](https://discord.gg/KvUDjP8DKW) or [open an issue](https://github.com/zinpod/Fireball-2.0/issues/new/choose).
+If it froze or went black, pick "Start with safe settings" if the launcher offers it. Then update your graphics driver and close overlays and recording tools.
+
+If you see trails behind moving things, turn off Reflex Frame Warp, then try frame generation at 2× or off.
+
+If an update doesn't show up, restart the launcher or download it from the [releases page](https://github.com/zinpod/Fireball-2.0/releases/latest).
+
+### Still broken?
+
+Close the game, click Save report in the launcher and keep the zip. Then tell us on [Discord](https://discord.gg/KvUDjP8DKW) or [open an issue](https://github.com/zinpod/Fireball-2.0/issues/new/choose). Say what happened, what you expected, how to make it happen again, and what's in your PC: processor, graphics card and its video memory, RAM, Windows version and driver version.
 
 portwatch-verify-udokvdrbnr0e
 Do not attach game files or saves.
 
-## Want to help?
+## Building it, helping out
 
-A problem we can reproduce is worth as much as a patch. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. To build Fireball yourself, or to see every setting, open the [technical guide](docs/technical-guide.md).
-
-## Credits
-
-Fireball is a fork of **[VODKA](https://github.com/skuza-oss/vodka)** by **skuza**, and it stands on the work of many other projects:
-
-- **[VIctory](https://github.com/Marvisak/VIctory)**, by Marvisak and contributors: the original Xbox Series compatibility layer.
-- **[AURA](https://github.com/nogueiraaaabb/aura)**, by nogueiraaaabb and contributors: Low-end mode.
-- **[Darner](https://git.gtahub.st/TrustNo1/Darner)**, by TrustNo1 and contributors: mouse and keyboard controls, and the stand-in lighting in Low-end mode.
-- **[VI-Ultrawide](https://github.com/outcome/VI-Ultrawide)**, by outcome: ultrawide support.
-- **[LarpCity](https://github.com/larpcity/larp)** and its contributors: mod loading, and many fixes and speed-ups.
-
-That's only a few of them. Everyone else is named in [LICENSE-NOTICES.md](LICENSE-NOTICES.md#credits).
+The [technical guide](docs/technical-guide.md) has the build steps and every setting. Read [CONTRIBUTING.md](CONTRIBUTING.md) before you send a patch. A bug we can reproduce helps just as much.
 
 ## License
 
-The code is GPL-3.0-or-later. See [LICENSE](LICENSE) and [LICENSE-NOTICES.md](LICENSE-NOTICES.md).
+GPL-3.0-or-later, see [LICENSE](LICENSE). Fireball includes other people's work, listed in the [third-party notices](LICENSE-NOTICES.md).
 
-**Making your own version?** You may use and change the code under that license. If you share your version, keep it under the GPL-3.0, share its source, and keep the copyright notices and credits. The license doesn't cover the **Fireball name and logo**: give your version its own name and its own logo, and don't present it as Fireball or as made by us.
+You can change it and share your own version. Keep it under the GPL-3.0, share the source, and leave the copyright notices and credits in. The Fireball name and logo aren't part of that, so give yours its own name and logo, and don't pass it off as ours.
 
-Fireball is not affiliated with or endorsed by the game's developer or publisher, or by Microsoft. The artwork on this page was made for Fireball; none of it comes from the game.
+Fireball isn't affiliated with or endorsed by the game's developer or publisher, or by Microsoft. The art on this page was made for Fireball. None of it is from the game.
 
-<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
+<p align="center">
+  <a href="https://github.com/zinpod/Fireball-2.0"><img src="assets/readme/star-us.svg" alt="Raise our wanted level: star Fireball on GitHub" width="100%"></a>
+</p>
