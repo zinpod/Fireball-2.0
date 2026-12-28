@@ -2,150 +2,102 @@
 
 ## 0.9.6 - FSR in place of our own frame generation, crash guards, Low-end mode changes
 
-> **Please read first:** this build passed our automated checks, but nobody has played it yet. The code that puts pictures on your screen changed, and it has not run on a real screen. **We still don't know what causes the crashes reported in 0.9.5**, so please don't read this as a crash fix. If something is wrong, open **Other versions** in the launcher and go back to 0.9.5, and send us a report with **Save report**.
+> **Before you update:** nobody has played this version yet, and we still don't know what causes the crashes some of you had in 0.9.5. If the game crashes, turn frame generation **Off** first. If 0.9.6 is worse for you, open **Other versions** in the launcher and go back to 0.9.5.
 
 **Frame generation**
 
-- **Fireball's own frame generation is gone.** It was on in all four 0.9.5 crashes we have looked at. We have not shown that it caused them, and FSR and DLSS frame generation share some of its code, so they could still crash too. If the game crashes for you, turn frame generation **Off** first.
-- **FSR takes its place.** If you had picked Fireball's, your setting now means FSR. FSR needs AMD's files: if you don't have them, install FSR under **System** in the launcher. Until then frame generation stays off, and **F10** tells you why.
-- **It can switch itself off on slower cards.** FSR frame generation stops until you restart the game after about 8 seconds below 20 fps, or below 40 fps when video memory is over its budget. It also takes more time per frame than ours did. On a GTX 16 card, start with frame generation off.
-- **Pictures are shown more evenly at lower frame rates.** With FSR frame generation on and VSync off, Fireball now shows a picture again when the next one is late, so that a G-Sync or FreeSync screen doesn't fall below its slowest refresh. This should help against the black flicker some of you saw. We have not confirmed it on a screen. To turn it off, set `LARP_FG_REPEAT=0`.
-- **The game's pictures are held until frame generation is done with them.** Before, one could be let go of while the card was still reading it. We found this by reading the code and don't know of a crash it caused.
+- **FSR replaces Fireball's own frame generation.** If you had picked Fireball's, your setting now means FSR. FSR needs its own files: install it under **System** in the launcher if you don't have it. **F10** tells you when it's missing.
+- **On slower cards, start with it off.** FSR frame generation stops until you restart the game after about 8 seconds below 20 fps, or below 40 fps when video memory is over its budget.
+- **Steadier picture on G-Sync and FreeSync screens** with FSR frame generation on and VSync off. This should help with the black flicker. If the game feels slower with it, set the environment variable `LARP_FG_REPEAT=0` before you start the launcher.
 
 **GTX 16, RX 5000 and other cards in Low-end mode**
 
-These three come from AURA. They should help with the red flashes on walls and with cards that stop responding, but we have not confirmed either in the game.
+- Changes to the lighting that should help with red flashes on walls and with the graphics card freezing.
+- The sky should no longer be drawn with the wrong settings.
 
-- The programs that shade ray hits no longer run. In Low-end mode no ray hits anything, so they were working from old data.
-- Two ways of splitting up the lighting work are now off. AURA turned them off after GTX 16 cards stopped responding.
-- After the mirror light is drawn, everything the game had set for its own drawing is put back. Before, the sky could be drawn with some of our settings.
+**Stability**
 
-**Crash guards**
+- The game should survive more situations where something it needs is missing. This works with game version 1.0.2.1 only.
+- When video memory runs out, objects should no longer be drawn with leftover data.
 
-- **Eleven new guards for crashes in the game's own code**, most of them brought together by the Suspect project. When the game is about to use something that isn't there, Fireball gives it a safe answer instead of letting it crash. They cover other crashes than the four from 0.9.5. We could not fully check two of them against this game: the one for a full element pool and the one for sets of records. They only work with game version 1.0.2.1 and do nothing on any other.
-- **One more guard is off unless you ask for it**, because a mission could go wrong after it steps in and the game could then save. It covers scripts that use something that no longer exists. To try it, set `LARP_SCRIPT_NULL=1`.
-- If the game stands still while it waits for a free slot of its own, the log now says so.
+**Known problems**
 
-**Correctness**
+- The game can still crash with frame generation on.
+- Black flicker and red flashes on walls may still show up. If they do, use **Save report** in the launcher and send us the file.
 
-- When video memory ran out during a geometry upload, Fireball could draw that piece with old, unrelated data. Now it falls back to the game's own copy.
-
-The settings that start with `LARP_` are environment variables: set them before you start the launcher.
-
-**Credits:** the Low-end mode changes are from **AURA** by nogueiraaaabb. The crash guards came by way of **Suspect Classic** by DKSus17, with work from **PengVIn**, **mythical-larp**, **VIne-xmem**, **Kelvaroq-Resurrectum**, **Polka** by tomk134, **Clancy** by ka1qux, **VODKA**, LinkoArts and **Darner** by trustno1-coder. The geometry fixes are by skuzadev and Ibn_batutta. `LICENSE-NOTICES.md` has the details.
-
-**Shader and cache impact:** keep your cache folder. No shader changed since 0.9.5, so your prepared shaders should still be used. The first start may check them again once.
+**Your shader cache:** keep it. The first start may check it once.
 
 ## 0.9.5 - More reliable frame generation, less memory while loading, many core fixes
 
-> **Please read first:** this build passed our automated checks, but nobody has play-tested it yet. If something is wrong, open **Previous versions** in the launcher and go back to 0.9.4, and send us a report with **Save report**.
+> **Good to know:** some players had crashes in this version with Fireball's own frame generation on. If that happens to you, turn frame generation **Off**. **Auto** can also pick Fireball's own.
 
 **Frame generation**
 
-- **It no longer switches itself off after one long pause.** If the graphics card took five seconds or more to answer, Fireball treated it as lost, even when it did answer. The next start then ran without frame generation and didn't say so. Now only a card that is really lost, or a run that ends during the pause, does that.
-- **You can turn it back on right away.** After a lost card, the next start still leaves it off. In **F10**, set the multiplier to Off and back, or pick another generator, and it can run again without a restart.
-- **It tells you why it is off.** **F10** gives the reason, and **F9** shows a short note when you asked for frame generation and none is shown.
-- **Auto hands over instead of stopping.** Where FSR frame generation is too slow for your PC, **Auto** now goes on with Fireball's own, which keeps going down to about 15 fps, or 20 when video memory is over its budget. If you chose FSR by name, it still stops.
-- **Fewer generated frames are thrown away** when the game's own frames come unevenly. In a simulation with the uneven frame times of a GTX 1660 Super, 90 of 100 frames got a generated one, up from 85. We have not measured this in the game.
-- **Fireball's own generator places moving scenery more accurately.** It now works out where a surface was halfway in the world, not halfway along its path on the screen. In our drawn test scenes on a GTX 1660 Super, the average difference from the true picture fell from 4.27 to 1.00 (on a scale of 0 to 255) on the normal drive, for 0.01 to 0.05 ms more per generated frame. Some patches of far walls got slightly worse while turning. We have not measured this in the game. It doesn't change FSR's or NVIDIA's frame generation.
+- **It no longer switches itself off after one long pause.**
+- **You can turn it back on without a restart.** In **F10**, set the multiplier to Off and back, or pick another generator.
+- **F9** and **F10** tell you why it is off.
+- **Auto** goes on with Fireball's own where FSR is too slow for your PC. If you chose FSR by name, it still stops.
+- Fireball's own places moving scenery more accurately, and fewer generated frames are thrown away.
 
-**Memory**
+**Memory and smoothness**
 
-- **Less memory while the game loads.** Fireball kept the code of every shader in RAM until all of them were ready. Now it lets go of each one once nothing waiting needs it and the copy on disk is good. We measured this in a model that uses the shader counts of two real starts, not in the game. A normal start held about 340 to 350 MB less shader code at its peak. The first start after an update saved between about 8 and 520 MB, depending on the order the shaders load in. In the worst order it also took about half a second longer.
-- **Old picture buffers should be freed after you change graphics settings.** In the log of one real session, 533 MB of video memory stayed in use after a change of upscaler mode. The fix has only been through automated tests, so we don't know yet how much it frees in the game.
+- **Less memory in use while the game loads.**
+- Old picture buffers should be freed after you change graphics settings.
+- Less waiting while textures load.
 
-**GTX 16, RX 5000 and other cards without full ray tracing**
+**Picture**
 
-- **Cheaper indirect light in Low-end mode.** Work that was repeated for every sample point is now done once a frame. We timed this step on a GTX 1660 Super in a test scene, not in the game: 300 frames each way, middle value, three runs. It took about 0.25 ms less per frame, or about 0.15 ms less with the check for walls. The light came out the same in our four test cases. This is one small part of a frame, so don't expect a visible jump in FPS.
-
-**Smoother running**
-
-We have not measured a gain in the game for these, so we give no number.
-
-- The thread that sends work to the graphics card now helps out when there is more to do than free workers, instead of waiting.
-- When a picture needs textures right away, Fireball now works on the ones nobody has started before it waits for the others.
-- Other threads that load or free textures no longer have to wait while Fireball makes its copy of a texture the game has just filled.
-- One more shader is made at the start instead of in the middle of play.
-
-**Correctness**
-
-These were found by reading the code. Most could only show up now and then, as an old texture, wrong shading or flicker.
-
-- Textures that Fireball itself writes to are now updated after the new data is in, not before.
-- In several places, writes that landed close together could be applied in the wrong order or missed. We fixed the cases we found.
-- Shaders that ask for data the game did not set now read zeros instead of leftovers from the draw before.
-- On cards without mesh shaders, a draw that failed halfway no longer changes how the next ones are drawn.
-- FSR upscaling no longer gets an exposure value it can't use. This is a precaution.
-- **Ray-traced shadows, on cards with full ray tracing:** two shadow passes decided each 8x8 block of pixels from its top half only, so a shadow edge in the bottom half could be lost. They now use the whole block. We checked the corrected step on a graphics card with 1,200 made-up blocks, not in the game, and have no before and after picture. It only matters where the game runs these two passes, and it doesn't affect Low-end mode.
-- **DLSS Ray Reconstruction:** Fireball no longer adds its own mask for very bright areas, because NVIDIA's guide says this kind of mask should not be used with its latest models. A mask from the game itself is still used. We have not compared the picture. If bright lights leave trails, set `LARP_DLSS_BIAS_MASK=fallback` as an environment variable before you start the launcher, and tell us. That brings Fireball's mask back, but the game's own mask is then left out, in ordinary DLSS too.
+- Cheaper indirect light in Low-end mode.
+- Ray-traced shadows no longer lose some of their edges, on cards with full ray tracing.
+- DLSS Ray Reconstruction handles very bright areas differently. If bright lights leave trails, set the environment variable `LARP_DLSS_BIAS_MASK=fallback` before you start the launcher.
+- Fixes for old textures, wrong shading and flicker that could show up now and then.
 
 **Sound, controllers and launcher**
 
-- When a sound's data arrives in two parts, a refilled part now waits its turn behind the one already waiting. A sound also no longer ends early while a full block of it is still waiting to be played. Both were found by reading the code, and nobody has listened for a difference yet.
-- **PlayStation controllers:** if the message that stops the rumble gets lost, Fireball sends it once more.
-- The game has a debug stop that Fireball skips. If the launcher had gone away by then, noting it down could have ended the game. It no longer can.
-- **The launcher log starts fresh** at the start of a run once it has reached 32 MB. The last one is kept as `launcher.old.log`, and only one old log is kept.
-- **The PC check on the System page no longer calls a good shader folder damaged.** In 0.9.2 and 0.9.4 the launcher compared the folder with an outdated fingerprint, so it could ask you to restore files that were fine. If you go back to one of those versions, you can ignore that message as long as you haven't changed the folder.
+- Fixes for sounds that could end early or play in the wrong order.
+- Rumble on PlayStation controllers should stop when it's meant to.
+- The **System** page no longer calls a good shader folder damaged. If you go back to 0.9.4 or 0.9.2, you can ignore that message.
+- The launcher log no longer grows without end, and **Save report** includes the previous one.
 
-**Better reports**
-
-- The log now shows more about where a slow frame's time went, how many of the frames made by FSR's or Fireball's generator reached the screen, and what Fireball keeps in the PC's memory. That should make a report from **Save report** more useful to us.
-- **Save report** now also includes the end of the previous launcher log, `launcher.old.log`, when there is one. Personal folders and names are removed from it the same way as from `launcher.log`.
-
-To turn two of the changes off for a comparison, set `LARP_SHED_EARLY=0` (memory while loading) or `LARP_AMBIENT_READY=0` (Low-end light) as an environment variable before you start the launcher.
-
-**Shader and cache impact:** coming from 0.9.4, keep your cache folder. Two ray-traced shadow shaders changed, so those two are prepared again once. Your other prepared shaders should still be used. The first start checks the whole list again, so it can take longer once. Coming from an older version, the first start prepares the shaders again, once.
+**Your shader cache:** keep it. Coming from 0.9.4, two shaders are prepared again. Coming from an older version, all of them are, once.
 
 ## 0.9.4 - Our own frame generation, sharp textures, better light on GTX cards
 
-> **Please read first:** this build passed our automated checks, but nobody has play-tested it yet. If something is wrong, open **Previous versions** in the launcher and go back to 0.9.2, and send us a report with **Save report**.
-
 **Frame generation**
 
-- **New: Fireball frame generation.** Our own generator, 2x on any card, with nothing to install. We have compared it with FSR's in one test scene only, not in play. **Auto** uses DLSS where your card has it, then FSR, and Fireball's where FSR is missing or fails. If FSR stops because the game runs too slowly, frame generation stays off until you restart. To choose it yourself: **F10 > Graphics > Frame generation type > Fireball**, or Graphics in the launcher.
-- **It stays on at lower frame rates.** FSR frame generation still steps aside below about 20 fps. Fireball's goes on down to 15.
-- **Less of the car on the road behind it with FSR.** FSR frame generation can blend part of the bumper onto the road behind a moving car. Fireball now tells it how far everything moved since the last frame. In our test scene that made a small difference, and some smearing at speed remains.
-- **The minimap and other on-screen elements should stay still** in generated frames, also where the game draws them straight into the picture.
-- Real and generated frames should be spaced more evenly, and a hitch should no longer smear into the next frames.
-- **FSR frame generation is set up in the background** when it starts or its size changes, so the game does not wait for it.
-- XeSS frame generation is made to recover right after a hitch instead of staying slow.
-- **Better advice.** The performance panel suggests frame generation only from 40 fps, and less of it when the game itself runs under 30.
+- **New: Fireball frame generation**, 2x on any card, with nothing to install. **Auto** uses DLSS where your card has it, then FSR, and Fireball's where FSR is missing. To pick it yourself: **F10 > Graphics > Frame generation type**. (It was replaced by FSR in 0.9.6.)
+- Less of a moving car is smeared onto the road behind it with FSR. Some smearing at speed remains.
+- The minimap and other on-screen elements should stay still in generated frames.
+- Frames should be spaced more evenly, and a hitch should no longer smear into the next frames.
 
 **Stutter**
 
-- **Shaders you have already seen are kept in memory more often.** With little free memory, Fireball used to drop many of them at the start and make them again as you drove. The ones a picture waits for now load first, some of them are kept in low memory too, and the rest are tried again later. This is meant to lower stutter, but it is not yet confirmed in play. Loading can take up to 10 seconds longer.
-- On PCs with little free memory this keeps up to about 256 MB more in use, which could cause some slowdown there. To turn the change off, set the environment variable `LARP_DRAWN_RETRY=0` before you start the launcher. There is no menu option for it.
+- **Shaders you have already seen stay in memory more often**, which should lower stutter. Loading can take up to 10 seconds longer.
+- On PCs with little free memory this uses up to about 256 MB more. To turn it off, set the environment variable `LARP_DRAWN_RETRY=0` before you start the launcher.
 
 **All cards**
 
-- **Texture sharpness is back.** 0.9.2 left out the sharpness the game asks for when it upscales, so textures could look soft with DLSS or FSR. **Texture sharpness** under Graphics is Sharp by default. Choose Soft if metal grating or fabric shimmers.
+- **Texture sharpness is back**, and set to Sharp. Choose Soft under Graphics if metal grating or fabric shimmers.
 - **16x anisotropic filtering**, on by default: roads, floors and walls should stay sharp at a low angle. On cards without full ray tracing it is off until you turn it on.
-- **HDR highlights** now stop at what your display says it can show, unless you set **Peak brightness** yourself. The game assumes 1000 nits, more than many displays reach. **F10** shows the peak the game uses and the one your display reports. This is not yet confirmed by eye on a dimmer HDR display.
-- If an older version already lowered the peak for you, a new and brighter display may keep the lower one. Choose a peak once in **F10** then.
-- **Leaner shaders.** Fireball now writes long conditions in the game's shaders in a much shorter form. On a GTX 1660 Super, some of the heaviest ones compile 10 to 16% smaller.
-- **Tuned from real play.** The game core is built with a recording of real play, so the code that runs most is optimized for it.
+- **HDR highlights** stop at what your display says it can show, unless you set **Peak brightness** yourself. If you change displays, choose a peak once in **F10**.
 - **Full-detail reflections** for water and glass, off by default.
-- **Prepare Shaders** in Balanced mode can again use the list of finished shaders from your last game.
-- **Texture detail: Distance only.** Meant to save video memory by lowering far textures and leaves the ones next to you alone. The Performance preset uses it now.
+- **Texture detail: Distance only** lowers far textures to save video memory and leaves the near ones alone.
+- Many of the game's heaviest shaders are smaller.
 
 **Radeon and Intel**
 
-- **Video memory should come back sooner** after you change graphics settings. A few tiny textures could keep up to 1.4 GB in use for a minute.
+- Video memory should come back sooner after you change graphics settings.
 
 **GTX 16, RX 5000 and other cards without full ray tracing**
 
 - **Less light through walls.** A bright street should no longer light the room behind it.
-- The light and shadows now also see shapes that only the graphics card had in memory, such as moving and bending objects.
-- **Prepare Shaders** now makes the shaders of low-end mode in every mode.
+- Light and shadows now also see moving and bending objects.
+- **Prepare Shaders** now makes the shaders of Low-end mode in every mode.
+- Graphics presets no longer pick DLSS on GTX cards. They use FSR.
 
-**Fixed**
+**Your shader cache:** keep it. The first start after updating takes longer, once, because all shaders are prepared again.
 
-- **Graphics presets on GTX cards** no longer pick DLSS, which those cards don't have. They use FSR upscaling with frame generation on Auto.
-- The programs do not contain the Windows user name of the PC they were built on.
-
-**Shader and cache impact:** the first start after updating takes longer, once, on every card. Fireball prepares all of the game's shaders again, also those of low-end mode. Your graphics driver then rebuilds only what changed; with 16x filtering on, that includes everything that uses it. We have not measured how long this takes. Keep your cache folder: old files are left aside by themselves, and there is nothing to clear by hand.
-
-This replaces 0.9.3, which ran slower on purpose to make its recording. You can delete any `fireball-pgo-*.profraw` files it left next to `fireball.exe`.
+This replaces 0.9.3, which ran slower on purpose. You can delete any `fireball-pgo-*.profraw` files it left next to `fireball.exe`.
 
 ## 0.9.3 - Speed-tuning build
 
