@@ -75,7 +75,7 @@ unsafe fn put<T>(at: usize, value: T) {
 fn stop(what: &str, why: &str) -> ! {
     tracing::error!("copies back: {what}: {why}; stopping");
     // Fireball: `abort` runs no handler and drops queued log lines. Say why in crashes.log first.
-    larp_loader::log_crash(&format!("larp: copies back: {what}: {why}; stopping"));
+    larp_loader::log_crash(&format!("fireball: copies back: {what}: {why}; stopping"));
     std::process::abort()
 }
 

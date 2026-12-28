@@ -4,7 +4,7 @@ set -euo pipefail
 scripts=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-package="$scratch/Vodka & Games"
+package="$scratch/Fire & Games"
 game="$scratch/Title %1/game/game_scarlett_master.exe"
 mkdir -p "$package"/{linux,shader-replace} "$(dirname -- "$game")" "$scratch/bin" "$scratch/Proton"
 cp "$scripts"/{common,run,setup,build}.sh "$package/linux/"
@@ -84,7 +84,7 @@ reject 'Compiler checksum mismatch' env DLL=bad bash "$setup" --install-compiler
 bash "$setup" --install-compiler
 bash "$setup" --install-compiler
 [[ $(cat "$compiler") == compiler && $(wc -l < "$RECORD.curl") == 3 ]]
-if compgen -G "$package/.vodka-compiler.*" >/dev/null; then exit 1; fi
+if compgen -G "$package/.fireball-compiler.*" >/dev/null; then exit 1; fi
 
 bash "$setup" --check
 steam=$HOME/.local/share/Steam
@@ -124,7 +124,13 @@ expect_proton "$flatpak/compatibilitytools.d/GE-Proton12-2"
 PROTONPATH="$system/GE-Proton11-15" bash "$run" --print-env --config > "$scratch/discovered"
 grep -Fxq "PROTONPATH=$system/GE-Proton11-15" "$scratch/discovered"
 bash "$run" --print-env "$game" > "$scratch/env"
-grep -Fq 'LARP_SHADER_REPLACE=Z:' "$scratch/env"
+grep -Fq 'FIREBALL_SHADER_REPLACE=Z:' "$scratch/env"
+# FIREBALL_ names win over the older ones, and an older name still works alone.
+FIREBALL_RUNNER=proton VODKA_RUNNER=broken FIREBALL_LINUX_DATA="$scratch/new saves" \
+    FIREBALL_GAME_EXE="$game" bash "$run" --print-env > "$scratch/named"
+grep -Fq "FIREBALL_DATA_DIR=Z:${scratch//\//\\}\\new saves" "$scratch/named"
+reject 'FIREBALL_RUNNER must be' env FIREBALL_RUNNER=broken bash "$run" --print-env --config
+reject 'FIREBALL_RUNNER must be' env VODKA_RUNNER=broken bash "$run" --print-env --config
 bash "$run" --print-env --prepare full 'Title %1' > "$scratch/preview"
 grep -Fq 'prepare-shaders ' "$scratch/preview"
 grep -Fq -- '--prepare-mode full' "$scratch/preview"
@@ -197,11 +203,11 @@ bash "$run" --config 2> "$scratch/notice"
 grep -Fq "$LARP_LINUX_CACHE/last-run.log" "$scratch/notice"
 grep -Fxq "Z:${LARP_LINUX_CACHE//\//\\}\\last-run.log" "$RECORD.log-path"
 bash "$run" --print-env --config > "$scratch/preview"
-grep -Fxq "LARP_LOG_FILE=$(< "$RECORD.log-path")" "$scratch/preview"
+grep -Fxq "FIREBALL_LOG_FILE=$(< "$RECORD.log-path")" "$scratch/preview"
 ln -s "$scratch/other" "$LARP_LINUX_CACHE/last-run.log"
 bash "$run" --config 2> "$scratch/notice"
 grep -Fxq '' "$RECORD.log-path"
-grep -Fq 'Skipping non-regular VODKA log' "$scratch/notice"
+grep -Fq 'Skipping non-regular Fireball log' "$scratch/notice"
 unlink "$LARP_LINUX_CACHE/last-run.log"
 printf keep > "$LARP_LINUX_CACHE/last-run.log"
 LARP_LOG_FILE='' bash "$run" --config 2> "$scratch/notice"
@@ -246,9 +252,44 @@ mapfile -d '' -t paths < <(bash "$setup" --print-layout)
 [[ ${paths[0]} == "$package/fireball.exe" && ${paths[1]} == "$package/shader-replace" ]]
 env -u LARP_LINUX_DATA -u LARP_LINUX_CACHE -u WINEPREFIX XDG_DATA_HOME=bad XDG_CACHE_HOME=bad \
     bash "$setup" --check > "$scratch/xdg"
-grep -Fxq "Saves: $HOME/.local/share/vodka/data" "$scratch/xdg"
-grep -Fxq "Cache: $HOME/.cache/vodka" "$scratch/xdg"
-[[ ! -e $HOME/.cache/vodka && ! -e $HOME/.local/share/vodka ]]
+grep -Fxq "Saves: $HOME/.local/share/fireball/data" "$scratch/xdg"
+grep -Fxq "Cache: $HOME/.cache/fireball" "$scratch/xdg"
+[[ ! -e $HOME/.cache/fireball && ! -e $HOME/.local/share/fireball ]]
+
+# Folders of an older version: --check uses them as they are, a start moves them once.
+share=$scratch/share caches=$scratch/caches
+older() {
+    env -u LARP_LINUX_DATA -u LARP_LINUX_CACHE -u WINEPREFIX XDG_DATA_HOME="$share" XDG_CACHE_HOME="$caches" "$@"
+}
+mkdir -p "$share/vodka/data/7952987A/saves" "$share/vodka/proton" "$caches/vodka/shaders"
+printf story > "$share/vodka/data/7952987A/saves/slot"
+printf prefix > "$share/vodka/proton/system.reg"
+printf shader > "$caches/vodka/shaders/one"
+older bash "$setup" > "$scratch/older" 2>/dev/null || true
+if grep -q '^Saves: ' "$scratch/older"; then grep -Fxq "Saves: $share/vodka/data" "$scratch/older"; fi
+[[ ! -e $share/fireball && ! -e $caches/fireball ]]
+# A copy that fails: the old folder stays in use and nothing half made is left.
+mkdir "$scratch/full"
+printf '#!/bin/bash\n/bin/cp "$@"\nexit 1\n' > "$scratch/full/cp"
+chmod +x "$scratch/full/cp"
+older env PATH="$scratch/full:$PATH" bash "$run" --config 2> "$scratch/notice"
+grep -Fq "Still using $share/vodka/data" "$scratch/notice"
+grep -Fxq "Z:${share//\//\\}\\vodka\\data" "$RECORD.env"
+[[ ! -e $share/fireball/data && ! -e $share/fireball/data.moving ]]
+# The next start copies the saves and leaves the original.
+older bash "$run" --config 2> "$scratch/notice"
+grep -Fq "Copied your saves to $share/fireball/data" "$scratch/notice"
+grep -Fxq "Z:${share//\//\\}\\fireball\\data" "$RECORD.env"
+grep -Fxq "$share/fireball/proton" "$RECORD.env"
+diff -r "$share/vodka/data" "$share/fireball/data"
+[[ ! -L $share/vodka/data && -L $share/vodka/proton && -L $caches/vodka ]]
+grep -Fxq prefix "$share/vodka/proton/system.reg"
+grep -Fxq shader "$caches/fireball/shaders/one"
+# Both filled: the new one is used and the two are not merged.
+printf later > "$share/vodka/data/7952987A/saves/slot"
+older bash "$run" --config 2> "$scratch/notice"
+if grep -q 'your saves' "$scratch/notice"; then exit 1; fi
+grep -Fxq story "$share/fireball/data/7952987A/saves/slot"
 for mode in prepare-shaders translate; do
     LARP_GAME_DIR=/wrong bash "$run" "--$mode" "$scratch/Title %1" -- --pipelines
     mapfile -d '' -t args < "$RECORD"

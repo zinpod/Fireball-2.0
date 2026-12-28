@@ -265,7 +265,7 @@ pub fn run(
             pool(threads.min(jobs.len()), device.as_ref(), |device| {
                 if larp_tracy::ON {
                     let n = named.fetch_add(1, Ordering::Relaxed);
-                    larp_tracy::thread_name(&format!("larp-translate-{n}"));
+                    larp_tracy::thread_name(&format!("fireball-translate-{n}"));
                 }
                 let mut t = Tally {
                     list,

@@ -151,7 +151,7 @@ unsafe fn holds(base: usize, size: usize, rva: usize, expected: &[u8]) -> bool {
 /// The retail image is mapped at `base` for `size` bytes, stays mapped, and no title thread runs.
 pub unsafe fn install(base: usize, size: usize) {
     if std::env::var("LARP_SPIN_FIXES").is_ok_and(|v| v.trim() == "0") {
-        tracing::info!("hook: spin fixes off (LARP_SPIN_FIXES=0)");
+        tracing::info!("hook: spin fixes off (FIREBALL_SPIN_FIXES=0)");
         return;
     }
     // SAFETY: the caller's promise, for all three.

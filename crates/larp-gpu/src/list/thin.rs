@@ -83,7 +83,7 @@ pub(crate) fn on() -> bool {
         // Asked for but no host device yet: said, so a tester does not take a run without it
         // for one with it (jfm1894 on #3863; every caller today comes after the device).
         if crate::host::host().is_none() {
-            tracing::warn!(asked = asked.as_deref(), "LARP_DEFER_LISTS asked for before the host device was made: off for this run");
+            tracing::warn!(asked = asked.as_deref(), "FIREBALL_DEFER_LISTS asked for before the host device was made: off for this run");
             return false;
         }
         let _ = AUTO.set(auto);
@@ -2122,7 +2122,7 @@ fn start() {
             }
         };
         // A draw can make the pipeline it needs on this thread (make_here).
-        let thread = crate::pipeline::worker_builder().name(format!("larp-list-{i}"));
+        let thread = crate::pipeline::worker_builder().name(format!("fireball-list-{i}"));
         if let Err(e) = thread.spawn(worker) {
             tracing::warn!(error = %e, "deferred lists: a thread less to translate them");
         }
@@ -2135,7 +2135,7 @@ fn start() {
         priority = prio_mode.label(),
         disable_throttling = prio_mode.disable_throttling(),
         cores = if fast_cores { "fast" } else { "all" },
-        "deferred lists: list calls are written down and translated by threads of ours (LARP_DEFER_LISTS=1, or auto: as tried)"
+        "deferred lists: list calls are written down and translated by threads of ours (FIREBALL_DEFER_LISTS=1, or auto: as tried)"
     );
 }
 

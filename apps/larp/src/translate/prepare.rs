@@ -792,7 +792,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
     let mut blocked = Duration::ZERO;
     let ((total, hashing), discovery) = std::thread::scope(|scope| -> Result<_> {
         let _producer = Close(&queue);
-        std::thread::Builder::new().name("larp-prepare-limits".into()).spawn_scoped(scope, || {
+        std::thread::Builder::new().name("fireball-prepare-limits".into()).spawn_scoped(scope, || {
             #[cfg(windows)]
             let mut recovery = working_set::Recovery::default();
             queue.report_status(
@@ -1523,7 +1523,7 @@ mod tests {
     #[test]
     fn preparation_resolves_the_game_profile_without_creating_it() -> std::io::Result<()> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("vodka-prep-{}-{nonce}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fireball-prep-{}-{nonce}", std::process::id()));
         std::fs::create_dir(&dir)?;
         let cfg = larp_core::Config {
             game_dir: Some(dir.clone()),
@@ -1607,7 +1607,7 @@ mod tests {
         use clap::Parser;
         let parse = |args: &[&str]| {
             crate::Cli::try_parse_from(
-                ["vodka", "prepare-shaders"]
+                ["fireball", "prepare-shaders"]
                     .into_iter()
                     .chain(args.iter().copied()),
             )
@@ -1635,7 +1635,7 @@ mod tests {
     #[test]
     fn scan_stops_at_the_first_rejected_job_for_small_and_windowed_files() -> std::io::Result<()> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-        let path = std::env::temp_dir().join(format!("vodka-stop-{}-{nonce}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fireball-stop-{}-{nonce}", std::process::id()));
         for offset in [0, (1 << 20) - 2] {
             let mut data = vec![0; offset];
             for id in 1..=2 {
@@ -1666,7 +1666,7 @@ mod tests {
     #[test]
     fn scan_submits_each_distinct_container_once() -> std::io::Result<()> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("vodka-scan-{}-{nonce}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("fireball-scan-{}-{nonce}", std::process::id()));
         std::fs::create_dir(&root)?;
         let mut shader = [0u8; 32];
         shader[..4].copy_from_slice(b"DXBC");
@@ -1702,7 +1702,7 @@ mod tests {
     fn scan_finds_packed_shaders_in_nested_files() -> std::io::Result<()> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
         let root =
-            std::env::temp_dir().join(format!("vodka-packed-{}-{nonce}", std::process::id()));
+            std::env::temp_dir().join(format!("fireball-packed-{}-{nonce}", std::process::id()));
         let dir = root.join("nested");
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("archive");
@@ -1986,7 +1986,7 @@ mod tests {
 
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
         let path =
-            std::env::temp_dir().join(format!("vodka-progress-{}-{nonce}", std::process::id()));
+            std::env::temp_dir().join(format!("fireball-progress-{}-{nonce}", std::process::id()));
         let mut data = Vec::new();
         for id in 1..=4 {
             data.extend_from_slice(&dxbc_fixture(id));
@@ -2131,7 +2131,7 @@ mod tests {
 
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
         let path =
-            std::env::temp_dir().join(format!("vodka-abort-{}-{nonce}", std::process::id()));
+            std::env::temp_dir().join(format!("fireball-abort-{}-{nonce}", std::process::id()));
         let mut data = Vec::new();
         for id in 1..=3 {
             data.extend_from_slice(&dxbc_fixture(id));

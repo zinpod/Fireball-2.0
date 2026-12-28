@@ -2,7 +2,21 @@
 # Shared by run.sh and setup.sh. Adapted from XiRIseven's #204 and LarpCity.
 # shellcheck shell=bash
 
-die() { printf 'VODKA: %s\n' "$*" >&2; exit 1; }
+# The settings are named FIREBALL_*. The scripts and fireball.exe still read them under their
+# older names, so move them over. crates/larp-core/src/setting_names.rs does the same.
+for _new in ${!FIREBALL_@}; do
+    case $_new in
+        FIREBALL_|FIREBALL_TEST_*|FIREBALL_BUILD_ID|FIREBALL_SOURCE_COMMIT) continue ;;
+        FIREBALL_BATCH_DETILE|FIREBALL_DEV_ROOT|FIREBALL_EXPECTED_CORE|FIREBALL_RUNNER|FIREBALL_SCOPED_BARRIERS)
+            _old=VODKA_${_new#FIREBALL_} ;;
+        *) _old=LARP_${_new#FIREBALL_} ;;
+    esac
+    export "$_old=${!_new}"
+    unset "$_new"
+done
+unset _new _old
+
+die() { printf 'Fireball: %s\n' "$*" >&2; exit 1; }
 
 linux_path() {
     local path
@@ -59,7 +73,7 @@ layout() {
     for candidate in "$bin"/[dD]3[dD][cC][oO][mM][pP][iI][lL][eE][rR]_47.[dD][lL][lL]; do
         [[ -e $candidate || -L $candidate ]] || continue
         [[ ! -e $compiler || $compiler -ef $candidate ]] ||
-            die "Multiple copies of d3dcompiler_47.dll in $bin. Use a clean VODKA folder."
+            die "Multiple copies of d3dcompiler_47.dll in $bin. Use a clean Fireball folder."
         compiler=$candidate
     done
     compiler_sha=3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914
@@ -111,7 +125,7 @@ find_proton() {
         linux_path "$experimental"
     elif [[ -n $best || -n $unversioned ]]; then
         candidate=${best:-$unversioned}
-        printf 'VODKA: Using %s. Prefer GE-Proton 11-16 or later, or Proton Experimental.\n' "${candidate##*/}" >&2
+        printf 'Fireball: Using %s. Prefer GE-Proton 11-16 or later, or Proton Experimental.\n' "${candidate##*/}" >&2
         linux_path "$candidate"
     else
         die 'Install GE-Proton or Proton Experimental and set PROTONPATH to its directory.'
@@ -140,16 +154,67 @@ check_wine_dll() {
     fi
 }
 
-runner_paths() {
-    local base
+base_folders() {
     [[ ${HOME:-} == /* ]] || die 'Set HOME to an absolute Linux path.'
     [[ ${XDG_DATA_HOME:-} == /* ]] || XDG_DATA_HOME=$HOME/.local/share
     [[ ${XDG_CACHE_HOME:-} == /* ]] || XDG_CACHE_HOME=$HOME/.cache
-    base=$XDG_DATA_HOME/vodka
-    data=$(state_path "${LARP_LINUX_DATA:-${LARP_DATA_DIR:-$base/data}}")
-    cache=$(state_path "${LARP_LINUX_CACHE:-${LARP_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/vodka}}")
+}
+
+# A folder with something in it. One that cannot be read counts: it may hold saves.
+filled() {
+    [[ -d $1 ]] || return 1
+    [[ -r $1 && -x $1 ]] || return 0
+    [[ -n $(ls -A -- "$1") ]]
+}
+
+# The folder in use: the Fireball one, unless only the older one holds anything.
+pick_folder() {
+    if ! filled "$2" && filled "$1"; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi
+}
+
+# Move what an older version kept under its own name. The launcher does the same in
+# crates/larp-core/src/folders.rs. Saves are copied, compared and stay in the older folder.
+# The prefix and the shader cache are renamed, with a link left for older versions.
+# Folders chosen by the player stay where they are.
+move_older_folders() {
+    local old new staged
+    base_folders
+    old=$XDG_DATA_HOME/vodka/data new=$XDG_DATA_HOME/fireball/data staged=$new.moving
+    if [[ -z ${LARP_LINUX_DATA:-}${LARP_DATA_DIR:-} && ! -L $old ]] && filled "$old" && ! filled "$new"; then
+        if mkdir -p -- "${new%/*}" && rm -rf -- "$staged" && cp -a -T -- "$old" "$staged" &&
+            diff -r -q --no-dereference -- "$old" "$staged" >/dev/null &&
+            { [[ ! -d $new ]] || rmdir -- "$new"; } && mv -T -- "$staged" "$new"; then
+            printf 'Fireball: Copied your saves to %s. The old folder is still there.\n' "$new" >&2
+        else
+            rm -rf -- "$staged" || true
+            printf 'Fireball: Could not copy your saves to %s. Still using %s. Fireball tries again at the next start.\n' "$new" "$old" >&2
+        fi
+    fi
+    old=$XDG_DATA_HOME/vodka/${VODKA_RUNNER:-proton} new=$XDG_DATA_HOME/fireball/${VODKA_RUNNER:-proton}
+    [[ -n ${WINEPREFIX:-} ]] || rename_folder "$old" "$new"
+    [[ -n ${LARP_LINUX_CACHE:-}${LARP_CACHE_DIR:-} ]] || rename_folder "$XDG_CACHE_HOME/vodka" "$XDG_CACHE_HOME/fireball"
+}
+
+rename_folder() {
+    if [[ -L $1 ]] || ! filled "$1" || filled "$2"; then return 0; fi
+    # On one filesystem mv renames. Anywhere else it would copy, so leave the folder alone.
+    if mkdir -p -- "${2%/*}" && [[ $(stat -c %d -- "$1") == "$(stat -c %d -- "${2%/*}")" ]] &&
+        { [[ ! -d $2 ]] || rmdir -- "$2"; } && mv -T -- "$1" "$2"; then
+        ln -s -T -- "$2" "$1" || true
+    else
+        printf 'Fireball: Could not rename %s to %s. Still using the old folder.\n' "$1" "$2" >&2
+    fi
+}
+
+runner_paths() {
+    base_folders
     runner=${VODKA_RUNNER:-proton}
-    WINEPREFIX=$(state_path "${WINEPREFIX:-$base/$runner}")
+    data=${LARP_LINUX_DATA:-${LARP_DATA_DIR:-$(pick_folder "$XDG_DATA_HOME/vodka/data" "$XDG_DATA_HOME/fireball/data")}}
+    data=$(state_path "$data")
+    cache=${LARP_LINUX_CACHE:-${LARP_CACHE_DIR:-$(pick_folder "$XDG_CACHE_HOME/vodka" "$XDG_CACHE_HOME/fireball")}}
+    cache=$(state_path "$cache")
+    WINEPREFIX=${WINEPREFIX:-$(pick_folder "$XDG_DATA_HOME/vodka/$runner" "$XDG_DATA_HOME/fireball/$runner")}
+    WINEPREFIX=$(state_path "$WINEPREFIX")
     export WINEPREFIX
     [[ $data/ != "$cache/"* && $cache/ != "$data/"* ]] ||
         die 'Choose separate directories for saves and cache.'
@@ -173,7 +238,7 @@ runner_paths() {
             check_wine_dll d3d12core
             check_wine_dll dxgi
             ;;
-        *) die 'VODKA_RUNNER must be proton or wine.' ;;
+        *) die 'FIREBALL_RUNNER must be proton or wine.' ;;
     esac
     command_path=$(realpath -s -- "$command_path")
 }
@@ -190,7 +255,7 @@ preflight() {
     done
     runner_paths
     if ! matches_hash "$compiler" "$compiler_sha"; then
-        [[ ! -e $compiler && ! -L $compiler ]] || die "Unexpected compiler at $compiler. Use a clean VODKA folder."
+        [[ ! -e $compiler && ! -L $compiler ]] || die "Unexpected compiler at $compiler. Use a clean Fireball folder."
         matches_hash "$WINEPREFIX/drive_c/windows/system32/d3dcompiler_47.dll" "$compiler_sha" ||
             matches_hash "$WINEPREFIX/pfx/drive_c/windows/system32/d3dcompiler_47.dll" "$compiler_sha" ||
             die 'Missing Microsoft shader compiler. Run bash linux/setup.sh --install-compiler.'

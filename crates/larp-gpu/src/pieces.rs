@@ -165,7 +165,7 @@ pub(crate) fn geometry_sizing() -> (u64, bool) {
     let override_bytes = std::env::var("LARP_GEOMETRY_CHUNK_MB").ok().and_then(|raw| {
         let parsed = parse_chunk_override(&raw);
         if parsed.is_none() {
-            tracing::warn!("LARP_GEOMETRY_CHUNK_MB expects 1, 2 or 4, using automatic sizing");
+            tracing::warn!("FIREBALL_GEOMETRY_CHUNK_MB expects 1, 2 or 4, using automatic sizing");
         }
         parsed
     });

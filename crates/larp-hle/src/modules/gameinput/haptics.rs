@@ -215,7 +215,7 @@ fn linear_gain(db: f32) -> Option<f32> {
 fn gain_from_text(text: Option<&str>) -> f32 {
     let db = text.and_then(|v| v.trim().parse::<f32>().ok()).filter(|db| db.is_finite());
     if let Some(db) = db.filter(|db| !GAIN_DB_RANGE.contains(db)) {
-        tracing::warn!(db, "LARP_HAPTICS_GAIN_DB is outside -24..+24 dB; clamped");
+        tracing::warn!(db, "FIREBALL_HAPTICS_GAIN_DB is outside -24..+24 dB; clamped");
     }
     db.and_then(linear_gain).unwrap_or_else(|| 10f32.powf(DEFAULT_GAIN_DB / 20.0))
 }
@@ -316,7 +316,7 @@ fn start_player() {
     *lock() = Some(Ring::new(RING));
     ACTIVE.store(true, Ordering::Release);
     if let Err(e) = std::thread::Builder::new()
-        .name("larp-haptics".into())
+        .name("fireball-haptics".into())
         .spawn(player::run)
     {
         ACTIVE.store(false, Ordering::Release);
@@ -330,7 +330,7 @@ fn start_player() {
             20.0 * f32::from_bits(GAIN.load(Ordering::Relaxed)).log10()
         ),
         log = LOG.load(Ordering::Relaxed),
-        "haptics: the PadHaptics submix goes to the DualSense's actuators (LARP_DS_HAPTICS, LARP_HAPTICS_GAIN_DB, LARP_HAPTICS_LOG)"
+        "haptics: the PadHaptics submix goes to the DualSense's actuators (FIREBALL_DS_HAPTICS, FIREBALL_HAPTICS_GAIN_DB, FIREBALL_HAPTICS_LOG)"
     );
 }
 
@@ -508,17 +508,17 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
         Some(HookDisabledBy::Haptics) => {
             #[cfg(feature = "diagnostics")]
             cadence::on_hook(Err(
-                "LARP_DS_HAPTICS=0 disables the mixer hook. Restore Auto for haptics and DualSense, then restart.",
+                "FIREBALL_DS_HAPTICS=0 disables the mixer hook. Restore Auto for haptics and DualSense, then restart.",
             ));
-            tracing::debug!("haptics: disabled by LARP_DS_HAPTICS=0");
+            tracing::debug!("haptics: disabled by FIREBALL_DS_HAPTICS=0");
             return;
         }
         Some(HookDisabledBy::DualSense) => {
             #[cfg(feature = "diagnostics")]
             cadence::on_hook(Err(
-                "LARP_DUALSENSE=0 disables the mixer hook with automatic haptics. Restore Auto for DualSense and restart.",
+                "FIREBALL_DUALSENSE=0 disables the mixer hook with automatic haptics. Restore Auto for DualSense and restart.",
             ));
-            tracing::debug!("haptics: skipped because LARP_DUALSENSE=0");
+            tracing::debug!("haptics: skipped because FIREBALL_DUALSENSE=0");
             return;
         }
         None => {}
@@ -602,7 +602,7 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
         start_player();
     } else {
         tracing::info!(
-            "haptics: mixer hook ready in standby (will start automatically when a PlayStation pad connects; LARP_DS_HAPTICS=0 disables)"
+            "haptics: mixer hook ready in standby (will start automatically when a PlayStation pad connects; FIREBALL_DS_HAPTICS=0 disables)"
         );
     }
 }
@@ -1086,7 +1086,7 @@ mod tests {
     #[test]
     fn explicit_haptics_skips_dualsense_mode_lookup() {
         let mode = || -> super::super::playstation::Mode {
-            panic!("only Auto should consult LARP_DUALSENSE")
+            panic!("only Auto should consult FIREBALL_DUALSENSE")
         };
         assert_eq!(
             hook_disabled_by(HapticsSetting::Off, mode),

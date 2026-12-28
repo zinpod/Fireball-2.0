@@ -1,6 +1,6 @@
 ---
-name: vodka-investigate
-description: "Investigate a specific VODKA report, crash or regression using logs and a falsifiable reproduction."
+name: fireball-investigate
+description: "Investigate a specific Fireball report, crash or regression using logs and a falsifiable reproduction."
 ---
 
 # Investigate a report

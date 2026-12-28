@@ -14,7 +14,7 @@ const script = new Script(launcherScript(source.map(n => n.getText().replace(/^e
 
 function fixture() {
   const buttons = [{ disabled: false }, { disabled: false }]
-  const paths = { gameDir: '/games/title', larpExe: '/app/core', dataDir: '/current', cacheDir: '/cache' }
+  const paths = { gameDir: '/games/title', coreExe: '/app/core', dataDir: '/current', cacheDir: '/cache' }
   const calls = []
   const elements = {}
   const state = {
@@ -50,7 +50,7 @@ test('first install keeps optional steps on Play without blocking it or requirin
   assert.equal(s.showFirstRun(), true)
   assert.equal(s.firstRunReady(), true)
   assert.equal(s.firstRunPlayHint(), 'Finish setup to play')
-  assert.equal(s.firstRunSubtitle(), 'VODKA finds most things on its own.')
+  assert.equal(s.firstRunSubtitle(), 'Fireball finds most things on its own.')
   const html = s.renderFirstRunSetup()
   assert.equal(html.match(/<li /g).length, 4)
   assert.equal(html.match(/aria-current="step"/g).length, 1)
@@ -75,7 +75,7 @@ test('only missing required paths start setup on an existing install and version
   let valid = true
   s.invoke = async (cmd, args) => {
     if (cmd === 'inspect_game_dir') return '1.2.3.4'
-    if (args.key === 'larpExe' && !valid) throw 'Missing core'
+    if (args.key === 'coreExe' && !valid) throw 'Missing core'
   }
   await s.refreshReady()
   assert.equal(s.showFirstRun(), false)
@@ -302,10 +302,10 @@ test('shortcut actions wait for pending settings, prevent double clicks and repo
   flush.resolve()
   await creating
   assert.deepEqual(calls, ['create'])
-  assert.equal(s.toast.textContent, 'Shortcut "VODKA" created on the desktop')
+  assert.equal(s.toast.textContent, 'Shortcut "Fireball" created on the desktop')
   s.createDesktopShortcut = async () => 'updated'
   await s.editShortcut('create', () => {})
-  assert.equal(s.toast.textContent, 'Shortcut "VODKA" updated on the desktop')
+  assert.equal(s.toast.textContent, 'Shortcut "Fireball" updated on the desktop')
   for (const [result, expected] of [['removed', 'Desktop shortcut removed'], ['absent', 'No quick-play shortcut found']]) {
     s.removeDesktopShortcut = async () => result
     await s.editShortcut('remove', () => {})

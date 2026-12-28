@@ -1,6 +1,6 @@
-# Contributing 
+# Contributing to Fireball
 
-The most useful contribution is a problem you can reproduce and a change someone else can verify. A good report, independent test or confirmation that a bug is fixed on the latest release can save as much review time as a patch.
+Thanks for helping out. The most useful contribution is a problem you can reproduce and a change someone else can verify. A good report, independent test or confirmation that a bug is fixed on the latest release can save as much review time as a patch.
 
 ## Before you write code
 
@@ -42,4 +42,4 @@ Repeat the implementation and review bullets for each model involved. For AI rev
 
 Disclosure is self-reported. The [offline checks](evals/README.md) exercise formatting with examples. The [verification digest](docs/development/agents.md) is read-only. Maintainers review scope and evidence individually. No PR limits, size labels or automatic disclosure checks are active.
 
-Hardware coverage is NVIDIA RTX and AMD RX 6000+ with at least 8 GB VRAM. Describe the supported portion of a mixed change and identify any hardware you could not verify.
+Fireball covers NVIDIA RTX and AMD RX 6000+ with at least 8 GB of video memory, plus GTX 16, RX 5000 and older cards in Low-end mode. Say which card you tested on. Describe the supported portion of a mixed change and identify any hardware you could not verify.

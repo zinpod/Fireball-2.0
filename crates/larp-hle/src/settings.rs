@@ -180,7 +180,7 @@ impl Opt {
         if protect && self.def.key == "taa" && value == Some(0.0) {
             static NOTE: std::sync::Once = std::sync::Once::new();
             NOTE.call_once(|| tracing::warn!(
-                "settings: ignoring taa = 0 to preserve temporal upscaler jitter (LARP_ALLOW_TAA_OFF=1 to override)"
+                "settings: ignoring taa = 0 to preserve temporal upscaler jitter (FIREBALL_ALLOW_TAA_OFF=1 to override)"
             ));
             return Some(title.filter(|&v| v > 0.0).unwrap_or(1.0));
         }
@@ -459,7 +459,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         None if var == "LARP_FRAME_RATE" => {
             tracing::warn!(
                 "settings: ignoring {var}={text}. Use an integer from 1 to 1000 FPS. \
-                 Zero does not remove the cap. To raise it above 60 FPS, set LARP_FRAME_RATE=120."
+                 Zero does not remove the cap. To raise it above 60 FPS, set FIREBALL_FRAME_RATE=120."
             );
             None
         }
@@ -752,7 +752,7 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
                     path.display(),
                     e.line,
                     e.key,
-                    o.def.env.unwrap_or_default()
+                    larp_core::setting_names::shown(o.def.env.unwrap_or_default())
                 );
             }
             continue;
@@ -786,7 +786,7 @@ fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
         .filter_map(|o| {
             o.env
                 .as_ref()
-                .map(|(t, _)| format!("{}={t} ({})", o.def.key, o.def.env.unwrap_or_default()))
+                .map(|(t, _)| format!("{}={t} ({})", o.def.key, larp_core::setting_names::shown(o.def.env.unwrap_or_default())))
         })
         .collect();
     println!(
@@ -810,7 +810,7 @@ fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
     );
     for o in opts.iter().filter(|o| matches!(o.def.target, Target::OutputSize { .. })) {
         let given = match &o.env {
-            Some((_, v)) => format!("{} from {}", o.number(*v), o.def.env.unwrap_or_default()),
+            Some((_, v)) => format!("{} from {}", o.number(*v), larp_core::setting_names::shown(o.def.env.unwrap_or_default())),
             None => "the title's own, its saved setting".to_owned(),
         };
         println!("resolution     the title's output size this run: {given}");
@@ -1196,7 +1196,7 @@ pub unsafe fn applying(block: *mut u8) {
                 }
                 if o.def.env == Some("LARP_FRAME_RATE") && o.env.is_some() && was != v {
                     println!(
-                        "frame rate     the title's settings held a cap of {was} frames a second: made {v} (LARP_FRAME_RATE)"
+                        "frame rate     the title's settings held a cap of {was} frames a second: made {v} (FIREBALL_FRAME_RATE)"
                     );
                 }
             }
@@ -1604,7 +1604,7 @@ fn hdr_refresh_enabled() -> bool {
     *ENABLED.get_or_init(|| {
         let enabled = std::env::var("LARP_HDR_REFRESH").map_or(true, |v| parse_hdr_refresh(&v));
         if !enabled {
-            println!("settings       startup HDR refresh disabled by LARP_HDR_REFRESH");
+            println!("settings       startup HDR refresh disabled by FIREBALL_HDR_REFRESH");
         }
         enabled
     })
@@ -2103,7 +2103,7 @@ mod tests {
             return;
         };
         let (_, text, expected) = cases[case.parse::<usize>().unwrap()];
-        let path = std::env::temp_dir().join(format!("larp-samplers-{}.ini", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fireball-samplers-{}.ini", std::process::id()));
         std::fs::write(&path, format!("[picture]\n{text}")).unwrap();
         load(path.clone());
         assert_eq!(larp_gpu::sampler_options(), expected);
@@ -2132,7 +2132,7 @@ mod tests {
             }
             return;
         };
-        let path = std::env::temp_dir().join(format!("larp-prepared-{}.ini", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fireball-prepared-{}.ini", std::process::id()));
         std::fs::write(&path, format!("[picture]\nanisotropic_filtering = {value}\n")).unwrap();
         prepare_options(&path);
         assert_eq!(larp_gpu::sampler_options().1, value != "off");
@@ -2219,7 +2219,7 @@ mod tests {
             return;
         }
 
-        let path = std::env::temp_dir().join(format!("larp-perf-alerts-{}.ini", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fireball-perf-alerts-{}.ini", std::process::id()));
         let text = "[picture]\nperf_alerts = always\n; keep\n";
         fs::write(&path, text).unwrap();
         load(path.clone());
@@ -2280,7 +2280,7 @@ mod tests {
             return;
         };
 
-        let path = std::env::temp_dir().join(format!("larp-panel-{}.ini", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fireball-panel-{}.ini", std::process::id()));
         let text = "[picture]\nfirst_person_fov = 91\npanel_scale = 75%\n";
         fs::write(&path, text).unwrap();
         load(path.clone());
@@ -2472,7 +2472,7 @@ mod tests {
         use std::fs;
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("larp-ini-{}-{unique}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("fireball-ini-{}-{unique}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let path = root.join("settings.ini");
         let def = SETTINGS.iter().find(|s| s.target == Target::FirstPersonFov).unwrap();
@@ -2507,7 +2507,7 @@ mod tests {
     #[test]
     fn ray_reconstruction_changes_live_and_saves_from_picture_menu() {
         let def = SETTINGS.iter().find(|setting| setting.target == Target::RayReconstruction).unwrap();
-        let path = std::env::temp_dir().join(format!("larp-rr-menu-{}.ini", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fireball-rr-menu-{}.ini", std::process::id()));
         let contents = "[picture]\nray_reconstruction = off\n";
         let off = parse(def, "off").unwrap();
         let on = parse(def, "on").unwrap();

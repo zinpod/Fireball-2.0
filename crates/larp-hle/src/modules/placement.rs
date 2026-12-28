@@ -263,12 +263,12 @@ fn mode() -> Mode {
             Ok("free") => Mode::Free,
             Ok("fast") | Err(_) => Mode::Fast,
             Ok(other) => {
-                tracing::warn!("thread placement: unknown LARP_CORES={other}, using fast (fast, primary, title or free)");
+                tracing::warn!("thread placement: unknown FIREBALL_CORES={other}, using fast (fast, primary, title or free)");
                 Mode::Fast
             }
         };
         if mode == Mode::Free {
-            tracing::info!("thread placement: LARP_CORES=free; nothing is bound");
+            tracing::info!("thread placement: FIREBALL_CORES=free; nothing is bound");
         }
         mode
     })
@@ -344,7 +344,7 @@ pub(crate) fn bind_background_ecores(ecores_only: bool) {
         tracing::info!(
             ecores = listed(bg_mask as u64),
             count = bg_mask.count_ones(),
-            "thread placement: background decompression & in-world pipeline workers offloaded to E-cores (LARP_BG_ECORES=1)"
+            "thread placement: background decompression & in-world pipeline workers offloaded to E-cores (FIREBALL_BG_ECORES=1)"
         );
     }
 }
@@ -630,7 +630,7 @@ fn flush_denormals() -> bool {
         let keep = std::env::var("LARP_DENORMALS").is_ok_and(|v| v.trim().eq_ignore_ascii_case("keep"));
         tracing::info!(
             flush = !keep,
-            "title threads: denormal floats flushed to zero as on the console (LARP_DENORMALS=keep turns it off)"
+            "title threads: denormal floats flushed to zero as on the console (FIREBALL_DENORMALS=keep turns it off)"
         );
         !keep
     })
@@ -900,7 +900,7 @@ fn title_priority_max() -> Option<i32> {
                 return None;
             }
             if let Ok(v) = s.parse::<i32>() {
-                tracing::info!(max_priority = v, "title thread priority cap set via LARP_TITLE_PRIORITY_MAX");
+                tracing::info!(max_priority = v, "title thread priority cap set via FIREBALL_TITLE_PRIORITY_MAX");
                 return Some(v.clamp(-2, 15));
             }
         }
@@ -909,7 +909,7 @@ fn title_priority_max() -> Option<i32> {
             tracing::info!(
                 max_priority = 1,
                 logical,
-                "title thread priority capped at ABOVE_NORMAL (+1) on <=12T bound/logical pool (MiniXS #501; LARP_TITLE_PRIORITY_MAX=off disables)"
+                "title thread priority capped at ABOVE_NORMAL (+1) on <=12T bound/logical pool (MiniXS #501; FIREBALL_TITLE_PRIORITY_MAX=off disables)"
             );
             Some(1)
         } else {

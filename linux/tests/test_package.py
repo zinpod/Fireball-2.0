@@ -34,7 +34,7 @@ class PackageTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.base = Path(scratch.name)
         self.portable = self.base / "Windows package"
-        self.output = self.base / "vodka-linux-x86_64.tar.gz"
+        self.output = self.base / "fireball-linux-x86_64.tar.gz"
         self.command = self.base / "package.py"
         shutil.copyfile(Path(__file__).resolve().parents[1] / "package.py", self.command)
         for name in FILES:
@@ -73,11 +73,11 @@ class PackageTests(unittest.TestCase):
     def test_tauri_is_the_only_entry_and_is_byte_exact(self):
         self.package()
         with tarfile.open(self.output) as archive:
-            item = archive.getmember("vodka/fireball-launcher")
+            item = archive.getmember("fireball/fireball-launcher")
             self.assertEqual((item.mode, item.uid, item.gid, item.mtime), (0o755, 0, 0, 0))
             self.assertEqual(archive.extractfile(item).read(), self.launcher.read_bytes())
             self.assertEqual([n for n in archive.getnames() if "launcher" in n], [item.name])
-            self.assertNotIn("vodka/fireball-launcher.exe", archive.getnames())
+            self.assertNotIn("fireball/fireball-launcher.exe", archive.getnames())
 
     def test_missing_launcher_arguments_preserve_previous_archive(self):
         self.output.write_bytes(b"previous")
@@ -122,7 +122,7 @@ class PackageTests(unittest.TestCase):
         with tarfile.open(self.output) as archive:
             for ext in extensions:
                 name = stem + ext
-                self.assertEqual(archive.extractfile("vodka/" + name).read(),
+                self.assertEqual(archive.extractfile("fireball/" + name).read(),
                                  (self.portable / name).read_bytes())
 
     def test_payload_and_modes(self):
@@ -140,7 +140,7 @@ class PackageTests(unittest.TestCase):
             regular = [member.name for member in archive if member.isfile()]
             self.assertCountEqual(
                 regular,
-                ["vodka/" + name for name in (*FILES, "fireball-launcher")],
+                ["fireball/" + name for name in (*FILES, "fireball-launcher")],
             )
             for item in archive:
                 self.assertEqual((item.uid, item.gid, item.mtime), (0, 0, 0))
@@ -148,7 +148,7 @@ class PackageTests(unittest.TestCase):
                     self.assertEqual(item.mode, 0o755)
                     continue
                 self.assertTrue(item.isfile())
-                name = item.name.removeprefix("vodka/")
+                name = item.name.removeprefix("fireball/")
                 executable = name.endswith(".sh") or name == "fireball-launcher"
                 self.assertEqual(item.mode, 0o755 if executable else 0o644)
                 content = archive.extractfile(item).read()

@@ -144,7 +144,7 @@ impl SelectedRuntime {
     }
 
     fn selected(config: &Config) -> Self {
-        Self::of(crate::updater::installed_build_id(&config.paths.larp_exe), env!("VODKA_BUILD_ID"))
+        Self::of(crate::updater::installed_build_id(&config.paths.core_exe), env!("VODKA_BUILD_ID"))
     }
 
     fn describe(&self) -> String {
@@ -152,7 +152,7 @@ impl SelectedRuntime {
             Self::Paired => format!("build {}", env!("VODKA_BUILD_ID")),
             Self::Unpaired(None) => "a runtime without a readable build ID".to_owned(),
             Self::Unpaired(Some(id)) => match KNOWN_OLD_RUNTIMES.iter().find(|(known, _)| known == id) {
-                Some((_, version)) => format!("VODKA {version} (build {id})"),
+                Some((_, version)) => format!("Fireball {version} (build {id})"),
                 None => format!("build {id}"),
             },
         }
@@ -296,7 +296,7 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
     let dir = root.join("shader-replace");
     let repair = restore_promoted_sidecars(config, &dir);
     let mut check = shaders::check_shader_replace(config, root);
-    if !dir.is_dir() || check.fix.is_some() || dir.join(".vodka-build").is_dir() {
+    if !dir.is_dir() || check.fix.is_some() || [".fireball-build", ".vodka-build"].iter().any(|marker| dir.join(marker).is_dir()) {
         return check;
     }
     if check.status != Status::Ok {
@@ -383,15 +383,18 @@ impl Check {
 
 /// Recommended console profile and texture detail for a card with
 /// `vram_gb` GB in a PC with `ram_gb` GB (0 when unknown): Series S up to
-/// 10 GB of VRAM, textures two levels down up to 6 GB, and Fireball: Series
+/// 10 GB of VRAM, textures two levels down up to 4 GB and one level down up
+/// to 6 GB (logs of a 6 GB card show that one level fits), and Fireball: Series
 /// S on a PC with less than 20 GB of RAM, where Series X leaves about 1.5 GB
 /// free on 16 GB in testing (suggested, never forced: the Setup tab applies
 /// it on request).
 pub fn recommended_preset(vram_gb: f64, ram_gb: f64) -> Option<(&'static str, &'static str)> {
     if vram_gb <= 0.0 {
         None
-    } else if vram_gb < 7.0 {
+    } else if vram_gb < 5.0 {
         Some(("series-s", "2 levels down"))
+    } else if vram_gb < 7.0 {
+        Some(("series-s", "1 level down"))
     } else if vram_gb < 11.0 || (ram_gb > 0.0 && ram_gb < 20.0) {
         Some(("series-s", "default"))
     } else {
@@ -426,13 +429,17 @@ pub(crate) fn check_preset(facts: &Facts, console: &str, texture: &str) -> Optio
     let ram_gb = 0.0;
     let (want_console, want_texture) = recommended_preset(facts.vram_gb, ram_gb)?;
     let title = "Settings for your VRAM";
-    let ok = console == want_console && (want_texture == "default" || texture == want_texture);
+    // Coarser textures than recommended fit too, so they need no change.
+    let ok = console == want_console
+        && (want_texture == "default" || texture == want_texture || texture == "2 levels down");
     let wanted = if want_texture == "default" && facts.vram_gb >= 11.0 {
         format!("Series S, which leaves more of your {ram_gb:.0} GB of RAM free")
     } else if want_texture == "default" {
         "Series S".to_owned()
+    } else if want_texture == "1 level down" {
+        "Series S and Texture Detail −1 level (fixes textures staying black or blurry on 6 GB cards)".to_owned()
     } else {
-        "Series S and Texture Detail −2 levels (fixes textures staying black or blurry on 6 GB cards)".to_owned()
+        "Series S and Texture Detail −2 levels (fixes textures staying black or blurry on 4 GB cards)".to_owned()
     };
     Some(if ok {
         Check::new(
@@ -529,7 +536,7 @@ pub(crate) fn check_game_executable(exe: &Path) -> Check {
 // a root directory therefore says nothing about whether the runner is valid.
 #[cfg(windows)]
 pub(crate) fn setup_runner(exe: &Path) -> Result<&Path> {
-    crate::config::validate_path("larpExe", exe)?;
+    crate::config::validate_path("coreExe", exe)?;
     Ok(exe)
 }
 
@@ -920,7 +927,7 @@ mod shared_tests {
         let skipped = repair(&dir, &expected, old.clone());
         assert_eq!(skipped, SidecarRepair::OtherRuntime(old));
         let note = skipped.note().unwrap();
-        assert!(note.contains("VODKA v0.6.0") && note.contains(OLD_RUNTIME), "{note}");
+        assert!(note.contains("Fireball v0.6.0") && note.contains(OLD_RUNTIME), "{note}");
         assert_eq!(listing(&dir), before);
 
         // Even a launcher paired with its runtime never writes into it.
@@ -1000,7 +1007,7 @@ mod shared_tests {
         remove_sidecars(&bundled);
         let before = listing(&bundled);
         config.paths.shader_replace.clear();
-        config.paths.larp_exe = temp.path().join("fireball.exe");
+        config.paths.core_exe = temp.path().join("fireball.exe");
         repair_bundled_promoted_sidecars(&config, temp.path());
         assert_eq!(listing(&bundled), before);
         let check = check_shader_replace(&config, temp.path());
@@ -1020,13 +1027,13 @@ mod shared_tests {
         assert_eq!(SelectedRuntime::of(Some(launcher.to_owned()), launcher), SelectedRuntime::Paired);
         let temp = tempfile::tempdir().unwrap();
         let mut config = Config::default();
-        config.paths.larp_exe = temp.path().join("selected.exe");
-        fs::write(&config.paths.larp_exe, format!("MZ\0VODKA-BUILD-ID:{OLD_RUNTIME};")).unwrap();
+        config.paths.core_exe = temp.path().join("selected.exe");
+        fs::write(&config.paths.core_exe, format!("MZ\0VODKA-BUILD-ID:{OLD_RUNTIME};")).unwrap();
         assert_eq!(SelectedRuntime::selected(&config), SelectedRuntime::Unpaired(Some(OLD_RUNTIME.to_owned())));
         assert_eq!(SelectedRuntime::of(None, launcher), SelectedRuntime::Unpaired(None));
         let old = SelectedRuntime::of(Some(OLD_RUNTIME.to_owned()), launcher);
         assert_eq!(old, SelectedRuntime::Unpaired(Some(OLD_RUNTIME.to_owned())));
-        assert_eq!(old.describe(), format!("VODKA v0.6.0 (build {OLD_RUNTIME})"));
+        assert_eq!(old.describe(), format!("Fireball v0.6.0 (build {OLD_RUNTIME})"));
         let other = SelectedRuntime::of(Some("0123456789ab-20260101000000".to_owned()), launcher);
         assert_eq!(other.describe(), "build 0123456789ab-20260101000000");
     }
@@ -1136,7 +1143,8 @@ mod shared_tests {
 
     #[test]
     fn presets_follow_vram() {
-        assert_eq!(recommended_preset(5.9, 32.0), Some(("series-s", "2 levels down")));
+        assert_eq!(recommended_preset(3.9, 32.0), Some(("series-s", "2 levels down")));
+        assert_eq!(recommended_preset(5.9, 32.0), Some(("series-s", "1 level down")));
         assert_eq!(recommended_preset(8.0, 32.0), Some(("series-s", "default")));
         assert_eq!(recommended_preset(10.0, 32.0), Some(("series-s", "default")));
         assert_eq!(recommended_preset(12.0, 32.0), None);

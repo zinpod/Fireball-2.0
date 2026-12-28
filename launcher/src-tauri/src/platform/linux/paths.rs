@@ -1,4 +1,8 @@
-use crate::config::{Config, GAME_EXE};
+use super::Runner;
+use crate::{
+    config::{Config, GAME_EXE},
+    folders,
+};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::BTreeMap,
@@ -54,8 +58,28 @@ impl Environment {
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| home.join(default)))
     }
-    pub(super) fn data(&self) -> Result<PathBuf> {
-        Ok(self.xdg("XDG_DATA_HOME", ".local/share")?.join("vodka"))
+    /// The older and the Fireball name of `name` in one of the player's base folders.
+    fn names(&self, key: &str, default: &str, name: &str) -> Result<[PathBuf; 2]> {
+        let base = self.xdg(key, default)?;
+        Ok(["vodka", "fireball"].map(|folder| {
+            let dir = base.join(folder);
+            // Joining "" would add a slash, and a link would then not be seen as one.
+            if name.is_empty() { dir } else { dir.join(name) }
+        }))
+    }
+    fn data_names(&self, name: &str) -> Result<[PathBuf; 2]> {
+        self.names("XDG_DATA_HOME", ".local/share", name)
+    }
+    fn cache_names(&self) -> Result<[PathBuf; 2]> {
+        self.names("XDG_CACHE_HOME", ".cache", "")
+    }
+    fn config_names(&self) -> Result<[PathBuf; 2]> {
+        self.names("XDG_CONFIG_HOME", ".config", "")
+    }
+    /// `name` ("data" for the saves, or a runner's prefix) in the default data folder.
+    pub(super) fn data(&self, name: &str) -> Result<PathBuf> {
+        let [old, new] = self.data_names(name)?;
+        Ok(folders::pick(&old, &new))
     }
     pub(super) fn expand(&self, p: &Path) -> Result<PathBuf> {
         let p = if let Ok(rel) = p.strip_prefix("~") {
@@ -137,17 +161,25 @@ impl Environment {
         Ok(())
     }
     pub(crate) fn resolve_state(&self, p: &mut crate::config::Paths) -> Result<()> {
+        // The older default folders saved as a path are still the default.
+        if self.data_names("data")?.contains(&p.data_dir) {
+            p.data_dir.clear();
+        }
+        let [old_cache, new_cache] = self.cache_names()?;
+        if p.cache_dir == old_cache || p.cache_dir == new_cache {
+            p.cache_dir.clear();
+        }
         if p.data_dir.as_os_str().is_empty() {
             p.data_dir = self
                 .path("LARP_LINUX_DATA")
                 .or_else(|| self.path("LARP_DATA_DIR"))
-                .unwrap_or(self.data()?.join("data"));
+                .unwrap_or(self.data("data")?);
         }
         if p.cache_dir.as_os_str().is_empty() {
             p.cache_dir = self
                 .path("LARP_LINUX_CACHE")
                 .or_else(|| self.path("LARP_CACHE_DIR"))
-                .unwrap_or(self.xdg("XDG_CACHE_HOME", ".cache")?.join("vodka"));
+                .unwrap_or_else(|| folders::pick(&old_cache, &new_cache));
         }
         p.data_dir = self.resolved(&p.data_dir)?;
         p.cache_dir = self.resolved(&p.cache_dir)?;
@@ -156,19 +188,44 @@ impl Environment {
 }
 
 pub(crate) fn base_dir(launcher: &Path, _: impl FnOnce() -> Result<PathBuf>) -> Result<PathBuf> {
-    let default = Environment::capture()
-        .xdg("XDG_CONFIG_HOME", ".config")?
-        .join("vodka");
+    let [old, new] = Environment::capture().config_names()?;
+    let default = folders::pick(&old, &new);
     Ok(launcher
         .parent()
         .filter(|dir| crate::portable_directory(dir))
         .map(Path::to_owned)
         .unwrap_or(default))
 }
+/// Moves what an older version kept under its own name, before anything is read. Settings and
+/// saves are copied and stay in the older folders. The shader cache and the prefixes are
+/// renamed, with a link left behind. Returns what to tell the player: only what went wrong.
+pub(crate) fn move_older_folders() -> Vec<String> {
+    let env = Environment::capture();
+    let copies = [env.config_names(), env.data_names("data")];
+    let renames = [
+        env.data_names(Runner::Proton.name()),
+        env.data_names(Runner::Wine.name()),
+        env.cache_names(),
+    ];
+    // Without a home folder there is nothing to move; the launcher reports that itself.
+    copies
+        .into_iter()
+        .flatten()
+        .map(|[old, new]| folders::copy(&old, &new))
+        .chain(renames.into_iter().flatten().map(|[old, new]| folders::rename(&old, &new)))
+        .filter_map(Result::err)
+        .collect()
+}
+
 pub(crate) fn save_candidates() -> Vec<(PathBuf, String)> {
     let env = Environment::capture();
+    let [old, new] = match env.data_names("data") {
+        Ok(names) => names.map(Ok),
+        Err(_) => return Vec::new(),
+    };
     [
-        env.data().map(|d| d.join("data")),
+        new,
+        old,
         env.xdg("XDG_CONFIG_HOME", ".config")
             .map(|d| d.join("app.skuza.vodka/data")),
         env.xdg("XDG_DATA_HOME", ".local/share")
@@ -206,7 +263,7 @@ pub(crate) fn initial(_: &Path) -> Config {
     }
     let _ = env.populate(&mut c);
     if let Ok(install) = Install::resolve(&env, &c.paths.shader_replace) {
-        c.paths.larp_exe = install.core;
+        c.paths.core_exe = install.core;
     }
     c
 }
@@ -357,8 +414,8 @@ pub(crate) fn check_path(key: &str, path: &Path) -> Result<()> {
         "gameDir" => {
             env.game(path)?;
         }
-        "larpExe" => {
-            ensure!(!path.as_os_str().is_empty(), "Check the VODKA core in Settings → Folders.");
+        "coreExe" => {
+            ensure!(!path.as_os_str().is_empty(), "Check the Fireball core in Settings → Folders.");
             super::validate_runtime(path)?;
         }
         "proton" | "wine" | "protonPrefix" | "winePrefix" | "fsr" => {
@@ -382,11 +439,11 @@ pub(crate) fn check_path(key: &str, path: &Path) -> Result<()> {
 /// When a package is moved, refresh a missing core from the trusted layout.
 /// A still-present external selection requires explicit user resolution.
 pub(crate) fn migrate_core(paths: &mut crate::config::Paths, _: Option<&Path>) -> bool {
-    if paths.larp_exe.is_file() {
+    if paths.core_exe.is_file() {
         return false;
     }
     if let Ok(install) = Install::resolve(&Environment::capture(), &paths.shader_replace) {
-        paths.larp_exe = install.core;
+        paths.core_exe = install.core;
     }
     // Resolve for this session without rewriting settings at startup.
     false

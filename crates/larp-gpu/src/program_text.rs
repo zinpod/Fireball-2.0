@@ -85,7 +85,7 @@ impl Text {
 #[cfg(test)]
 pub(crate) fn each_known(mut f: impl FnMut(&str, &[u8])) -> bool {
     let Some(path) = std::env::var_os("LARP_KNOWN_SHADERS") else {
-        eprintln!("LARP_KNOWN_SHADERS not set: skipped");
+        eprintln!("FIREBALL_KNOWN_SHADERS not set: skipped");
         return false;
     };
     let bytes = std::fs::read(&path).expect("the shader cache");

@@ -184,7 +184,7 @@ fn library_path() -> Result<String, String> {
         .map(|folder| folder.join(LIBRARY))
         .find(|file| file.is_file())
         .map(|file| file.display().to_string())
-        .ok_or_else(|| format!("Could not find {LIBRARY} beside fireball.exe or in its xess subfolder. Set LARP_XESS_PATH to the folder containing {LIBRARY}."))
+        .ok_or_else(|| format!("Could not find {LIBRARY} beside fireball.exe or in its xess subfolder. Set FIREBALL_XESS_PATH to the folder containing {LIBRARY}."))
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -674,6 +674,8 @@ pub(crate) fn dispatch(
         descriptor_heap: std::ptr::null_mut(),
         descriptor_heap_offset: 0,
     };
+    // The runtime records on the native list and cannot see a queued barrier.
+    list.flush_pending_barriers();
     crate::cardzones::own(list, "layer: upscaler (XeSS)");
     // SAFETY: an initialised context, an open host list and live host
     // resources in the states the runtime asks.

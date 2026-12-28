@@ -1005,7 +1005,7 @@ fn cold_skip() -> bool {
             static LAST: AtomicU8 = AtomicU8::new(2);
             if LAST.swap(u8::from(on), Ordering::Relaxed) != u8::from(on) {
                 tracing::info!(
-                    "refreshes pass over chunks with no write since from now (LARP_COLD_SKIP=alt): {}",
+                    "refreshes pass over chunks with no write since from now (FIREBALL_COLD_SKIP=alt): {}",
                     if on {
                         "ON"
                     } else {
@@ -1031,7 +1031,7 @@ fn cold_skip_log(frames: f64) {
     }
     let frames = frames.max(1.0);
     tracing::info!(
-        "refreshes with LARP_COLD_SKIP per frame: {:.0} pages of 64 KiB passed over, {:.0} looked at ({:.1}% passed over)",
+        "refreshes with FIREBALL_COLD_SKIP per frame: {:.0} pages of 64 KiB passed over, {:.0} looked at ({:.1}% passed over)",
         passed as f64 / frames,
         walked as f64 / frames,
         passed as f64 * 100.0 / (walked + passed) as f64
@@ -1501,7 +1501,7 @@ fn workers() -> &'static Workers {
     STARTED.call_once(|| {
         let n = (crate::host::effective_frame_threads() / 4).clamp(2, 6);
         for i in 0..n {
-            let _ = std::thread::Builder::new().name(format!("larp-wide-{i}")).spawn(move || {
+            let _ = std::thread::Builder::new().name(format!("fireball-wide-{i}")).spawn(move || {
                 crate::host::frame_thread();
                 let workers = WORKERS.get().expect("made above");
                 loop {

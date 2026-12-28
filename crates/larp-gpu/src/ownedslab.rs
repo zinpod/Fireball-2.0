@@ -525,7 +525,7 @@ fn budget_gate_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let on = std::env::var("LARP_COPY_SLAB_BUDGET").is_ok_and(|v| v.trim() == "1");
-        tracing::info!(on, "perf: gate copy slab growth on card budget (LARP_COPY_SLAB_BUDGET)");
+        tracing::info!(on, "perf: gate copy slab growth on card budget (FIREBALL_COPY_SLAB_BUDGET)");
         on
     })
 }
@@ -579,7 +579,7 @@ fn bins_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = std::env::var("LARP_COPY_SLAB_BINS").is_ok_and(|v| v.trim() == "1");
-        tracing::info!(on, "perf: bin bump copy slabs by producer and size (LARP_COPY_SLAB_BINS)");
+        tracing::info!(on, "perf: bin bump copy slabs by producer and size (FIREBALL_COPY_SLAB_BINS)");
         on
     })
 }

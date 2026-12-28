@@ -1201,7 +1201,7 @@ mod tests {
 
     #[test]
     fn missing_or_tampered_compatibility_gives_f10_guidance() {
-        let root = long_temp_dir().join(format!("larp-nr-compat-{}", std::process::id()));
+        let root = long_temp_dir().join(format!("fireball-nr-compat-{}", std::process::id()));
         let compat = root.join("dlss-nr-compat");
         std::fs::create_dir_all(&compat).unwrap();
         assert!(matches!(compatibility(&root), Err(MISSING)));
@@ -1271,7 +1271,7 @@ mod tests {
 
     #[test]
     fn pinned_directory_allows_bindings_replacement_but_keeps_the_model_read_only() {
-        let root = std::env::temp_dir().join(format!("larp-nr-bindings-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("fireball-nr-bindings-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         let model = root.join(RUNTIME);
         let bindings = root.join("bindings.ini");
@@ -1300,7 +1300,7 @@ mod tests {
 
     #[test]
     fn ordinary_local_model_is_pinned_and_still_requires_a_signature() {
-        let root = long_temp_dir().join(format!("larp-nr-path-{}", std::process::id()));
+        let root = long_temp_dir().join(format!("fireball-nr-path-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         let path = root.join(RUNTIME);
         std::fs::write(&path, b"unsigned model").unwrap();

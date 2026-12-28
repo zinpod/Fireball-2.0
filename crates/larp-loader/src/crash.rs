@@ -115,7 +115,7 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
             larp_core::logging::flush();
             // Fireball: with the stack, so a panic that ends in an abort still says where.
             append_to_log(&format!(
-                "larp: panic on thread {:?}: {info}\nbacktrace:\n{}\n{}",
+                "fireball: panic on thread {:?}: {info}\nbacktrace:\n{}\n{}",
                 std::thread::current().name().unwrap_or("?"),
                 std::backtrace::Backtrace::force_capture(),
                 title_output()
@@ -907,7 +907,7 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
             line(
                 fixed!(
                     160,
-                    "larp: {what} {:#010x} at {:#x} (rsp {:#x})",
+                    "fireball: {what} {:#010x} at {:#x} (rsp {:#x})",
                     record.ExceptionCode as u32,
                     record.ExceptionAddress as usize,
                     context.Rsp
@@ -948,7 +948,7 @@ fn report_details(
     line(
         fixed!(
             3200,
-            "larp: {what} {:#010x} at {}{detail}",
+            "fireball: {what} {:#010x} at {}{detail}",
             code as u32,
             location(at)
         )
@@ -1159,7 +1159,7 @@ unsafe fn step_over_stall_break(info: *mut EXCEPTION_POINTERS) -> bool {
 fn report_stall_break(out: &mut dyn Write, site: &str) {
     let line = fixed!(
         1024,
-        "larp: the title's frame-stall break (int3) at {site} was stepped over, as a debugger would"
+        "fireball: the title's frame-stall break (int3) at {site} was stepped over, as a debugger would"
     );
     report_line(out, line.as_str());
 }
@@ -1430,7 +1430,7 @@ mod heap_report {
         let emit = |line: &mut Line| write_all(handle, line.finish());
 
         let mut line = Line::new();
-        let _ = write!(line, "larp: unhandled exception {:#010x} at ", record.ExceptionCode as u32);
+        let _ = write!(line, "fireball: unhandled exception {:#010x} at ", record.ExceptionCode as u32);
         locate(&mut line, record.ExceptionAddress as usize);
         let _ = write!(line, " (heap corruption: reported before the process ends, without using the heap)");
         emit(&mut line);
@@ -1779,7 +1779,7 @@ mod report_tests {
         // The hook, crash handle and title output are process-wide.
         const CHILD: &str = "LARP_TEST_SEH_LOG";
         let Some(path) = std::env::var_os(CHILD) else {
-            let path = std::env::temp_dir().join(format!("larp-seh-{}.log", std::process::id()));
+            let path = std::env::temp_dir().join(format!("fireball-seh-{}.log", std::process::id()));
             let _ = std::fs::File::create_new(&path).unwrap();
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "crash::report_tests::unhandled_report_uses_no_heap_and_preserves_crash_evidence"])
@@ -1791,11 +1791,11 @@ mod report_tests {
             let log = std::fs::read_to_string(&path).unwrap();
             std::fs::remove_file(path).unwrap();
             assert!(output.status.success(), "{output:?}");
-            assert!(log.contains("larp: unhandled exception 0xc0000005 at "));
+            assert!(log.contains("fireball: unhandled exception 0xc0000005 at "));
             let evidence = format!("  {}", sample_pso());
             // The emergency stack and heap branches stay minimal.
             assert_eq!(log.matches(&evidence).count(), 3);
-            assert!(log.find("larp: unhandled exception").unwrap() < log.find(&evidence).unwrap());
+            assert!(log.find("fireball: unhandled exception").unwrap() < log.find(&evidence).unwrap());
             assert!(log.find(&evidence).unwrap() < log.find("  rax ").unwrap());
             assert!(log.contains("  #0  "));
             assert!(log.contains("  title said: first\n  title said: second\n"));
@@ -1888,14 +1888,14 @@ mod report_tests {
     #[test]
     fn title_output_quotes_every_line_of_each_message() {
         let messages = [
-            "loading\r\nlarp: unimplemented import quoted.dll!f called\n\nnext",
+            "loading\r\nfireball: unimplemented import quoted.dll!f called\n\nnext",
             "unix time 19, process 42\rfinished\r\n",
         ];
         assert_eq!(
             format_title_output(messages.into_iter()),
             concat!(
                 "  title said: loading\n",
-                "  title said: larp: unimplemented import quoted.dll!f called\n",
+                "  title said: fireball: unimplemented import quoted.dll!f called\n",
                 "  title said: \n",
                 "  title said: next\n",
                 "  title said: unix time 19, process 42\n",
@@ -1924,7 +1924,7 @@ mod report_tests {
         let mut file = Sink(&lines, false);
         let mut stderr = Sink(&lines, true);
         report_to_sinks(Some(&mut file), &mut stderr, |out| {
-            report_line(out, "larp: unhandled exception");
+            report_line(out, "fireball: unhandled exception");
             report_line(out, "  #0  module+0x10");
         });
         assert_eq!(lines.get(), 2);
@@ -1932,9 +1932,9 @@ mod report_tests {
 
     #[test]
     fn concurrent_records_keep_whole_headers() {
-        let file = std::env::temp_dir().join(format!("larp-crash-records-{}.log", std::process::id()));
+        let file = std::env::temp_dir().join(format!("fireball-crash-records-{}.log", std::process::id()));
         let _ = std::fs::remove_file(&file);
-        let body = "larp: host GPU failure: a host command list did not reset\n  title said: loading";
+        let body = "fireball: host GPU failure: a host command list did not reset\n  title said: loading";
         std::thread::scope(|s| {
             for t in 0..8u32 {
                 let file = &file;
@@ -1966,10 +1966,10 @@ mod report_tests {
 
         let mut text = Vec::new();
         report_to_sinks(Some(&mut text), &mut broken, |out| {
-            report_line(out, "larp: unhandled exception");
+            report_line(out, "fireball: unhandled exception");
             report_line(out, "  #0  module+0x10");
         });
-        assert_eq!(text, b"larp: unhandled exception\n  #0  module+0x10\n");
+        assert_eq!(text, b"fireball: unhandled exception\n  #0  module+0x10\n");
     }
 
     /// A module image as an MSVC throw describes it: `ThrowInfo` at +0x100,
@@ -2142,10 +2142,10 @@ mod heap_tests {
     #[test]
     fn crash_report_lines_are_cut_short_and_keep_their_newline() {
         let mut line = heap_report::Line::new();
-        let _ = write!(line, "larp: {}", "x".repeat(300));
+        let _ = write!(line, "fireball: {}", "x".repeat(300));
         let bytes = line.finish();
         assert_eq!(bytes.len(), 256);
-        assert!(bytes.starts_with(b"larp: xxx"));
+        assert!(bytes.starts_with(b"fireball: xxx"));
         assert_eq!(bytes.last(), Some(&b'\n'));
         let mut line = heap_report::Line::new();
         heap_report::locate(&mut line, 0x10);
@@ -2338,7 +2338,7 @@ mod heap_tests {
         let binary = exe.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
         for report in [&stderr, &file] {
             let lower = report.to_ascii_lowercase();
-            assert_eq!(lower.matches("larp: unhandled exception 0xc0000374 at ").count(), 1, "{report}");
+            assert_eq!(lower.matches("fireball: unhandled exception 0xc0000374 at ").count(), 1, "{report}");
             assert!(
                 lower
                     .lines()
@@ -2365,7 +2365,7 @@ mod heap_tests {
         assert_eq!(code, Some(PASSED_ON as i32), "{stderr}");
         for report in [&stderr, &file] {
             let lower = report.to_ascii_lowercase();
-            assert_eq!(lower.matches("larp: unhandled exception 0xc0000374 at ").count(), 1, "{report}");
+            assert_eq!(lower.matches("fireball: unhandled exception 0xc0000374 at ").count(), 1, "{report}");
             assert!(!lower.contains("0xc0000005"), "{report}");
         }
     }
@@ -2380,13 +2380,13 @@ mod stall_break_tests {
         use super::report_stall_break;
         let (reader, mut broken) = std::io::pipe().unwrap();
         drop(reader);
-        report_stall_break(&mut broken, "larp-image-b99f876b74d4a77f.dll+0x2279daa");
+        report_stall_break(&mut broken, "fireball-image-b99f876b74d4a77f.dll+0x2279daa");
 
         let mut text = Vec::new();
-        report_stall_break(&mut text, "larp-image-b99f876b74d4a77f.dll+0x2279daa");
+        report_stall_break(&mut text, "fireball-image-b99f876b74d4a77f.dll+0x2279daa");
         assert_eq!(
             String::from_utf8(text).unwrap(),
-            "larp: the title's frame-stall break (int3) at larp-image-b99f876b74d4a77f.dll+0x2279daa \
+            "fireball: the title's frame-stall break (int3) at fireball-image-b99f876b74d4a77f.dll+0x2279daa \
              was stepped over, as a debugger would\n"
         );
     }
@@ -2394,10 +2394,10 @@ mod stall_break_tests {
     #[test]
     fn the_frame_stall_break_is_always_stepped_over() {
         use super::always_stepped_over;
-        assert!(always_stepped_over("larp-image-b99f876b74d4a77f.dll+0x2279daa", 0xeb));
-        assert!(always_stepped_over("larp-image-b99f876b74d4a77f-p2f9ea84c.dll+0x2279daa", 0xeb));
-        assert!(!always_stepped_over("larp-image-b99f876b74d4a77f.dll+0x2279daa", 0xe8));
-        assert!(!always_stepped_over("larp-image-b99f876b74d4a77f.dll+0x3e42541", 0xeb));
-        assert!(!always_stepped_over("larp-image-0000000000000000.dll+0x2279daa", 0xeb));
+        assert!(always_stepped_over("fireball-image-b99f876b74d4a77f.dll+0x2279daa", 0xeb));
+        assert!(always_stepped_over("fireball-image-b99f876b74d4a77f-p2f9ea84c.dll+0x2279daa", 0xeb));
+        assert!(!always_stepped_over("fireball-image-b99f876b74d4a77f.dll+0x2279daa", 0xe8));
+        assert!(!always_stepped_over("fireball-image-b99f876b74d4a77f.dll+0x3e42541", 0xeb));
+        assert!(!always_stepped_over("fireball-image-0000000000000000.dll+0x2279daa", 0xeb));
     }
 }

@@ -11,7 +11,7 @@ fn fixture(root: &Path) -> Config {
     fs::write(root.join("fireball.exe"), "").unwrap();
     Config {
         paths: config::Paths {
-            larp_exe: root.join("fireball.exe"),
+            core_exe: root.join("fireball.exe"),
             game_dir: game,
             cache_dir: root.join("warm cache"),
             data_dir: root.join("profile"),
@@ -107,7 +107,7 @@ fn default_play_command() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let config = fixture(root);
-    assert_eq!(runtime_dir(&config.paths.larp_exe).unwrap(), root);
+    assert_eq!(runtime_dir(&config.paths.core_exe).unwrap(), root);
     let child = action(&config, root, Kind::Play, false);
     assert_command(
         &child,
@@ -401,7 +401,7 @@ fn only_an_unsupported_failed_preparation_can_fall_back_and_never_balanced() {
         decide(Kind::Shaders, "balanced", 1, unsupported)
             .unwrap_err()
             .to_string(),
-        "Balanced requires a newer VODKA core. Update or choose Fast or Full."
+        "Balanced requires a newer Fireball core. Update or choose Fast or Full."
     );
     runner.active.lock().unwrap().cancelled = true;
     for mode in ["fast", "full", "balanced"] {
@@ -474,7 +474,7 @@ fn explicit_profile_and_play_probe_have_different_guards_and_environments() {
         Env::from([("LARP_LOG", "info"), ("NO_COLOR", "1")]),
     );
     assert!(!config.paths.cache_dir.exists());
-    let exe = &config.paths.larp_exe;
+    let exe = &config.paths.core_exe;
     for name in [None, Some("GeForce RTX"), Some("AMD Radeon")] {
         assert!(nvprofile_probe(name, exe, root).is_none());
     }

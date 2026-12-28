@@ -492,11 +492,11 @@ pub(crate) fn init(
             crate::turnedoff::note(
                 "Per-pixel texture choice in pixel shaders (a few surfaces may show a wrong texture)",
                 "RX 5000 GPU hang",
-                Some("LARP_PS_NONUNIFORM_FIRST_LANE=0"),
+                Some("FIREBALL_PS_NONUNIFORM_FIRST_LANE=0"),
             );
             tracing::info!(
                 "host: pixel shaders read non-uniform descriptor indices from the wave's first lane \
-                 (LARP_PS_NONUNIFORM_FIRST_LANE; AMD without mesh shaders by default: RDNA 1's GPU hang)"
+                 (FIREBALL_PS_NONUNIFORM_FIRST_LANE; AMD without mesh shaders by default: RDNA 1's GPU hang)"
             );
         }
         publish_translator_facts(&policy, wave, None);

@@ -96,7 +96,7 @@ extern "system" fn register_own(handle: usize, entry: u32) -> usize {
 /// yet.
 pub unsafe fn kind_lookup_guard_unless_off(hash: &str, base: usize) {
     if !crate::crash::default_on(std::env::var("LARP_KIND_LOOKUP_GUARD").ok().as_deref()) {
-        tracing::info!("type search guard off (LARP_KIND_LOOKUP_GUARD)");
+        tracing::info!("type search guard off (FIREBALL_KIND_LOOKUP_GUARD)");
         return;
     }
     if hash != TITLE_HASH {
@@ -104,7 +104,7 @@ pub unsafe fn kind_lookup_guard_unless_off(hash: &str, base: usize) {
     }
     // SAFETY: forwarded from this function's contract.
     match unsafe { place(base) } {
-        Ok(()) => tracing::info!("type search guard on (LARP_KIND_LOOKUP_GUARD=0 turns it off)"),
+        Ok(()) => tracing::info!("type search guard on (FIREBALL_KIND_LOOKUP_GUARD=0 turns it off)"),
         Err(why) => tracing::warn!("type search guard: left out: {why}"),
     }
 }

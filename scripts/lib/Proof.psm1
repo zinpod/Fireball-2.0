@@ -50,7 +50,7 @@ def publish(kind, tool, output, payload, checks, refs=(), diagnostics=()):
         proof.atomic(request, dict(kind=kind, tool=str(tool), payload=payload, checks=checks,
                                    artifacts=list(refs), diagnostics=list(diagnostics)))
         doc = cli("report", request, output=output)
-    if not any(os.getenv(k) for k in ("CI", "VODKA_FIXTURE", "VODKA_DRY_RUN", "VODKA_OUTCOMES_DISABLED")):
+    if not any(os.getenv(k) for k in ("CI", "FIREBALL_FIXTURE", "FIREBALL_DRY_RUN", "FIREBALL_OUTCOMES_DISABLED")):
         proof.outcome(doc, output)
     print(doc["verdict"], *doc["reasons"], flush=True)
     return doc["exitCode"]
@@ -90,7 +90,7 @@ SHADER = re.compile(r"shader-replace/[0-9a-f]{16}\.(?:compute|pixel|vertex|mesh)
 OD = "shader-replace/nvidia-od/191ecaed66eea3b1.compute.dxil"
 ZIP = "Fireball-win64.zip"
 SETUP = "Fireball-Setup.exe"
-OPTIONAL = "vodka-linux-x86_64.tar.gz"
+OPTIONAL = "fireball-linux-x86_64.tar.gz"
 
 def prep_summary(text):
     require(re.search(r"\bmode=Full\b", text) and not re.search(

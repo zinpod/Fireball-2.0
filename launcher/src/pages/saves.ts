@@ -190,18 +190,17 @@ function renderSaves(): string {
 
 // Fireball Files: open the install and game folders, or change any folder.
 function renderFilesManagement(): string {
-  return `<section class="card fb-card fb-files-card" aria-labelledby="fb-files-title">
-    <h2 class="card-title" id="fb-files-title">${tx('Management')}</h2>
-    <div class="fb-card-actions">
+  return `<section aria-labelledby="fb-files-title">
+    <div class="card-head"><h2 class="card-title" id="fb-files-title">${tx('Folders')}</h2></div>
+    <div class="fb-actions">
       <button type="button" class="btn sm" data-action="fb-open-folder" data-folder="fireball">${icons.folder}<span>${tx('Open Fireball folder')}</span></button>
       <button type="button" class="btn sm" data-action="fb-open-folder" data-folder="game"${state.config.paths.gameDir ? '' : ' disabled'}>${icons.folder}<span>${tx('Open game folder')}</span></button>
-      <button type="button" class="btn sm primary" data-jump-settings="folders">${tx('Manage folders')}</button>
+      <button type="button" class="btn sm" data-jump-settings="folders">${icons.edit}<span>${tx('Manage folders')}</span></button>
     </div>
-  </section>
-  <h2 class="card-title fb-files-saves">${tx('Saves and backups')}</h2>`
+  </section>`
 }
 const savesPage: Page = {
-  render: () => `<div class="runtimes-stack saves-page">${renderFilesManagement()}${renderSaves()}</div>`,
+  render: () => `<div class="runtimes-stack saves-page">${renderSaves()}${renderFilesManagement()}</div>`,
   restoreFocus: true,
   mounted() {
     if (document.activeElement?.id === 'saves-heading') document.activeElement.scrollIntoView({ block: 'start' })

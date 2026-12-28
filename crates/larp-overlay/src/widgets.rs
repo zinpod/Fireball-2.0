@@ -20,67 +20,46 @@ fn centered(canvas: &mut Canvas, rect: Rect, label: &str, style: TextStyle, colo
     canvas.text(Point::new(x, y), &label, style, colour);
 }
 
-enum Ink {
-    Gold,
-    Red,
-}
-
-enum Part {
-    Disc(Ink, (i16, i16), i16),
-    Shape(Ink, &'static [&'static [(i16, i16)]]),
-    /// The name around the badge's edge.
-    Word(&'static [&'static [(i16, i16)]]),
-}
-
-/// Fireball's badge, as the launcher draws it, `size` wide. Too small for
-/// its lettering, the fireball fills the disc instead.
+/// Fireball's mark, as the launcher draws it, centred in a square `size` wide.
 pub fn logo(canvas: &mut Canvas, at: Point, size: f32) {
-    const GOLD: Rgb = Rgb::hex(0xf5a800);
-    const INK: Rgb = Rgb::hex(0x141414);
-    /// Quarters of a 512-unit square.
-    const SQUARE: f32 = 2048.0;
+    const EDGE: Rgb = Rgb::hex(0x1a0736);
+    const SHADE: Rgb = Rgb::hex(0x4a0d5c);
+    /// The fire from left to right, and where its colours start and end.
+    const FIRE: [Rgb; 3] = [Rgb::hex(0xff2e88), Rgb::hex(0xff6a3d), Rgb::hex(0xffc23c)];
+    const SPAN: (f32, f32) = (220.0, 1600.0);
+    const BANDS: usize = 16;
     if !size.is_finite() || size <= 0.0 {
         return;
     }
-    let lettered = size * canvas.scale() >= 56.0;
-    // The fireball's own middle, and how much larger it is drawn alone.
-    let (from, zoom) = if lettered { ((1024.0, 1024.0), 1.0) } else { ((916.0, 1170.0), 1.22) };
-    let place = |x: f32, y: f32, zoom: f32, from: (f32, f32)| Point::new(
-        at.x + (1024.0 + (x - from.0) * zoom) / SQUARE * size,
-        at.y + (1024.0 + (y - from.1) * zoom) / SQUARE * size,
-    );
+    let [left, top, right, bottom] = logo::BOUNDS;
+    let zoom = size / (right - left).max(bottom - top);
+    let middle = Point::new((left + right) / 2.0, (top + bottom) / 2.0);
+    let place = |x: f32, y: f32| {
+        Point::new(at.x + size / 2.0 + (x - middle.x) * zoom, at.y + size / 2.0 + (y - middle.y) * zoom)
+    };
     let mut points = Vec::new();
     let mut ends = Vec::new();
-    for (i, part) in logo::PARTS.iter().enumerate() {
-        let (ink, contours) = match part {
-            // The badge's own disc stays put; the fireball moves as one.
-            Part::Disc(ink, (x, y), r) => {
-                let (zoom, from) = if i == 0 { (1.0, (1024.0, 1024.0)) } else { (zoom, from) };
-                let radius = f32::from(*r) * zoom / SQUARE * size;
-                canvas.circle(place(f32::from(*x), f32::from(*y), zoom, from), radius, ink.colour(GOLD));
-                continue;
-            }
-            Part::Word(_) if !lettered => continue,
-            Part::Word(contours) => (INK, contours),
-            Part::Shape(ink, contours) => (ink.colour(GOLD), contours),
-        };
+    let mut fill = |canvas: &mut Canvas, contours: &[&[(i16, i16)]], colour: Rgb| {
         points.clear();
         ends.clear();
-        for contour in contours.iter() {
-            points.extend(contour.iter().map(|&(x, y)| place(f32::from(x), f32::from(y), zoom, from)));
+        for contour in contours {
+            points.extend(contour.iter().map(|&(x, y)| place(f32::from(x), f32::from(y))));
             ends.push(points.len());
         }
-        canvas.shape(&points, &ends, ink);
+        canvas.shape(&points, &ends, colour);
+    };
+    fill(canvas, logo::OUTLINE, EDGE);
+    // Whole pixels, so neighbouring bands meet without a seam.
+    let edge = |i: usize| canvas.snap(place(left + (right - left) * i as f32 / BANDS as f32, 0.0).x);
+    let edges: Vec<f32> = (0..=BANDS).map(edge).collect();
+    for (i, pair) in edges.windows(2).enumerate() {
+        let x = left + (right - left) * (i as f32 + 0.5) / BANDS as f32;
+        let t = ((x - SPAN.0) / (SPAN.1 - SPAN.0)).clamp(0.0, 1.0) * 2.0;
+        let colour = if t < 1.0 { FIRE[0].mix(FIRE[1], t) } else { FIRE[1].mix(FIRE[2], t - 1.0) };
+        let band = Rect::new(pair[0], at.y, pair[1] - pair[0], size);
+        canvas.clipped(band, |canvas| fill(canvas, logo::FIRE, colour));
     }
-}
-
-impl Ink {
-    fn colour(&self, gold: Rgb) -> Rgb {
-        match self {
-            Self::Gold => gold,
-            Self::Red => RED,
-        }
-    }
+    fill(canvas, logo::CRESCENT, SHADE);
 }
 
 /// The settings' tabs, drawn like the launcher's own icons.
@@ -145,7 +124,7 @@ pub fn icon(canvas: &mut Canvas, icon: Icon, at: Point, size: f32, colour: Rgb) 
     }
 }
 
-/// The launcher's mark of what is open: ember shading that fades to the
+/// The launcher's mark of what is open: pink shading that fades to the
 /// right, a hairline and a gold bar at the left edge.
 pub fn chosen(canvas: &mut Canvas, theme: &Theme, rect: Rect, radius: f32, strength: f32) {
     const BAR_WIDTH: f32 = 3.0;

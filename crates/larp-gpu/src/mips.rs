@@ -1572,7 +1572,7 @@ pub(crate) fn prepare_burst(ops: &[Op]) {
     let helpers = HELPERS.get_or_init(|| {
         let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
         (0..burst_workers(cpus))
-            .filter_map(|_| Ahead::start("larp-mips-burst", 1, |batch: Vec<Arc<Hosted>>| {
+            .filter_map(|_| Ahead::start("fireball-mips-burst", 1, |batch: Vec<Arc<Hosted>>| {
                 for h in batch {
                     let _ = h.texture(crate::texevents::Maker::Drain);
                 }
@@ -1625,7 +1625,7 @@ impl WorkQueue<TextureJob> {
 fn texture_maker() -> Option<&'static WorkQueue<TextureJob>> {
     static MAKER: OnceLock<Option<Workers<TextureJob>>> = OnceLock::new();
     MAKER.get_or_init(|| {
-        Workers::start("larp-mips-textures", EARLY_MOST as usize, |job| {
+        Workers::start("fireball-mips-textures", EARLY_MOST as usize, |job| {
             #[cfg(test)]
             {
                 let mut hold = CREATION_HOLD.lock().unwrap_or_else(|e| e.into_inner());
@@ -3585,7 +3585,7 @@ fn send_loaded_detile(job: Arc<LoadedJob>) -> Result<(), Arc<LoadedJob>> {
     // returns the original snapshot and Landing for immediate inline work.
     static WORKERS: OnceLock<Option<Workers<Arc<LoadedJob>>>> = OnceLock::new();
     let workers = WORKERS.get_or_init(|| {
-        Workers::start("larp-detile", EARLY_MOST as usize, |job: Arc<LoadedJob>| job.run())
+        Workers::start("fireball-detile", EARLY_MOST as usize, |job: Arc<LoadedJob>| job.run())
     });
     match workers {
         Some(workers) => workers.queue.try_push(job).map_err(|(_, job)| job),
@@ -3958,7 +3958,7 @@ pub(crate) fn sent(handles: &[u64]) {
     // prefix), or schedules another, even if the worker is still busy.
     static DRAIN: OnceLock<Option<Ahead<()>>> = OnceLock::new();
     static WAKING: AtomicBool = AtomicBool::new(false);
-    let worker = DRAIN.get_or_init(|| Ahead::start("larp-mip-sent", 1, |()| {
+    let worker = DRAIN.get_or_init(|| Ahead::start("fireball-mip-sent", 1, |()| {
         WAKING.swap(false, Acquire);
         with_mips(|_| ());
     }));
@@ -4357,7 +4357,7 @@ const PREMISE_NAMES: [&str; PREMISES] = [
     "a mip texture with no name (no file record for its texinfo, or the texinfo before its file's table): never kept",
     "a name found in the store with another description than the change's (the name does not name one texture)",
     "a read made for a change answered from the store",
-    "a piece of a found texture detiled again differs from what filled it (LARP_KEPT_CHECK; expected 0)",
+    "a piece of a found texture detiled again differs from what filled it (FIREBALL_KEPT_CHECK; expected 0)",
     "no budget reported for the card's memory (nothing is kept)",
 ];
 /// Since the start, in every build.

@@ -161,7 +161,7 @@ fn add(i: usize, n: u64) {
 fn said(counter: &str, what: std::fmt::Arguments) {
     static SAID: AtomicU64 = AtomicU64::new(0);
     if SAID.fetch_add(1, Relaxed) < 40 {
-        tracing::warn!("send as prepared (LARP_SEND_AS_PREPARED={}): {counter}: {what}", name(mode()));
+        tracing::warn!("send as prepared (FIREBALL_SEND_AS_PREPARED={}): {counter}: {what}", name(mode()));
     }
 }
 
@@ -857,7 +857,7 @@ fn say(d: &[u64; N], frames: f64, when: &str) {
     let ms = |us: u64| us as f64 / 1e3 / frames;
     let outside = if d[SUBMITS] == 0 { 0.0 } else { d[OUTSIDE_US] as f64 / 1e3 / d[SUBMITS] as f64 };
     tracing::info!(
-        "send as prepared (LARP_SEND_AS_PREPARED={}) {when}: frames={frames:.0} calls={} split_calls={} small_calls={} \
+        "send as prepared (FIREBALL_SEND_AS_PREPARED={}) {when}: frames={frames:.0} calls={} split_calls={} small_calls={} \
          busy_calls={} groups_per_frame={:.2} sent_early_per_frame={:.2} ms_gained_per_frame={:.2} ({}) \
          outside_steps_ms_per_submission={outside:.3} submissions={} plan_check_ms_per_frame={:.3} \
          later_groups_waited_for_flights={} unmatched={}; cut-offs: named_twice={} run={} title_write={} read_refresh={} \

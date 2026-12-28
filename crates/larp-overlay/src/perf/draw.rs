@@ -95,16 +95,16 @@ fn header(c: &mut Canvas, t: &Theme, r: Rect, status: Status) {
     left(c, chip.x + 16.0 + 2.0 * DOT, y, &text, LABEL, t.fg);
 }
 
-/// Fireball: the rate on the launcher's Home banner: ember at the left and
-/// gold at the right over near-black, so its ink is white in every palette.
+/// Fireball: the rate on the launcher's Home banner: its night sky with pink at the
+/// left and the low sun at the right, so its ink is cream in every palette.
 /// "FPS" stands beside the figure, and under it the title's own rate (with
 /// frame generation) or the frame time.
 fn hero(c: &mut Canvas, t: &Theme, r: Rect, displayed: f32, real: Option<f32>, frame_ms: Option<f32>) {
     const RADIUS: f32 = 14.0;
-    const DARK: Rgb = Rgb::hex(0x160606);
-    const INK: Rgb = Rgb::hex(0xffffff);
-    const SOFT: Rgb = Rgb::hex(0xf2ece6);
-    const GOLD: Rgb = Rgb::hex(0xf5a800);
+    const DARK: Rgb = Rgb::hex(0x33205e);
+    const INK: Rgb = Rgb::hex(0xffeccb);
+    const SOFT: Rgb = Rgb::hex(0xfff3dc);
+    const GOLD: Rgb = Rgb::hex(0xffc23c);
     c.surface(r, RADIUS, DARK);
     c.glow(r, RADIUS, Point::new(r.x + 0.18 * r.width, r.y + 0.3 * r.height),
         Size::new(0.72 * r.width, 1.5 * r.height), RED, 0.72);

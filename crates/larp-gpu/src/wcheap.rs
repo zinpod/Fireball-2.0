@@ -1340,7 +1340,7 @@ pub(crate) fn report(frames: f64) {
     );
     if crate::finals::check::on(Class::WcHeap) {
         tracing::debug!(
-            "  write-combined heap checked (LARP_WCHEAP_FINAL_CHECK) per frame: {:.0} ranges checksummed again \
+            "  write-combined heap checked (FIREBALL_WCHEAP_FINAL_CHECK) per frame: {:.0} ranges checksummed again \
              ({:.1} MB read for checksums in all); since the start {} ranges whose title bytes changed while final \
              with no lock open (expected 0), {} whose bytes could not be read at their first copy (not checked)",
             per(CHECKS),

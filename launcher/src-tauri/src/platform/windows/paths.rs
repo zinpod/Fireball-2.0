@@ -37,7 +37,7 @@ pub fn initial(base: &Path) -> Config {
                 .map(Path::to_owned)
         })
         .unwrap_or_default();
-    let larp_exe = [beside, cwd.as_deref(), Some(game_dir.as_path())]
+    let core_exe = [beside, cwd.as_deref(), Some(game_dir.as_path())]
         .into_iter()
         .flatten()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -70,7 +70,7 @@ pub fn initial(base: &Path) -> Config {
     Config {
         paths: Paths {
             game_dir,
-            larp_exe,
+            core_exe,
             data_dir,
             bindings,
             cache_dir,
@@ -87,11 +87,18 @@ pub(crate) fn existing_subdir(dir: &Path, name: &str) -> Option<PathBuf> {
     (sub.is_absolute() && sub.is_dir()).then_some(sub)
 }
 
+/// The launcher keeps its files in a folder named after Fireball already.
+pub(crate) fn move_older_folders() -> Vec<String> {
+    Vec::new()
+}
+
 pub(crate) fn save_candidates() -> Vec<(PathBuf, String)> {
     use std::fs;
     let mut candidates: Vec<(PathBuf, String)> = Vec::new();
     if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        candidates.push((local.join("larp").join("data"), "LarpCity (AppData)".into()));
+        for folder in ["Fireball Data", "larp"] {
+            candidates.push((local.join(folder).join("data"), "Windows (AppData)".into()));
+        }
         for entry in fs::read_dir(&local).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             if !(name.contains("larp") || name.contains("americas") || name.contains("gta")) {

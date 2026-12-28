@@ -30,7 +30,7 @@ PS = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActi
 
 def idle(phase):
     try:
-        native([*PS, "if (Get-Process -Name 'vodka*','larp*','dxc*','ShaderCompileWorker*') { exit 2 }"], timeout=15)
+        native([*PS, "if (Get-Process -Name 'fireball*','vodka*','larp*','dxc*','ShaderCompileWorker*') { exit 2 }"], timeout=15)
     except Exception as exc:
         raise RuntimeError("active process or uncertain inventory at " + phase) from exc
 
@@ -84,11 +84,16 @@ def verify_stage(root, pkg):
             {f["path"] for f in pkg["files"] if f["role"] == "sidecar"}, "extra replacement")
 
 def staged_dir(old, pkg, tx):
-    return old.parent.parent / ("vodka-" + pkg["buildId"] + "-" + tx)
+    return old.parent.parent / ("fireball-" + pkg["buildId"] + "-" + tx)
+
+# Launchers up to 0.9.6 save the program only as larpExe.
+def core_path(paths):
+    return paths.get("coreExe") or paths["larpExe"]
 
 def config_bytes(original, root):
     saved = proof.loads(original.decode("utf-8-sig"))
-    saved["paths"].update(larpExe=str(root / "fireball.exe"), shaderReplace=str(root / "shader-replace"))
+    saved["paths"].update(coreExe=str(root / "fireball.exe"), larpExe=str(root / "fireball.exe"),
+                          shaderReplace=str(root / "shader-replace"))
     bom = b"\xef\xbb\xbf"
     return (bom if original.startswith(bom) else b"") + proof.canonical(saved) + b"\n"
 
@@ -107,7 +112,7 @@ def restore(base, receipt, result):
     require(journal["transactionId"] == tx and proof.sha(backup) == journal["before"], "backup hash")
     original = backup.read_bytes()
     saved = proof.read(backup)["paths"]
-    old = full_path(saved["larpExe"])
+    old = full_path(core_path(saved))
     stage = staged_dir(old, journal["package"], tx)
     require(old.name.lower() == "fireball.exe" and old.drive.upper() == base.drive.upper() and
             str(old) == journal["old"] and str(stage / "fireball.exe") == journal["new"]
@@ -322,9 +327,9 @@ def stage(base, archive, result, path, diagnostics):
     original = config.read_bytes()
     before = proof.sha(config)
     paths = proof.read(config)["paths"]
-    old = full_path(paths["larpExe"])
+    old = full_path(core_path(paths))
     require(old.drive.upper() == base.drive.upper() and old.name.lower() == "fireball.exe" and
-            Path(paths["larpExe"]).is_absolute(), "expected absolute F: runner")
+            Path(core_path(paths)).is_absolute(), "expected absolute F: runner")
     old_files = inventory(old, paths.get("shaderReplace"))
     revision = git("rev-parse", "HEAD")
     version = tomllib.loads((REPO / "apps/larp/Cargo.toml").read_text("utf-8"))["package"]["version"]

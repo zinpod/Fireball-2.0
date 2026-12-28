@@ -1,6 +1,7 @@
 import { backendText } from '../backend-text'
-import { icons, segmentedTitleControls } from '../controls'
+import { icons, outputSize, segmentedTitleControls } from '../controls'
 import { updateFrameMetrics } from '../frameMetrics'
+import { askedFrameGen, frameGenNote, frameGenOff, readFrameGenLine } from '../frame-gen'
 import { graphicsPresets, matchesPreset, presetOverrides } from '../graphics-presets'
 import { getLanguage, t } from '../i18n'
 import {
@@ -8,6 +9,7 @@ import {
   displayChoice,
   el,
   formatBytes,
+  formatChoiceLabel,
   formatDuration,
   frameGenerationOptions,
   getFieldDimState,
@@ -30,12 +32,14 @@ import { esc } from '../ui'
 import { type Page, views } from '../views'
 import { renderFitHint } from '../vram-fit'
 import { firstRunPlayHint, firstRunReady, firstRunSubtitle, renderFirstRunSetup, showFirstRun, updateFirstRunActions } from './first-run'
-import { refreshHomeLog } from './logs'
 import { invoke } from '@tauri-apps/api/core'
 
 function resetLiveMetrics(kind: ProcessKind): void {
   state.telemetry = { startedAt: Date.now(), fps: null, frameMs: null }
-  if (kind === 'play') state.shaderResult = undefined
+  if (kind === 'play') {
+    state.shaderResult = undefined
+    state.frameGenRun = undefined
+  }
   if (kind === 'shaders') {
     state.shaderStats = new ShaderStats()
     state.shaderResult = undefined
@@ -46,6 +50,11 @@ function ingestLogMetrics(line: LogLine): void {
   const text = line.text
   if (state.process?.active && state.process.kind === 'play') {
     updateFrameMetrics(state.telemetry, text)
+    const run = readFrameGenLine(text)
+    if (run && run !== state.frameGenRun) {
+      state.frameGenRun = run === 'asked' ? undefined : run
+      if (state.tab === 'Play') updateQuickGraphics()
+    }
   }
   if (state.process?.active && state.process.kind === 'shaders' && state.shaderStats.ingest(text)) updateShaderDrawer()
 }
@@ -132,7 +141,7 @@ function isPlaying(): boolean {
 
 function playHeading(): [string, string] {
   if (isPlaying()) return [t('Playing'), t('Changes here apply the next time you start the game. Press F10 in game to change settings now.')]
-  if (showFirstRun()) return [t('Set up VODKA'), firstRunSubtitle()]
+  if (showFirstRun()) return [t('Set up Fireball'), firstRunSubtitle()]
   if (state.process?.active && state.process.kind === 'shaders') {
     return [t('Preparing shaders'), playWhenDone()
       ? t('The game starts when preparation finishes.')
@@ -221,8 +230,8 @@ function renderQuickGraphicsInner(): string {
   const wantsXessFg = !generatorDisabled && gen === 'xess'
   // Launcher writes are loaded on startup. Only the in-game F10 menu
   // queues changes in the running process, even for When::Now settings.
-  const row = (label: string, hint: string, control: string, note = ''): string => `
-    <div class="quick-item">
+  const row = (label: string, hint: string, control: string, note = '', tone = ''): string => `
+    <div class="quick-item${tone}">
       <div class="quick-copy">
         <span class="quick-label">${esc(label)}</span>
         ${hint ? `<small class="quick-hint">${esc(hint)}</small>` : ''}
@@ -242,9 +251,10 @@ function renderQuickGraphicsInner(): string {
       renderSegmentedHtml('setting', 'upscaler', up, segmentedTitleControls.upscaler) +
         renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
       up === 'xess' && !wantsXessFg ? runtimeNote('xess') : '')}
-    ${row(t('Frame generation'), pins?.frame_generation ? pinned : '',
+    ${row(t('Frame generation'), frameGenNote() || (pins?.frame_generation ? pinned
+      : askedFrameGen() ? t('Costs some real FPS. If the game crashes, turn this off first.') : ''),
       renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) + generatorSelect(generatorDisabled),
-      wantsXessFg ? runtimeNote('xess') : runtimeNote('dlss'))}
+      wantsXessFg ? runtimeNote('xess') : runtimeNote('dlss'), frameGenOff() ? ' is-off-now' : '')}
     ${row(t('FPS cap'), pins?.frame_rate ? pinned : '', renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate))}
   </div>`
 }
@@ -252,74 +262,65 @@ function renderQuickGraphicsInner(): string {
 function updateQuickGraphics(): void {
   const host = el('quick-graphics-body')
   if (host) replaceContent(host, renderQuickGraphicsInner())
-  updateComputerCard()
+  updateHeroStatus()
   views.updateChrome()
 }
 
-// Fireball Home: banner with status and PLAY, then logs and PC cards.
+// Fireball Home: the picture with the state, what will run and Play, then graphics, then help.
 function renderHero(): string {
-  const banner = state.fbBanner?.url
-  return `<section class="fb-hero${banner ? ' has-art' : ''}" id="fb-hero" aria-label="${tx('Home')}">
-    <div class="fb-hero-art" id="fb-hero-art"${banner ? ` style="background-image:url('${esc(banner)}')"` : ''}></div>
-    <div class="fb-hero-body">
-      <span class="fb-hero-badge">${icons.brandLogo}</span>
-      <div class="fb-hero-copy">
-        <h2 class="fb-hero-title">FIREBALL</h2>
-        <p class="fb-hero-status" id="fb-hero-status" role="status"><span class="dot"></span><span></span></p>
-      </div>
-      <div class="fb-hero-actions" id="fb-hero-actions"></div>
-    </div>
-    <div class="fb-hero-facts" id="fb-hero-facts"></div>
-  </section>`
+  return `<section class="fb-hero" id="fb-hero" aria-label="${tx('Home')}">
+    <h2 class="fb-hero-status" id="fb-hero-status" role="status"></h2>
+    <p class="fb-hero-run" id="fb-hero-run"></p>
+    <div class="fb-hero-actions" id="fb-hero-actions"></div>
+  </section>
+  <div class="fb-hero-facts" id="fb-hero-facts"></div>`
+}
+
+/** One line on what the next start uses, with frame generation as it will really be. */
+function runSummary(): string {
+  if (!state.settingsLoaded || state.hardwarePending) return ''
+  const { console, resolution } = state.config.launch
+  const pins = state.config.linux?.pins
+  const upscaler = pins?.upscaler ?? settingValue('upscaler')
+  const mode = pins?.upscaler_mode ?? displayChoice('upscaler_mode')
+  const name = segmentedTitleControls.upscaler.find(option => option.value === upscaler)?.label ?? upscaler
+  const fg = frameGenOff() ? undefined : askedFrameGen()
+  return [
+    compactGpuName(state.hardware?.gpu),
+    console === 'series-x' ? 'Series X' : 'Series S',
+    outputSize(console, resolution).replace('x', '×'),
+    upscaler === 'off' ? t(name) : `${upscaler === 'default' ? t('Upscaler') + ': ' : ''}${t(name)} ${mode === 'default' ? '' : formatChoiceLabel(mode)}`.trim(),
+    `${t('Frame generation')}: ${fg ? fg.replace('x', '×') : t('Off')}`,
+  ].join(' · ')
 }
 
 function updateHeroStatus(): void {
+  const hero = el('fb-hero')
   const status = el('fb-hero-status')
-  if (!status || typeof status.querySelector !== 'function') return
-  const preparing = state.process?.active && state.process.kind === 'shaders'
-  const [dot, text] = isPlaying() ? ['live', t('Playing')]
-    : preparing ? ['live', t('Preparing shaders')]
-    : firstRunReady() ? ['ok', t('Ready to launch')]
-    : ['warn', firstRunPlayHint()]
-  status.querySelector('.dot')!.className = 'dot ' + dot
-  status.querySelector('span:last-child')!.textContent = text
+  const run = el('fb-hero-run')
+  if (!hero || !status || !run) return
+  const preparing = !!state.process?.active && state.process.kind === 'shaders'
+  const crashed = !state.process?.active && !!state.process?.crash
+  hero.dataset.scene = isPlaying() ? 'playing' : crashed ? 'crashed' : 'home'
+  const text = isPlaying() ? t('Playing') : preparing ? t('Preparing shaders')
+    : crashed ? t('The game closed unexpectedly') : firstRunReady() ? t('Ready to launch') : firstRunPlayHint()
+  // The live region speaks only when the text changes.
+  if (status.textContent !== text) status.textContent = text
+  run.textContent = showFirstRun() ? '' : runSummary()
 }
 
-function renderComputerInner(): string {
-  const hw = state.hardware
-  if (!hw) return `<p class="quick-hint">${state.hardwarePending ? tx('Detecting…') : tx('Unknown')}</p>`
-  const row = (label: string, value: string): string =>
-    `<div class="fb-spec"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`
-  const rows = [
-    row(t('Graphics card'), hw.gpu ?? t('Unknown')),
-    row(t('Video memory'), hw.vramBytes ? formatBytes(hw.vramBytes) : t('Unknown')),
-    row(t('Driver'), hw.driverVersion ?? t('Unknown')),
-    row(t('Processor threads'), String(hw.logicalCores)),
-    row(t('Windows'), hw.os),
-  ]
-  for (const card of hw.additionalAdapters ?? []) rows.push(row(t('Other graphics card'), card.gpu))
-  return `<dl class="fb-specs">${rows.join('')}</dl>`
-}
-
-function updateComputerCard(): void {
-  const host = el('fb-computer-body')
-  if (host) replaceContent(host, renderComputerInner())
-}
-
-function renderHomeCards(): string {
-  return `<section class="fb-card fb-computer-card" aria-labelledby="fb-computer-title">
-      <h2 class="section-title" id="fb-computer-title">${tx('Your computer')}</h2>
-      <div id="fb-computer-body">${renderComputerInner()}</div>
-    </section>
-    <details class="fb-card fb-logs-card" id="fb-logs-card">
-      <summary><span class="section-title">${tx('Fireball logs')}</span><span class="fb-summary-hint">${tx('Show')}</span></summary>
-      <pre class="fb-home-log" id="fb-home-log" tabindex="0" aria-label="${tx('Fireball logs')}"></pre>
-      <div class="fb-card-actions">
-        <button type="button" class="btn sm" data-tab="Logs">${tx('View full log')}</button>
-        <button type="button" class="btn sm" data-action="open-logs">${icons.folder}<span>${tx('Open Logs Folder')}</span></button>
-        <button type="button" class="btn sm primary" data-action="save-report">${icons.download}<span>${tx('Save report')}</span></button>
+function renderTrouble(): string {
+  return `<section class="fb-trouble" aria-labelledby="fb-trouble-title">
+      <div>
+        <h2 class="quick-label" id="fb-trouble-title">${tx('Something went wrong?')}</h2>
+        <p class="quick-hint">${tx('Save a report and send it to us on Discord or GitHub.')}</p>
       </div>
-    </details>`
+      <div class="fb-actions">
+        <button type="button" class="btn sm" data-action="save-report">${icons.download}<span>${tx('Save report')}</span></button>
+        <button type="button" class="btn sm" data-tab="Logs">${icons.console}<span>${tx('View log')}</span></button>
+        ${state.boot?.platform?.updateMode === 'manual' ? '' : `<button type="button" class="btn sm" data-action="previous-versions">${icons.revert}<span>${tx('Other versions')}</span></button>`}
+      </div>
+    </section>`
 }
 
 function renderPlay(): string {
@@ -330,7 +331,7 @@ function renderPlay(): string {
       ${renderHero()}
       <section id="crash-card" tabindex="-1" aria-labelledby="crash-title" hidden></section>
       ${setup ? renderFirstRunSetup() : ''}
-      <div class="update-banner" id="update-banner" role="region" aria-label="${tx('VODKA update')}" hidden></div>
+      <div class="update-banner" id="update-banner" role="region" aria-label="${tx('Fireball update')}" hidden></div>
       <div class="callout" id="shader-result" hidden>
         <p class="callout-text" id="shader-result-text" role="status"></p>
         <button type="button" class="btn sm ghost" data-action="dismiss-shader-result">${tx('Dismiss')}</button>
@@ -350,56 +351,44 @@ function renderPlay(): string {
         </dl>
       </div>
 
-      <section class="fb-card fb-quick-card" aria-label="${tx('Quick graphics settings')}">
+      ${setup ? '' : `<section class="fb-quick-card" aria-label="${tx('Quick graphics settings')}">
         <div class="section-head">
           <h2 class="section-title">${tx('Graphics')}</h2>
           <span id="settings-sync-pill" class="sync-pill" role="status" hidden></span>
+          <div class="fb-quick-profile">
+            <label class="quick-hint" for="play-profile">${tx('Settings profile')}</label>
+            ${renderProfileSelect('play-profile')}
+            <button type="button" class="link-btn" data-action="manage-profiles">${tx('Manage profiles')}</button>
+          </div>
+        </div>
+        <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
+        <div class="fb-quick-foot">
+          <p class="quick-hint">${tx('Most players change graphics in game with F10.')}</p>
           <button type="button" class="link-btn" data-jump-settings="graphics">
             <span>${tx('All settings')}</span>${icons.arrowRight}
           </button>
         </div>
-        <div class="quick-item">
-          <div class="quick-copy">
-            <label class="quick-label" for="play-profile">${tx('Settings profile')}</label>
-            <button type="button" class="link-btn" data-action="manage-profiles">${tx('Manage profiles')}</button>
-          </div>
-          <div class="quick-pair">${renderProfileSelect('play-profile')}</div>
-        </div>
-        ${!setup ? `<div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
-        <p class="quick-hint fb-quick-note">${tx('Most players change graphics in game with F10.')}</p>` : ''}
-      </section>
+      </section>`}
 
-      ${renderHomeCards()}
+      ${renderTrouble()}
     </div>`
 }
 
-let bannerRequest = 0
-
-/** Read the banner from the player's own game folder. It is only displayed, never copied. */
-async function loadBanner(): Promise<void> {
-  const gameDir = state.config.paths.gameDir
-  if (state.fbBanner?.gameDir === gameDir) return
-  const request = ++bannerRequest
-  let url: string | null = null
+/** Fireball: ask whether the last run lost the card, which makes the next one a safe start. */
+async function refreshSafeStart(): Promise<void> {
+  let next = false
   try {
-    url = gameDir ? await invoke<string | null>('game_banner', { config: state.config }) : null
+    next = await invoke<boolean>('safe_start_pending', { config: state.config })
   } catch {
-    url = null
+    // Unknown counts as no: the game's own log still tells once it runs.
   }
-  if (request !== bannerRequest) return
-  state.fbBanner = { gameDir, url }
-  const art = el('fb-hero-art')
-  if (!art) return
-  art.style.backgroundImage = url ? `url('${url}')` : ''
-  el('fb-hero')?.classList.toggle('has-art', !!url)
+  if (next === state.safeStartNext) return
+  state.safeStartNext = next
+  if (state.tab === 'Play') updateQuickGraphics()
 }
 
 const playPage: Page = {
   render: renderPlay, restoreFocus: true,
-  mounted() {
-    refreshHomeLog()
-    void loadBanner()
-  },
   update() {
     if (showFirstRun()) updateFirstRunActions()
     updateFactsBar()
@@ -415,7 +404,7 @@ export {
   resetLiveMetrics,
   updateFactsBar,
   playHeading,
-  updateComputerCard,
+  refreshSafeStart,
   updateQuickGraphics,
   updateShaderDrawer,
 }

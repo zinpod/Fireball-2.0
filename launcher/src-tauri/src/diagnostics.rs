@@ -80,21 +80,28 @@ impl<'a> LogEvent<'a> {
             Category::Game
         };
         // Tracing sends informational messages to stderr as well.
+        let core = process::core_line(text);
         let level = if failed
             || first.eq_ignore_ascii_case("error")
             || first.eq_ignore_ascii_case("fatal")
             || text.contains("panicked at ")
             || text.starts_with("Reading process output:")
             || text.starts_with("LLVM ERROR:")
-            || text.starts_with("larp: unhandled exception ")
-            || text.starts_with("larp: host GPU failure:")
-            || text.starts_with("larp: windows commit limit reached")
-            || text.starts_with("larp: unimplemented import ")
+            || core.is_some_and(|text| {
+                [
+                    "unhandled exception ",
+                    "host GPU failure:",
+                    "windows commit limit reached",
+                    "unimplemented import ",
+                ]
+                .iter()
+                .any(|start| text.starts_with(start))
+            })
         {
             Level::Error
         } else if first.eq_ignore_ascii_case("warn")
             || first.eq_ignore_ascii_case("warning")
-            || text.starts_with("larp: first-chance exception ")
+            || core.is_some_and(|text| text.starts_with("first-chance exception "))
             || (line.source == "launcher"
                 && (text.starts_with("Skipped ") || text.contains(" is missing.")))
         {
@@ -292,7 +299,7 @@ fn write_report(
             files.push((name, log));
         }
     }
-    let runtime = process::runtime_dir(&config.paths.larp_exe).ok();
+    let runtime = process::runtime_dir(&config.paths.core_exe).ok();
     let crash = [Some(config.paths.data_dir.clone()), runtime]
         .into_iter()
         .flatten()
@@ -384,7 +391,7 @@ fn report(
     hw: &hardware::Hardware,
 ) -> String {
     let scrub = Redactor::new(&config.paths, base);
-    let exe = &config.paths.larp_exe;
+    let exe = &config.paths.core_exe;
     let root = process::runtime_dir(exe).ok();
     let build = root.as_ref().and_then(|_| updater::installed_build_id(exe));
     let launcher_build = env!("VODKA_BUILD_ID");

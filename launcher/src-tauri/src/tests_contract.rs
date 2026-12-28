@@ -75,7 +75,7 @@ fn empty_config_has_the_windows_wire_defaults() {
         "rememberWindowState": true,
         "theme": {"preset": "ember", "colors": {}},
         "paths": {
-            "gameDir": "", "larpExe": "", "dataDir": "", "cacheDir": "",
+            "gameDir": "", "coreExe": "", "larpExe": "", "dataDir": "", "cacheDir": "",
             "bindings": "", "shaderReplace": "", "modsDir": ""
         },
         "launch": {
@@ -140,7 +140,7 @@ fn initial_paths_distinguish_working_directory_portable_and_base() {
                 initial(),
                 Paths {
                     game_dir: game.clone(),
-                    larp_exe: install.join("fireball.exe"),
+                    core_exe: install.join("fireball.exe"),
                     bindings: game.join("bindings.ini"),
                     data_dir: game.join("data"),
                     cache_dir: install.join("cache"),
@@ -179,7 +179,7 @@ fn initial_environment_beats_discovery_but_saved_paths_win_on_reload() {
                 config.paths,
                 Paths {
                     game_dir: root.join("game"),
-                    larp_exe: root.join("game/bin/larp.exe"),
+                    core_exe: root.join("game/bin/larp.exe"),
                     data_dir: root.join("profile"),
                     cache_dir: root.join("warm cache"),
                     bindings: root.join("keys.ini"),
@@ -208,21 +208,21 @@ fn migration_prefers_legacy_sibling_and_persists_repairs() {
     fs::write(old.join("fireball.exe"), "").unwrap();
     fs::write(root.join("fireball.exe"), "").unwrap();
     let mut paths = Paths {
-        larp_exe: old.join("LARP.EXE"),
+        core_exe: old.join("LARP.EXE"),
         ..Paths::default()
     };
     assert!(config::migrate_core_exe(&mut paths, Some(root)));
-    assert_eq!(paths.larp_exe, old.join("fireball.exe"));
+    assert_eq!(paths.core_exe, old.join("fireball.exe"));
     assert!(!config::migrate_core_exe(&mut paths, Some(root)));
-    paths.larp_exe = old.join("missing.exe");
+    paths.core_exe = old.join("missing.exe");
     assert!(config::migrate_core_exe(&mut paths, Some(root)));
-    assert_eq!(paths.larp_exe, root.join("fireball.exe"));
+    assert_eq!(paths.core_exe, root.join("fireball.exe"));
 
     for (workers, clamped) in [(0, 0), (1, 5), (5, 5), (6, 6), (7, 7), (8, 8), (99, 8)] {
         fs::write(
             &file,
             json!({
-                "language": "unsupported", "paths": {"larpExe": old.join("larp.exe")},
+                "language": "unsupported", "paths": {"coreExe": old.join("larp.exe")},
                 "launch": {"subrenderWorkers": workers, "rt": "off", "gameLanguage": "unknown",
                            "dsPreferNative": true, "console": "series-x"}
             })
@@ -230,7 +230,7 @@ fn migration_prefers_legacy_sibling_and_persists_repairs() {
         )
         .unwrap();
         let loaded = Config::load(root).unwrap();
-        assert_eq!(loaded.paths.larp_exe, old.join("fireball.exe"));
+        assert_eq!(loaded.paths.core_exe, old.join("fireball.exe"));
         assert_eq!(loaded.language, "auto");
         assert_eq!(loaded.launch.game_language, "auto");
         assert_eq!(loaded.launch.rt, "hardware");
@@ -252,7 +252,7 @@ fn unknown_json_survives_a_clean_read_but_is_dropped_on_rewrite() {
     fs::write(&exe, "").unwrap();
     let mut input = json!({
         "future": {"value": 1}, "launch": {"future": 2},
-        "paths": {"larpExe": exe, "future": 3}, "theme": {"future": 4}
+        "paths": {"coreExe": exe, "future": 3}, "theme": {"future": 4}
     });
     let original = input.to_string();
     fs::write(&file, &original).unwrap();
@@ -299,7 +299,7 @@ fn path_picker_contract_validates_type_extension_and_writable_ancestors() {
     for (key, optional, valid, invalid) in [
         ("gameDir", false, root.to_owned(), root.join("missing")),
         (
-            "larpExe",
+            "coreExe",
             false,
             root.join("custom.EXE"),
             root.join(GAME_EXE),
@@ -344,7 +344,7 @@ fn path_picker_contract_validates_type_extension_and_writable_ancestors() {
         assert!(check_path(key.into(), "relative".into()).is_err(), "{key}");
         // Linux can only use the runtime verified beside this launcher.
         #[cfg(target_os = "linux")]
-        if key == "larpExe" {
+        if key == "coreExe" {
             assert!(check_path(key.into(), valid).is_err());
             assert!(check_path(key.into(), invalid).is_err());
             continue;
@@ -358,7 +358,7 @@ fn path_picker_contract_validates_type_extension_and_writable_ancestors() {
         "file.INI",
         "missing.exe",
     ] {
-        assert!(validate_path("larpExe", &root.join(name)).is_err());
+        assert!(validate_path("coreExe", &root.join(name)).is_err());
     }
     assert!(validate_path("unknown", root).is_err());
     assert!(!root.join("new").exists());

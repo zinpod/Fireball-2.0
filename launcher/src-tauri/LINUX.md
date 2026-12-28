@@ -2,8 +2,6 @@
 
 Windows and Linux ship a single Tauri desktop launcher. On Linux, the native `fireball-launcher` starts the Windows runtime through Proton or Wine. See the [Linux setup guide](../../linux/README.md) for dependencies and configuration.
 
-Integration baseline 919fd69. Reviewed [dim-ghub's #1820](https://github.com/skuza-oss/vodka/pull/1820) at ec85a6cb56581c7d5021e5c4dcccc56f24df0ed5.
-
 ## Linux regression checklist
 
 - Import only on acceptance. Preserve malformed and unknown original JSON. Fresh defaults are Series S, Full, frame generation off. Preserve both consoles, all modes and six inherited or pinned graphics choices, including exact fractional scale strings.

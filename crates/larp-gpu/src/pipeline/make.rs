@@ -103,7 +103,7 @@ fn parse_preload_no_depth_mode(val: Option<&str>, on_wine: bool) -> PreloadNoDep
         _ => {
             tracing::warn!(
                 value = raw,
-                "LARP_PRELOAD_NO_DEPTH: unrecognized value (expected auto, shadows, all, force, drawn, or off); using default"
+                "FIREBALL_PRELOAD_NO_DEPTH: unrecognized value (expected auto, shadows, all, force, drawn, or off); using default"
             );
             default
         }
@@ -530,8 +530,8 @@ impl Pending {
         }
         let build = || match &self.base {
             _ if self.shaders.iter().any(|shader| left_out_on_amd(&shader.hash)) => {
-                tracing::info!(pipeline = %self.key, "skipping AMD glass prepass (LARP_AMD_GLASS_PREPASS=1 forces compilation)");
-                crate::turnedoff::note("Breakable glass prepass", "AMD driver hang or crash", Some("LARP_AMD_GLASS_PREPASS=1"));
+                tracing::info!(pipeline = %self.key, "skipping AMD glass prepass (FIREBALL_AMD_GLASS_PREPASS=1 forces compilation)");
+                crate::turnedoff::note("Breakable glass prepass", "AMD driver hang or crash", Some("FIREBALL_AMD_GLASS_PREPASS=1"));
                 None
             }
             _ if records_left_out(&self.shaders).is_some() => {
@@ -1134,7 +1134,7 @@ fn quad_variant_waits() -> bool {
     *ON.get_or_init(|| {
         let on = std::env::var_os("LARP_QUAD_VARIANT_WAIT").is_some_and(|v| v == "1");
         if on {
-            tracing::info!("pipelines: draws wait for their quad mask variant being made (LARP_QUAD_VARIANT_WAIT)");
+            tracing::info!("pipelines: draws wait for their quad mask variant being made (FIREBALL_QUAD_VARIANT_WAIT)");
         }
         on
     })
@@ -1461,7 +1461,7 @@ fn tell_episode() {
 fn feeder() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
-        let spawned = std::thread::Builder::new().name("larp-watchdog-feed".into()).spawn(|| {
+        let spawned = std::thread::Builder::new().name("fireball-watchdog-feed".into()).spawn(|| {
             let mut fed = false;
             loop {
                 std::thread::sleep(Duration::from_millis(500));
@@ -2044,7 +2044,7 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions, baseline: ProgressC
     let listing = Listing::begin(&LISTING);
     set_worker_phase(&HOLD, true);
     let bulk_held = drawn::hold_for_the_first(lazy);
-    let spawned = std::thread::Builder::new().name("larp-pipelines-listed".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("fireball-pipelines-listed".into()).spawn(move || {
         let _listing = listing;
         let bulk_held = bulk_held;
         let began = Instant::now();
@@ -2595,7 +2595,7 @@ impl ProgressWindow {
 fn progress(baseline: ProgressCounts) {
     let banner = std::env::var("LARP_PIPELINE_BANNER").unwrap_or_default().trim().to_ascii_lowercase();
     let hide_banner = hide_pipeline_banner();
-    let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("fireball-pipelines-progress".into()).spawn(move || {
         // What was finished when the batch began, and since when the queue is empty.
         // Without what is tried again in the world: that prepares nothing the
         // player waits for.
@@ -3468,16 +3468,16 @@ fn records_left_out(shaders: &[Arc<Shader>]) -> Option<(&'static str, &'static s
     });
     if !decal && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(DECAL_CUT)) {
         return Some((
-            "mesh records host: the projected decal cut (its page fault on RDNA 1; LARP_DECAL_CUT=1 keeps it)",
+            "mesh records host: the projected decal cut (its page fault on RDNA 1; FIREBALL_DECAL_CUT=1 keeps it)",
             "Projected decals cut to meshes (some decals not drawn)",
-            "LARP_DECAL_CUT=1",
+            "FIREBALL_DECAL_CUT=1",
         ));
     }
     if !mirror && shaders.iter().any(|s| s.stage == "mesh" && s.hash.eq_ignore_ascii_case(MIRROR_PREPASS)) {
         return Some((
-            "mesh records host: a mirror's stencil prepass (its page fault on RDNA 1; LARP_MIRROR_PREPASS=1 keeps it)",
+            "mesh records host: a mirror's stencil prepass (its page fault on RDNA 1; FIREBALL_MIRROR_PREPASS=1 keeps it)",
             "Mirror stencil prepass",
-            "LARP_MIRROR_PREPASS=1",
+            "FIREBALL_MIRROR_PREPASS=1",
         ));
     }
     None
@@ -4116,7 +4116,7 @@ fn spawn_worker(
 ) -> Option<std::thread::JoinHandle<()>> {
     WORKERS.fetch_add(1, Ordering::Relaxed);
     let spawned = super::worker_builder()
-        .name(format!("larp-pipelines-{i}"))
+        .name(format!("fireball-pipelines-{i}"))
         .spawn(move || {
             crate::host::disable_thread_power_throttling();
             // Its blobs wait for room in the writers' queue; a

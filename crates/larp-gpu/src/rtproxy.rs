@@ -294,7 +294,7 @@ fn march() -> [f32; 3] {
             env_f32("LARP_SOFT_RT_VOXEL_STEP", 0.25).max(0.05),
             env_f32("LARP_SOFT_RT_VOXEL_MOST", 24.0).min(64.0),
         ];
-        tracing::info!(start = m[0], step = m[1], most = m[2], "ray tracing proxies (phase 2b): the shadow programs' walks march the voxel grid (LARP_SOFT_RT_VOXELS)");
+        tracing::info!(start = m[0], step = m[1], most = m[2], "ray tracing proxies (phase 2b): the shadow programs' walks march the voxel grid (FIREBALL_SOFT_RT_VOXELS)");
         m
     })
 }

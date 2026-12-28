@@ -283,17 +283,17 @@ fn rt_band() -> Option<Band> {
     *SET.get_or_init(|| {
         let text = std::env::var("LARP_AMBIENT_RT").ok()?;
         let Some(band) = parse_band(&text) else {
-            tracing::warn!(set = %text, "LARP_AMBIENT_RT is not <least>,<most>: no band");
+            tracing::warn!(set = %text, "FIREBALL_AMBIENT_RT is not <least>,<most>: no band");
             return None;
         };
         if !matches!(set(), Set::Estimate(_)) {
-            tracing::warn!("LARP_AMBIENT_RT needs LARP_AMBIENT=<share> (the estimate): no band");
+            tracing::warn!("FIREBALL_AMBIENT_RT needs FIREBALL_AMBIENT=<share> (the estimate): no band");
             return None;
         }
         if text.split(',').count() > 2 {
-            tracing::warn!(set = %text, "LARP_AMBIENT_RT: only <least>,<most> are taken");
+            tracing::warn!(set = %text, "FIREBALL_AMBIENT_RT: only <least>,<most> are taken");
         }
-        tracing::info!(least = band.least, most = band.most, "the stand-in keeps the traced indirect light in a band (LARP_AMBIENT_RT)");
+        tracing::info!(least = band.least, most = band.most, "the stand-in keeps the traced indirect light in a band (FIREBALL_AMBIENT_RT)");
         Some(band)
     })
 }
@@ -336,7 +336,7 @@ fn stabilizer() -> Stabilizer {
         if mode != Stabilizer::Off {
             tracing::info!(?mode, least = STABILIZER_BAND.least, most = STABILIZER_BAND.most,
                 "indoor lighting stabiliser: the traced indirect light is kept in a band of the frame's estimate \
-                 (LARP_INDOOR_STABILIZE)");
+                 (FIREBALL_INDOOR_STABILIZE)");
         }
         mode
     })
@@ -432,7 +432,18 @@ struct Tune {
     slack: f32,
     /// `LARP_AMBIENT_SAMPLE`: `quarter` (0), `rotating` (1) or `full` (2), the texels read.
     sample: u32,
+    /// `LARP_AMBIENT_SPOT`, 0 to 31 in eighths (unset: 2; 0: off): under a roof, how many times the
+    /// place's level a cell sends out at once; what a brighter one has over it lights all of the place
+    /// alike, and comes and goes in time ([`SPOT`]).
+    spot: f32,
 }
+
+/// Fireball: [`Tune::spot`] when unset. A lit window that came out from behind the player's head at the
+/// moment a lamp left the picture gave the wall round it three times its red within 0.3 s, and lost it again at
+/// the picture's edge: the place's whole light had stayed the same, so the level held nothing back (a
+/// GTX 1660's red flash; in the shader's arithmetic replayed on such a room a ninth of it is left with 2, a
+/// quarter with 4).
+const SPOT: f32 = 2.0;
 
 impl Tune {
     fn read(get: impl Fn(&str) -> Option<String>) -> Self {
@@ -450,6 +461,7 @@ impl Tune {
                 Some("rotating") => 1,
                 _ => 2,
             },
+            spot: number("LARP_AMBIENT_SPOT", SPOT, 0.0, 31.0),
         }
     }
 }
@@ -606,10 +618,12 @@ fn estimator_words(kind: Estimator, tune: Tune, dt: f32, turn: u32) -> [u32; 8] 
     let dt = dt.clamp(0.0, 0.25);
     // Opposite corners first, so that two frames see most of a place of two by two.
     let turn = [0, 3, 1, 2][turn as usize % 4] << 4;
+    // Bits 8 to 15: `spot` in eighths.
+    let spot = ((tune.spot * 8.0).round() as u32).min(255) << 8;
     let (hold, rim, mode, fresh) = match kind {
         Estimator::Legacy => (DEFAULT_HOLD, 0.0, 0, 1.0),
         Estimator::Darner => (0.5, 0.0, 2, 0.5),
-        Estimator::Stabilized | Estimator::Off => (tune.hold, tune.rim, tune.sample | 4, step_of(dt, 0.1)),
+        Estimator::Stabilized | Estimator::Off => (tune.hold, tune.rim, tune.sample | 4 | spot, step_of(dt, 0.1)),
     };
     let (rise, sink) = (step_of(dt, tune.rise), step_of(dt, tune.sink));
     let word = f32::to_bits;
@@ -769,7 +783,7 @@ fn once() -> OnceMode {
             if larp_shader::soft_rt_miss() { DEFAULT_ONCE.to_owned() } else { String::new() }
         }));
         if let OnceMode::Subtract(reflectance) = mode {
-            tracing::info!(reflectance, "the stand-in subtracts its own added bounce (LARP_AMBIENT_ONCE=subtract)");
+            tracing::info!(reflectance, "the stand-in subtracts its own added bounce (FIREBALL_AMBIENT_ONCE=subtract)");
         }
         mode
     })
@@ -1088,7 +1102,7 @@ cbuffer Set : register(b0) {
     // AURA: the estimator's ([`estimator_words`]): the slow mean's share of a point's light, how far
     // in from the picture's edge its light counts for less (of its size, 0 nowhere), what `keep`
     // and `mean` do (bits 0-1 the texels read of each place: 0 its middle, 1 one in turn, 2 all,
-    // bit 2 steady, bit 3 begin afresh, bits 4-5 the turn), and the steps of this frame: of a
+    // bit 2 steady, bit 3 begin afresh, bits 4-5 the turn, bits 8-15 `Tune::spot` in eighths), and the steps of this frame: of a
     // cell, of the place's light up and down and of its colour, and how far off it may be
     float hold_by; float rim; uint mode; float fresh;
     float rise; float sink_by; float tint; float slack;
@@ -1146,13 +1160,16 @@ ByteAddressBuffer exposed : register(t1);
 #define FINAL (OUTDOORS + 11)
 // Two a cell for `gather`: where it is and its whole weight, then its light with the brightest held
 // (`ready`).
-#define READY (OUTDOORS + 12)
+#define READY (OUTDOORS + 13)
+// Fireball: what the brightest cells of a room have over `spot_cap`, over the picture, as it has come and
+// gone in time (`mean`); in `a` whether there is one.
+#define SPOTS (OUTDOORS + 12)
 RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
 RWStructuredBuffer<float4> points : register(u2);
 #define POINTS_READY (PX * PY * 3)
 static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
-// AURA (`LARP_AMBIENT_EDGE`, [`edge`]): of the four points a texel takes its light between,
+// AURA (`FIREBALL_AMBIENT_EDGE`, [`edge`]): of the four points a texel takes its light between,
 // those farther than 1 / (2 EDGE) of its depth from its plane count for nothing (0: as Darner
 // had it). At a window's edge the dithered pick took the outdoors' point behind the glass for
 // some texels and not their neighbours: white grains along every pane by day.
@@ -1216,7 +1233,7 @@ void keep(uint3 at : SV_DispatchThreadID) {
             float3 c = radiance[uint2(i, j)];
             if (bad(c)) { c = 0; spoilt = true; }
             c = max(c, 0.0);
-            // Subtractive feedback removal (`LARP_AMBIENT_ONCE=subtract`): take
+            // Subtractive feedback removal (`FIREBALL_AMBIENT_ONCE=subtract`): take
             // off the stand-in's own added indirect light scaled by fixed `-once`
             // before clamping bright samples (exact at albedo == -once; darker
             // surfaces lose some direct light/emission, paler ones keep partial
@@ -1251,6 +1268,7 @@ groupshared uint bins_far[BINS];
 groupshared float4 lane_sky[LANES];
 groupshared float4 lane_own[LANES];
 groupshared float3 lane_held[LANES];
+groupshared float3 lane_spot[LANES];
 uint bin_of(float l) { return uint(clamp((log2(max(l, 1e-9)) + 11.0) * 4.0, 0.0, BINS - 1.0)); }
 float level_of(uint bin) { return exp2((float(bin) + 0.5) / 4.0 - 11.0); }
 // So that black has a logarithm. Under a twentieth of a dim room's mean.
@@ -1261,10 +1279,22 @@ void mean(uint thread : SV_GroupIndex) {
     if (thread < BINS) { bins[thread] = 0; bins_far[thread] = 0; }
     GroupMemoryBarrierWithGroupSync();
     float4 mine = 0, mine_far = 0, mine_sky = 0, mine_own = 0;
+    // Fireball: under a roof, the most a cell sends out at once, by the place's level of the frame before
+    // (steady, so it does not jump with the picture); no bound towards the street.
+    float4 level_was = cells[CELLS];
+    bool spots = steady && (mode >> 8) != 0u && (chroma_scrub & 2u) != 0 && (mode & 8u) == 0
+        && level_was.a > 0.0 && !bad(level_was.rgb);
+    float spot_cap = 1e30;
+    if (spots) {
+        spot_cap = max(float((mode >> 8) & 255u) / 8.0 * dot(level_was.rgb, LUMA), ROOM_LEAST)
+            / max(1.0 - smoothstep(0.0, 0.25, open_sky), 1e-3);
+    }
+    float3 mine_spot = 0;
     for (uint i = thread; i < CELLS; i += LANES) {
         float4 c = cells[i];
         float weight = steady ? c.a : 1.0;
         mine += float4(c.rgb * weight, weight);
+        if (spots) mine_spot += c.rgb * weight * (1.0 - min(1.0, spot_cap / max(dot(c.rgb, LUMA), 1e-9)));
         uint bin = bin_of(dot(c.rgb, LUMA));
         InterlockedAdd(bins[bin], uint(weight * 256.0 + 0.5));
         float away = cells[CELLS + 1 + i].z;
@@ -1282,6 +1312,7 @@ void mean(uint thread : SV_GroupIndex) {
     lane_far[thread] = mine_far;
     lane_sky[thread] = mine_sky;
     lane_own[thread] = mine_own;
+    lane_spot[thread] = mine_spot;
     GroupMemoryBarrierWithGroupSync();
     // AURA: the far cells again, none brighter than what `top` of them are under, or than eight times
     // their middle: a front lit up at a crossing is a few of them and a hundred times the road.
@@ -1302,13 +1333,14 @@ void mean(uint thread : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (thread != 0) return;
     float4 sum = 0, distant = 0, sky = 0, own = 0;
-    float3 trimmed = 0;
+    float3 trimmed = 0, spot = 0;
     for (uint k = 0; k < LANES; k++) {
         sum += lane[k];
         distant += lane_far[k];
         sky += lane_sky[k];
         own += lane_own[k];
         trimmed += lane_held[k];
+        spot += lane_spot[k];
     }
     float3 now = sum.rgb / max(sum.w, 1e-6);
     float4 was = cells[CELLS];
@@ -1362,6 +1394,19 @@ void mean(uint thread : SV_GroupIndex) {
         float sink = has < old ? ((chroma_scrub & 2u) != 0 ? 0.16 : 0.12) : 1.0;
         was.rgb = had ? lerp(was.rgb, now, follow * sink) : now;
     }
+    // Fireball: a small bright thing (a lit window, a lamp) that comes into the picture or leaves it does not
+    // light what is next to it at once. Its light over `spot_cap` is not lost: all of the place gets it, from
+    // no direction, up over `rise` and down over `sink_by`. Not on top of what left the picture (above),
+    // which has it in it.
+    float4 kept = cells[SPOTS];
+    if (spots) {
+        spot /= max(sum.w, 1e-6);
+        if (kept.a > 0.0 && !bad(kept.rgb)) kept.rgb = lerp(kept.rgb, spot, dot(spot, LUMA) > dot(kept.rgb, LUMA) ? rise : sink_by);
+        else kept.rgb = spot;
+        held.a = min(held.a, spot_cap);
+        if (dot(kept.rgb, LUMA) > dot(held.rgb, LUMA)) held.rgb = kept.rgb;
+    }
+    cells[SPOTS] = spots ? float4(kept.rgb, 1.0) : 0.0;
     cells[CELLS] = float4(was.rgb, 1.0);
     cells[HELD] = held;
     cells[STATS] = float4(has, dot(was.rgb, LUMA), clipped, cells[STATS].w + cells[SPOILT].x);
@@ -1922,7 +1967,7 @@ void raise(uint3 at : SV_DispatchThreadID) {
     // 0.4x blue, sunsets keep blue low, so neither is touched.
     if (was.b > 2.5 * was.g && was.b > was.r && was.b > 0.02) was = 0.0;
     if ((chroma_scrub & 1u) != 0) {
-        // Opt-in chromatic probe-garbage scrub (`LARP_AMBIENT_CHROMA_SCRUB=1`):
+        // Opt-in chromatic probe-garbage scrub (`FIREBALL_AMBIENT_CHROMA_SCRUB=1`):
         // acid-green (> 2.5x max(r, b)) and electric-cyan (r < 0.35 * min(g, b))
         // spikes left by unbuilt/stale screen probes on thin foliage edges.
         // Daylight, blue sky, coastal/deep water tones, warm sunset/lamp light,
@@ -1980,7 +2025,8 @@ const AXES_AT: usize = 38;
 /// Bytes of the cells' buffer and of the points'.
 const CELLS: u64 = 64 * 36;
 // The last eight: `HELD`, `STATS`, `SPOILT`, `STREET`, `SKY`, `WATCH`, `OWN` and `RULE` in the shaders.
-const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + 1 + KEPT + 2 * CELLS) * 16;
+// (And one for `SPOTS`.)
+const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + 1 + KEPT + 1 + 2 * CELLS) * 16;
 const KEPT: u64 = 11;
 // Includes the readiness element at POINTS_READY in the shaders.
 const POINT_BYTES: u64 = (160 * 90 * 3 + 1) * 16;
@@ -2311,7 +2357,7 @@ pub(crate) fn neutral_after(list: &HostList, role: Role, desc: &D3D12_RESOURCE_D
         uav_barrier(l);
     }
     static SAID: std::sync::Once = std::sync::Once::new();
-    SAID.call_once(|| tracing::info!(level, "neutral probe replacement recorded (LARP_PROBE_NEUTRAL)"));
+    SAID.call_once(|| tracing::info!(level, "neutral probe replacement recorded (FIREBALL_PROBE_NEUTRAL)"));
     true
 }
 
@@ -2500,10 +2546,10 @@ pub(crate) fn note_miss(note: MissNote) {
         .collect();
     let Specular { share, sky } = specular().unwrap_or(Specular { share: 0.0, sky: 0.0 });
     tracing::info!(
-        "a stand-in for reflections (LARP_AMBIENT_SPECULAR={share},{sky}) in the last {:.0} s: \
+        "a stand-in for reflections (FIREBALL_AMBIENT_SPECULAR={share},{sky}) in the last {:.0} s: \
          {} frames, {} directional passes recorded after the miss program (surfaces: {}); {} of water or the alpha layer \
          and {} without usable views left as the title had them; {} depth-free passes recorded \
-         (LARP_AMBIENT_SPECULAR_BOUND=1: now {})",
+         (FIREBALL_AMBIENT_SPECULAR_BOUND=1: now {})",
         now.duration_since(since).as_secs_f32(),
         s.frames.swap(0, Relaxed),
         s.ran.swap(0, Relaxed),
@@ -2544,7 +2590,7 @@ pub(crate) fn without_depth(list: &HostList, views: &Views) -> bool {
             size = ?views.size,
             share,
             sky,
-            "a stand-in for reflections without the scene's depth (LARP_AMBIENT_SPECULAR_BOUND=1)"
+            "a stand-in for reflections without the scene's depth (FIREBALL_AMBIENT_SPECULAR_BOUND=1)"
         );
     });
     list.keep(&pass.cells);
@@ -3917,7 +3963,7 @@ mod on_a_card {
         (map, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0])
     }
 
-    const TUNE: Tune = Tune { hold: 0.35, rim: 0.15, rise: 1.2, sink: 2.5, slack: 0.25, sample: 2 };
+    const TUNE: Tune = Tune { hold: 0.35, rim: 0.15, rise: 1.2, sink: 2.5, slack: 0.25, sample: 2, spot: SPOT };
     /// The whole course of a visit, for each estimator and for other numbers.
     #[test]
     #[ignore]
@@ -4286,6 +4332,42 @@ mod on_a_card {
         assert!((new[4] / new[0] - 1.0).abs() < 0.2, "{new:?}");
     }
 
+    /// The red flash of a GTX 1660: a lamp leaves the picture at the right as a lit window comes out at the
+    /// left. What the window lights did so at once; now it takes its time, and what the place comes to rest
+    /// at is not darker.
+    #[test]
+    fn a_window_seen_as_a_lamp_leaves_does_not_light_the_wall_at_once() {
+        let Some(mut rig) = Rig::new() else { return };
+        rig.outdoors = Some(0.0);
+        let room = |window: bool| {
+            move |x: usize, y: usize| match (x, y) {
+                (120..=170, 150..=180) if window => [12.0, 7.0, 2.0],
+                (520..=550, 200..=240) if !window => [20.0, 4.0, 10.0],
+                _ => [0.03, 0.06, 0.2],
+            }
+        };
+        let mut course = |spot: f32| {
+            let tune = Tune { spot, ..TUNE };
+            rig.show(room(false));
+            rig.frame(Estimator::Stabilized, tune, 2.0);
+            let mut out = Vec::new();
+            for (window, frames) in [(false, 270), (true, 9), (true, 400)] {
+                rig.show(room(window));
+                for _ in 0..frames {
+                    rig.frame(Estimator::Stabilized, tune, 1.0 / 27.0);
+                }
+                out.push(rig.at_left(Estimator::Stabilized, tune));
+            }
+            out
+        };
+        let (old, new) = (course(0.0), course(SPOT));
+        println!("without {old:?}, with {new:?}");
+        assert!(old[1] > 1.6 * old[0], "the rig does not show the bug: {old:?}");
+        assert!(new[1] < 1.15 * new[0], "{new:?}");
+        assert!((0.8..1.4).contains(&(new[0] / old[0])), "{new:?} {old:?}");
+        assert!(new[2] > new[0], "{new:?}");
+    }
+
     #[test]
     fn the_same_after_the_same_time_at_any_rate() {
         let Some(mut rig) = Rig::new() else { return };
@@ -4539,13 +4621,17 @@ mod tests {
     #[test]
     fn the_estimators_settings() {
         let none = Tune::read(|_| None);
-        assert_eq!((none.rise, none.sink, none.sample), (1.2, 2.5, 2));
+        assert_eq!((none.rise, none.sink, none.sample, none.spot), (1.2, 2.5, 2, SPOT));
         let odd = Tune::read(|name| Some(if name.ends_with("SAMPLE") { "rotating" } else { "nan" }.into()));
         assert_eq!(odd, Tune { sample: 1, ..none });
         assert_eq!(Tune::read(|_| Some("-5".into())).rise, 0.05);
         // v10's: nothing of the new in it.
         let old = estimator_words(Estimator::Legacy, none, 0.05, 0);
         assert_eq!((old[0], old[1], old[2], old[3]), (0.35f32.to_bits(), 0, 0, 1.0f32.to_bits()));
+        // The bound of a room's bright spots, in eighths, beside the other bits and not in their way.
+        let mode = |spot: f32| estimator_words(Estimator::Stabilized, Tune { spot, ..none }, 0.05, 0)[2];
+        assert_eq!((mode(0.0) >> 8, mode(2.0) >> 8, mode(31.0) >> 8), (0, 16, 248));
+        assert_eq!(mode(31.0) & 255, mode(0.0));
         // Afresh after a second without a frame.
         assert_eq!(estimator_words(Estimator::Stabilized, none, 2.0, 0)[2] & 8, 8);
         // Sixteen frames of a sixteenth come as far as one second at any other rate.
@@ -4747,6 +4833,7 @@ mod tests {
             assert!(SOURCE.contains(&format!("#define {name} (OUTDOORS + {})", n + 1)), "{name}");
         }
         assert_eq!(KEPT, 11);
+        assert!(SOURCE.contains("#define SPOTS (OUTDOORS + 12)") && SOURCE.contains("#define READY (OUTDOORS + 13)"));
         assert!(SOURCE.contains(&format!("#define ROOM_LEAST {ROOM_LEAST:?}")));
     }
 
@@ -4830,7 +4917,7 @@ mod tests {
     /// -- --ignored --nocapture local_cache`: a line per shader with the role the labels give it
     /// (the alpha one asked for), to compare with what the texts themselves gave.
     #[test]
-    #[ignore = "reads a local shader cache of the title (LARP_KNOWN_SHADERS)"]
+    #[ignore = "reads a local shader cache of the title (FIREBALL_KNOWN_SHADERS)"]
     fn the_local_cache_by_label_in_ambient() {
         crate::program_text::each_known(|hash, c| println!("ambient {hash} {:?}", role_in(c, &ROLES, true)));
     }

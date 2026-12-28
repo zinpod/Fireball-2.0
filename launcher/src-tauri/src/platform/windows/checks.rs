@@ -548,7 +548,7 @@ pub(crate) fn check_controllers(procs: &[String]) -> Check {
             "remappers",
             title,
             Status::Ok,
-            "None running. If buttons still feel swapped, turn off Steam Input for VODKA (when added to Steam) and the controller's own remap app (e.g. SCUF).",
+            "None running. If buttons still feel swapped, turn off Steam Input for Fireball (when added to Steam) and the controller's own remap app (e.g. SCUF).",
         )
     } else {
         Check::new(
@@ -556,7 +556,7 @@ pub(crate) fn check_controllers(procs: &[String]) -> Check {
             title,
             Status::Warn,
             format!(
-                "{} running: it can swap triggers and bumpers or send each button twice. Close it while playing (VODKA reads Xbox, PlayStation and most pads directly).",
+                "{} running: it can swap triggers and bumpers or send each button twice. Close it while playing (Fireball reads Xbox, PlayStation and most pads directly).",
                 found.join(", ")
             ),
         )
@@ -629,7 +629,7 @@ pub(crate) fn run_checks(config: &Config, root: &Path, console: &str, texture: &
     checks.extend(check_driver(&facts));
     checks.extend(check_preset(&facts, console, texture));
     checks.push(check_pagefile(&facts));
-    if let Ok(exe) = setup_runner(&config.paths.larp_exe) {
+    if let Ok(exe) = setup_runner(&config.paths.core_exe) {
         if let Some(reason) = crate::cpu::incompatibility(exe) {
             checks.push(cpu_check(reason));
         } else {
@@ -679,7 +679,7 @@ fn pagefile_fix_script(sys_drive: &str) -> String {
 /// Applies the system fix of check `id` (the preset is the frontend's).
 pub(crate) fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
     let _installation = crate::instance::lock_setup(id, root, config)?;
-    match setup_fix(id, &config.paths.larp_exe)? {
+    match setup_fix(id, &config.paths.core_exe)? {
         SetupFix::Pagefile => {
             let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
             elevated_powershell(&pagefile_fix_script(&sys_drive))?;

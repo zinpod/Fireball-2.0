@@ -6,17 +6,18 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use crate::folders;
 use crate::policy::ensure_outside_repo;
 
 #[derive(Debug, Default, Clone)]
 pub struct Config {
-    /// The user's dump of the title (`LARP_GAME_DIR`).
+    /// The user's dump of the title (`FIREBALL_GAME_DIR`).
     pub game_dir: Option<PathBuf>,
-    /// Root for all derived data (`LARP_CACHE_DIR`). Always outside the
+    /// Root for all derived data (`FIREBALL_CACHE_DIR`). Always outside the
     /// repository.
     pub cache_dir: PathBuf,
     /// What titles write and must keep, persistent local storage
-    /// (`LARP_DATA_DIR`). Never inside the cache, which may be deleted at
+    /// (`FIREBALL_DATA_DIR`). Never inside the cache, which may be deleted at
     /// any time.
     pub data_dir: PathBuf,
 }
@@ -48,30 +49,49 @@ fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// The folder of the user's files in `%LOCALAPPDATA%`. Not plain `Fireball`: that is where the
+/// installer puts the program, and a `data` folder beside the program means a portable install.
+pub const FOLDER: &str = "Fireball Data";
+/// Its name up to 0.9.6. Other programs of the same family use that folder too, so nothing is
+/// taken out of it.
+pub const OLDER_FOLDER: &str = "larp";
+
 /// `<name>` beside the running executable when that folder already exists
 /// (a portable install keeps `data` and `cache` there), else
-/// `%LOCALAPPDATA%/larp/<name>` (elsewhere the XDG or home cache).
+/// `%LOCALAPPDATA%/Fireball Data/<name>` (elsewhere the XDG or home cache).
+/// Saves still only in the older folder are used from there. The cache starts anew.
 fn default_dir(name: &str) -> Result<PathBuf> {
-    let exe = std::env::current_exe().ok();
-    if let Some(dir) = exe
-        .as_deref()
-        .and_then(Path::parent)
-        .and_then(|dir| portable_dir(dir, name))
-    {
+    if let Some(dir) = beside_exe(name) {
         return Ok(dir);
     }
-    default_dir_from(name, |key| std::env::var_os(key))
+    let base = user_dir(|key| std::env::var_os(key))?;
+    let new = base.join(FOLDER).join(name);
+    Ok(if name == "data" { folders::pick(&base.join(OLDER_FOLDER).join(name), &new) } else { new })
 }
 
-fn default_dir_from(name: &str, var: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
+fn beside_exe(name: &str) -> Option<PathBuf> {
+    portable_dir(std::env::current_exe().ok()?.parent()?, name)
+}
+
+/// Copies saves and settings from the older default folder, once, when the default folder is
+/// the one in use. The error is for the user: the older folder is then still in use.
+pub fn move_older_data() -> Result<(), String> {
+    let chosen = std::env::var_os("LARP_DATA_DIR").is_some_and(|dir| !dir.is_empty());
+    if chosen || beside_exe("data").is_some() {
+        return Ok(());
+    }
+    let Ok(base) = user_dir(|key| std::env::var_os(key)) else { return Ok(()) };
+    folders::copy(&base.join(OLDER_FOLDER).join("data"), &base.join(FOLDER).join("data"))
+}
+
+fn user_dir(var: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
     // An empty base would put user data in the current working directory.
     let var = |key| var(key).filter(|value| !value.is_empty());
-    let base = var("LOCALAPPDATA")
+    var("LOCALAPPDATA")
         .or_else(|| var("XDG_CACHE_HOME"))
         .map(PathBuf::from)
         .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .context("cannot determine a user directory; set LARP_CACHE_DIR and LARP_DATA_DIR")?;
-    Ok(base.join("larp").join(name))
+        .context("cannot determine a user directory; set FIREBALL_CACHE_DIR and FIREBALL_DATA_DIR")
 }
 
 /// `<dir>/<name>` when it is an existing folder outside the source tree.
@@ -93,7 +113,7 @@ mod tests {
                 .find(|(name, _)| *name == k)
                 .map(|(_, v)| OsString::from(v))
         };
-        default_dir_from("cache", var).ok()
+        user_dir(var).ok()
     }
 
     #[test]
@@ -105,18 +125,16 @@ mod tests {
         ];
         assert_eq!(
             dir(&all).unwrap(),
-            Path::new("/local").join("larp").join("cache")
+            Path::new("/local")
         );
         assert_eq!(
             dir(&all[..2]).unwrap(),
-            Path::new("/xdg").join("larp").join("cache")
+            Path::new("/xdg")
         );
         assert_eq!(
             dir(&all[..1]).unwrap(),
             Path::new("/home/u")
                 .join(".cache")
-                .join("larp")
-                .join("cache")
         );
         assert_eq!(dir(&[]), None);
     }
@@ -134,8 +152,6 @@ mod tests {
             .unwrap(),
             Path::new("/home/u")
                 .join(".cache")
-                .join("larp")
-                .join("cache")
         );
         assert_eq!(dir(&[("XDG_CACHE_HOME", "")]), None);
         assert_eq!(dir(&[("HOME", "")]), None);

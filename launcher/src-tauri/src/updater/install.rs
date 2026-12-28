@@ -75,7 +75,7 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
     );
     ensure!(
         !installed_vodka_exe || launcher_bytes.is_some(),
-        "Downloaded VODKA release is missing fireball-launcher.exe"
+        "Downloaded Fireball release is missing fireball-launcher.exe"
     );
 
     // Replace fireball.exe first so if an external game process holds a lock we abort cleanly
@@ -90,7 +90,7 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
     if let Some(tag) = rollback {
         ensure!(
             installed_vodka_exe && !paths.contains("larp.exe"),
-            "This release predates paired VODKA builds"
+            "This release predates paired Fireball builds"
         );
         let launcher = launcher_bytes
             .as_deref()
@@ -165,7 +165,7 @@ impl Change<'_> {
         // overwritten or removed. Only discard bytes this update installed.
         let parent = self.dest.parent().context("Missing update directory")?;
         let holding = tempfile::Builder::new()
-            .prefix(".vodka-undo-")
+            .prefix(".fireball-undo-")
             .tempdir_in(parent)?;
         let path = holding.path().join("installed");
         move_to_vacant(&self.dest, &path)?;
@@ -250,7 +250,7 @@ fn retain_launcher(original: &Path, backups: &Path) -> Result<PathBuf> {
     } else {
         Some(
             tempfile::Builder::new()
-                .prefix(".vodka-restore-")
+                .prefix(".fireball-restore-")
                 .tempdir_in(parent)?,
         )
     };
@@ -297,7 +297,7 @@ impl<'a> Journal<'a> {
             let path = append_suffix(dest, ".old");
             ensure!(
                 metadata(&path)?.is_none(),
-                "A launcher backup already exists at {}. Close all VODKA windows, wait for the old launcher to exit, then reopen VODKA and retry.",
+                "A launcher backup already exists at {}. Close all Fireball windows, wait for the old launcher to exit, then reopen Fireball and retry.",
                 path.display()
             );
             path
@@ -418,9 +418,9 @@ pub(super) fn rollback_root(base: &Path, current: &Path, selected: &Path) -> Res
     ensure!(
         core.file_name()
             .is_some_and(|n| n.eq_ignore_ascii_case("fireball.exe")),
-        "Select the VODKA executable (fireball.exe)"
+        "Select the Fireball executable (fireball.exe)"
     );
-    crate::config::validate_path("larpExe", &core)?;
+    crate::config::validate_path("coreExe", &core)?;
     let file = base.join("launcher-config.json");
     let saved = if file.try_exists()? {
         let bytes = fs::read(&file)?;
@@ -428,11 +428,11 @@ pub(super) fn rollback_root(base: &Path, current: &Path, selected: &Path) -> Res
         // to first-run paths, potentially selecting the wrong game saves.
         ensure!(
             !bytes.starts_with(b"\xef\xbb\xbf"),
-            "Older launchers cannot read this configuration. Change and save a launcher setting, reopen VODKA, then retry the rollback."
+            "Older launchers cannot read this configuration. Change and save a launcher setting, reopen Fireball, then retry the rollback."
         );
         let cfg: Config = serde_json::from_slice(&bytes)
             .with_context(|| format!("Reading {}", file.display()))?;
-        cfg.paths.larp_exe
+        cfg.paths.core_exe
     } else {
         PathBuf::new()
     };
@@ -445,9 +445,9 @@ pub(super) fn rollback_root(base: &Path, current: &Path, selected: &Path) -> Res
     };
     ensure!(
         expected.is_absolute() && expected.canonicalize().ok() == Some(core.canonicalize()?),
-        "The VODKA path changed. Reopen the launcher before rolling back."
+        "The Fireball path changed. Reopen the launcher before rolling back."
     );
-    Ok(core.parent().context("Missing VODKA directory")?.to_owned())
+    Ok(core.parent().context("Missing Fireball directory")?.to_owned())
 }
 
 pub(super) fn apply(
@@ -458,7 +458,7 @@ pub(super) fn apply(
 ) -> Result<(Option<Vec<u8>>, bool)> {
     let mut journal = Journal {
         backups: tempfile::Builder::new()
-            .prefix(".vodka-restore-")
+            .prefix(".fireball-restore-")
             .tempdir_in(root)?,
         changed: Vec::new(),
         created: Vec::new(),
@@ -542,13 +542,13 @@ mod tests {
         serde_json::to_writer(
             &mut before,
             &serde_json::json!({
-                "paths":{"larpExe": chosen}, "futureSetting": true
+                "paths":{"coreExe": chosen}, "futureSetting": true
             }),
         )
         .unwrap();
         fs::write(&file, &before).unwrap();
         let err = rollback_root(base, &current, &chosen).unwrap_err();
-        assert!(err.to_string().contains("reopen VODKA"));
+        assert!(err.to_string().contains("reopen Fireball"));
         assert_eq!(fs::read(&file).unwrap(), before);
         let before = &before[3..];
         fs::write(&file, before).unwrap();
@@ -562,7 +562,7 @@ mod tests {
         // A second validation runs after download. A deleted config or an
         // empty selection cannot authorize writes beside the previous path.
         fs::remove_file(&file).unwrap();
-        for blank in [None, Some(r#"{"paths":{"larpExe":""}}"#), Some("{}")] {
+        for blank in [None, Some(r#"{"paths":{"coreExe":""}}"#), Some("{}")] {
             if let Some(json) = blank {
                 fs::write(&file, json).unwrap();
             }
@@ -697,7 +697,7 @@ mod tests {
                 entry
                     .file_name()
                     .to_string_lossy()
-                    .starts_with(".vodka-restore-")
+                    .starts_with(".fireball-restore-")
             })
             .unwrap();
         assert!(
@@ -819,7 +819,7 @@ mod tests {
             assert_eq!(old.exists(), blocked);
             if blocked {
                 assert_eq!(fs::read(&old).unwrap(), b"previous");
-                assert!(error.unwrap_err().to_string().contains("reopen VODKA"));
+                assert!(error.unwrap_err().to_string().contains("reopen Fireball"));
             }
             for name in original {
                 assert_eq!(fs::read(root.join(name)).unwrap(), name.as_bytes());

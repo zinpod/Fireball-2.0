@@ -187,7 +187,7 @@ impl Queue {
         let written = Arc::new(AtomicU64::new(0));
         let completed = written.clone();
         let worker = thread::Builder::new()
-            .name("larp-log".into())
+            .name("fireball-log".into())
             .spawn(move || {
                 drain(rx, &count, &completed, stderr, file.as_deref());
             })?;

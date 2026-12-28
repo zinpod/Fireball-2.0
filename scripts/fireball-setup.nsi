@@ -1,4 +1,4 @@
-; Fireball (fork of VODKA) per-user Windows installer (NSIS 3.x / MUI2)
+; Fireball per-user Windows installer (NSIS 3.x / MUI2)
 ; Built by scripts\build-release.ps1 with:
 ;   /DVERSION=x.y.z /DPAYLOAD=<staged-Fireball-win64-dir> /DICON=<icon.ico> /DOUTFILE=<Fireball-Setup.exe>
 ;
@@ -23,7 +23,7 @@ Unicode True
 !endif
 
 !define APP_NAME "Fireball"
-!define PUBLISHER "zinpod (fork of VODKA by skuza)"
+!define PUBLISHER "zinpod"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 !define APP_KEY "Software\${APP_NAME}"
 

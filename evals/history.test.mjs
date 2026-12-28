@@ -22,8 +22,8 @@ test('ledger retains stable evidence, validity, uncertainty and supersession lin
   assert.match(entries.get('ENG-0001'), /18 -> 193.*contaminated.*INVALID/)
   assert.match(entries.get('ENG-0003'), /three_quarters[\s\S]*Suppress the leg delta.*INVALID.*diagnostic-only/)
   const screen = entries.get('ENG-0004')
-  for (const token of ['LARP_CBV_SCRATCH_REUSE=1 +14.7%', 'LARP_ASYNC_CLOSE=1 +27.9%',
-    '-3.7% FPS', 'LARP_COPY_SLAB_BINS=1 +19.0%', '-428 MB', 'default OFF']) assert.ok(screen.includes(token))
+  for (const token of ['FIREBALL_CBV_SCRATCH_REUSE=1 +14.7%', 'FIREBALL_ASYNC_CLOSE=1 +27.9%',
+    '-3.7% FPS', 'FIREBALL_COPY_SLAB_BINS=1 +19.0%', '-428 MB', 'default OFF']) assert.ok(screen.includes(token))
 })
 
 test('incomplete evidence cannot yield headlines, equal-window hitch regression remains distinct', () => {

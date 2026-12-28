@@ -39,7 +39,7 @@ fn made() -> Option<&'static Made> {
         crate::host::name(&buffer, || "loop report".into());
         tracing::debug!(
             slot = larp_shader::emit::loop_report_slot(),
-            "loop report: translated loops stopped by the iteration limit are named (LARP_LOOP_REPORT)"
+            "loop report: translated loops stopped by the iteration limit are named (FIREBALL_LOOP_REPORT)"
         );
         Some(Made { buffer, data: data as usize })
     })

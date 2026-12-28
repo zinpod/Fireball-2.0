@@ -12,7 +12,7 @@ Use DLSSRR, DLSSLATEWARP, and DLSSINT8 to install the optional DLSS runtimes.
 .EXAMPLE
 .\scripts\get-runtimes.ps1 -Components DLSSRR,DLSSINT8
 .EXAMPLE
-.\scripts\get-runtimes.ps1 -Destination F:\Games\larp-60fps -WhatIf
+.\scripts\get-runtimes.ps1 -Destination F:\Games\Fireball -WhatIf
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -239,7 +239,7 @@ try {
         if (-not $PSCmdlet.ShouldProcess($folder, "Download and verify $($runtime.Label)")) { continue }
 
         $tempRoot = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
-        $stage = Join-Path $tempRoot ('larp-runtimes-' + [guid]::NewGuid().ToString('N'))
+        $stage = Join-Path $tempRoot ('fireball-runtimes-' + [guid]::NewGuid().ToString('N'))
         $zip = $null
         try {
             New-Item -ItemType Directory -Path $stage | Out-Null

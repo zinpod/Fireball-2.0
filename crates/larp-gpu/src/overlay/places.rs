@@ -196,7 +196,7 @@ fn worker() -> Option<&'static SyncSender<()>> {
     static WORKER: OnceLock<Option<SyncSender<()>>> = OnceLock::new();
     WORKER.get_or_init(|| {
         let (wake, requests) = mpsc::sync_channel(1);
-        match std::thread::Builder::new().name("larp-overlay".into()).spawn(move || draw_panels(requests)) {
+        match std::thread::Builder::new().name("fireball-overlay".into()).spawn(move || draw_panels(requests)) {
             Ok(_) => Some(wake),
             Err(error) => {
                 tracing::warn!(%error, "overlay: falling back to drawing on present");

@@ -151,12 +151,12 @@ function frameGenerationOptions(): SegmentedOption[] {
   )
 }
 
-function larpRootDir(): string {
+function installDir(): string {
   const facts = state.boot?.platform
-  if (facts && (facts.core === state.config.paths.larpExe || !facts.pickers.some(([key]) => key === 'larpExe'))) {
+  if (facts && (facts.core === state.config.paths.coreExe || !facts.pickers.some(([key]) => key === 'coreExe'))) {
     return facts.runtimeDir ?? ''
   }
-  return state.config.paths.larpExe.replace(/[\\/][^\\/]+$/, '')
+  return state.config.paths.coreExe.replace(/[\\/][^\\/]+$/, '')
 }
 
 function isBusyProcess(): boolean {
@@ -214,7 +214,7 @@ function runtimeNote(id: 'dlss' | 'xess'): string {
     if (!state.packages.some(pkg => pkg.id === 'xess' && pkg.status === 'Missing')) return ''
     return `<div class="quick-runtime" role="note">
       <span>${tx('Install {0} to use this option.', 'Intel XeSS')}</span>
-      <button class="btn sm" type="button" data-runtime="xess" data-unavailable="${!state.config.paths.larpExe}">${tx('Install XeSS')}</button>
+      <button class="btn sm" type="button" data-runtime="xess" data-unavailable="${!state.config.paths.coreExe}">${tx('Install XeSS')}</button>
     </div>`
   }
   const gen = settingValue('frame_generator')
@@ -649,7 +649,7 @@ function pathIndicator(key: keyof Paths) {
 function renderPathSettingRow(key: keyof Paths): string {
   const field = pathFields.find(f => f.key === key)!
   const facts = state.boot?.platform
-  const fixed = key === 'larpExe' && facts && !facts.pickers.some(([id]) => id === key)
+  const fixed = key === 'coreExe' && facts && !facts.pickers.some(([id]) => id === key)
   const file = key === 'gameDir' && facts?.pickers.some(([id, type]) => id === key && type === 'fileOrDirectory')
   const help = fixed ? t('The core is bundled with the launcher.') : file ? t('Choose the game executable or its folder') : t(field.help)
   const val = key === 'cacheDir' && state.cacheEdit ? state.cacheEdit.value : state.config.paths[key]
@@ -742,7 +742,7 @@ export {
   isNvidiaGpu,
   isLaunchModified,
   isTitleModified,
-  larpRootDir,
+  installDir,
   launchChoiceLabel,
   pathIndicator,
   renderFieldByKey,

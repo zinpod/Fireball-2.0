@@ -19,7 +19,7 @@ fn wanted(value: Option<&str>) -> bool {
 /// of it. `without` is what the title does without the guard.
 pub fn guard(blake3_hex: &str, switch: &str, what: &str, without: &str, place: impl FnOnce() -> Result<(), String>) {
     if !wanted(std::env::var(switch).ok().as_deref()) {
-        tracing::info!("hook: {what} guard off ({switch})");
+        tracing::info!("hook: {what} guard off ({})", larp_core::setting_names::shown(switch));
         return;
     }
     if !blake3_hex.eq_ignore_ascii_case(BUILD) {
@@ -27,7 +27,7 @@ pub fn guard(blake3_hex: &str, switch: &str, what: &str, without: &str, place: i
         return;
     }
     match place() {
-        Ok(()) => tracing::info!("hook: {what} guard on ({switch}=0 turns it off)"),
+        Ok(()) => tracing::info!("hook: {what} guard on ({}=0 turns it off)", larp_core::setting_names::shown(switch)),
         Err(why) => tracing::warn!("hook: {what} guard not placed whole: {why}; {without}"),
     }
 }

@@ -256,7 +256,7 @@ options! {
             "A steady lower limit can feel smoother than a higher frame rate that jumps around."),
     }
     BRIGHTNESS("Brightness and HDR") {
-        "gamma" => row("Gamma", "Higher values look darker.").slider().when(|v| v("hdr") == 0.0),
+        "gamma" => row("Gamma", "Higher values look brighter.").slider().when(|v| v("hdr") == 0.0),
         "hdr" => row("HDR", "Turn on HDR in the Windows display settings first."),
         "hdr_peak_brightness" => row("Peak brightness",
             "Set this to your display's maximum brightness. Too high can turn highlights plain white.")

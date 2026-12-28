@@ -154,7 +154,7 @@ fn sparse_idle_geometry_unmap_orders_later_copy() {
         None => crate::vendor::Vendor::from(desc.VendorId) == crate::vendor::Vendor::Amd,
         Some("0") => false,
         Some("1") => true,
-        _ => panic!("unset LARP_TILES_AFTER_COPIES or use 0 or 1"),
+        _ => panic!("unset FIREBALL_TILES_AFTER_COPIES or use 0 or 1"),
     };
     println!(
         "D3D12 adapter: {}, override={setting:?}, ordered={ordered}",

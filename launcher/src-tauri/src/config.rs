@@ -31,13 +31,38 @@ pub const THEME_TOKENS: &[&str] = &[
 #[serde(default, rename_all = "camelCase")]
 pub struct Paths {
     pub game_dir: PathBuf,
-    pub larp_exe: PathBuf,
+    #[serde(flatten, with = "core_exe")]
+    pub core_exe: PathBuf,
     pub data_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub bindings: PathBuf,
     pub shader_replace: PathBuf,
     /// Extra mods folder (`LARP_MODS_DIR`), searched before `mods` beside fireball.exe.
     pub mods_dir: PathBuf,
+}
+
+// Launchers up to 0.9.6 know this path as `larpExe`. Read it when `coreExe` is absent and
+// write both, so going back to one of them keeps the chosen program. A serde alias would
+// reject a file holding both keys.
+mod core_exe {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use std::path::{Path, PathBuf};
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<PathBuf, D::Error> {
+        #[derive(Deserialize)]
+        struct Saved {
+            #[serde(rename = "coreExe")]
+            new: Option<PathBuf>,
+            #[serde(rename = "larpExe")]
+            old: Option<PathBuf>,
+        }
+        let saved = Saved::deserialize(deserializer)?;
+        Ok(saved.new.or(saved.old).unwrap_or_default())
+    }
+
+    pub fn serialize<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map([("coreExe", path), ("larpExe", path)])
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -497,7 +522,7 @@ pub fn writable_dir(path: &Path) -> Result<PathBuf> {
     ensure!(resolved.is_dir(), "{} is a file", parent.display());
     ensure!(
         !is_in_source_tree(&resolved),
-        "Choose a folder outside the LARP source tree"
+        "Choose a folder outside the Fireball source code"
     );
     Ok(path)
 }
@@ -521,12 +546,12 @@ pub fn validate_runner_target(path: &Path) -> Result<()> {
 
 fn check_runner_names(path: &Path, resolved: Option<&Path>) -> Result<()> {
     const LAUNCHER: &str =
-        "That is the launcher itself. Check the VODKA core in Settings → Folders.";
+        "That is the launcher itself. Check the Fireball core in Settings → Folders.";
     for candidate in std::iter::once(path).chain(resolved) {
         if let Some(name) = candidate.file_name() {
             ensure!(
                 !name.eq_ignore_ascii_case(GAME_EXE),
-                "Check the VODKA core in Settings → Folders."
+                "Check the Fireball core in Settings → Folders."
             );
             ensure!(
                 !name.eq_ignore_ascii_case("fireball-launcher.exe")
@@ -552,13 +577,13 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
                 "Select the folder containing {GAME_EXE}"
             );
         }
-        "larpExe" => {
+        "coreExe" => {
             ensure!(
                 absolute(path)?.is_file()
                     && path
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")),
-                "Check the VODKA core in Settings → Folders."
+                "Check the Fireball core in Settings → Folders."
             );
             validate_runner_target(path)?;
         }
@@ -599,26 +624,26 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
 #[cfg(any(windows,test))]
 pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
     let is_legacy_name = paths
-        .larp_exe
+        .core_exe
         .file_name()
         .and_then(|n| n.to_str())
         // Fireball: a saved path to the old vodka.exe name moves to fireball.exe beside it.
         .is_some_and(|n| n.eq_ignore_ascii_case("larp.exe") || n.eq_ignore_ascii_case("vodka.exe"));
     if is_legacy_name
-        && let Some(parent) = paths.larp_exe.parent()
+        && let Some(parent) = paths.core_exe.parent()
     {
         let sibling = parent.join("fireball.exe");
         if sibling.is_file() {
-            paths.larp_exe = sibling;
+            paths.core_exe = sibling;
             return true;
         }
     }
-    if (paths.larp_exe.as_os_str().is_empty() || !paths.larp_exe.is_file())
+    if (paths.core_exe.as_os_str().is_empty() || !paths.core_exe.is_file())
         && let Some(dir) = beside
     {
-        let beside_vodka = dir.join("fireball.exe");
-        if beside_vodka.is_file() {
-            paths.larp_exe = beside_vodka;
+        let beside_core = dir.join("fireball.exe");
+        if beside_core.is_file() {
+            paths.core_exe = beside_core;
             return true;
         }
     }
@@ -794,18 +819,28 @@ mod tests {
     }
 
     #[test]
-    fn migrates_legacy_larp_exe_to_vodka_exe() {
+    fn the_program_path_is_shared_with_older_launchers() {
+        let read = |json: &str| serde_json::from_str::<Paths>(json).unwrap().core_exe;
+        assert_eq!(read(r#"{"larpExe": "old.exe"}"#), Path::new("old.exe"));
+        assert_eq!(read(r#"{"larpExe": "old.exe", "coreExe": "new.exe"}"#), Path::new("new.exe"));
+        assert_eq!(read("{}"), Path::new(""));
+        let saved = serde_json::to_value(Paths { core_exe: "new.exe".into(), ..Paths::default() }).unwrap();
+        assert_eq!((&saved["coreExe"], &saved["larpExe"]), (&"new.exe".into(), &"new.exe".into()));
+    }
+
+    #[test]
+    fn migrates_an_older_program_name() {
         let dir = tempfile::tempdir().unwrap();
         let legacy = dir.path().join("larp.exe");
         let vodka = dir.path().join("fireball.exe");
         fs::write(&legacy, b"old").unwrap();
         fs::write(&vodka, b"new").unwrap();
         let mut paths = Paths {
-            larp_exe: legacy,
+            core_exe: legacy,
             ..Paths::default()
         };
         assert!(migrate_core_exe(&mut paths, None));
-        assert_eq!(paths.larp_exe, vodka);
+        assert_eq!(paths.core_exe, vodka);
     }
 
     #[test]

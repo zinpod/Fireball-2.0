@@ -138,7 +138,7 @@ fn retire_after() -> u32 {
         if after != 0 {
             tracing::info!(
                 "command allocators: each is released after {after} resets, one a frame at most, so the host driver \
-                 gives back the command buffers it keeps for it (LARP_ALLOCATOR_RESETS; 0 keeps them for good)"
+                 gives back the command buffers it keeps for it (FIREBALL_ALLOCATOR_RESETS; 0 keeps them for good)"
             );
         }
         after

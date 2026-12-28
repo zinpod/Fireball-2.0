@@ -24,10 +24,6 @@ pub use history::previous_releases;
 // Fireball: updates come only from this repository's own GitHub releases.
 pub const REPO: &str = "zinpod/Fireball-2.0";
 
-/// Fireball: never fall back to upstream VODKA's mirror, so an update can not
-/// replace Fireball with an upstream build.
-pub(crate) const MIRROR_ENABLED: bool = false;
-
 /// Read the release stamp without executing the configured runtime.
 pub(crate) fn installed_build_id(path: &Path) -> Option<String> {
     let file = File::open(path).ok()?;
@@ -44,34 +40,28 @@ pub(crate) fn installed_build_id(path: &Path) -> Option<String> {
     Some(std::str::from_utf8(stamp).ok()?.trim_end_matches(';').to_owned())
 }
 
-/// Where releases are published. GitHub is asked first; the mirror on
-/// git.gtahub.st (Forgejo, same release JSON shape) is used when GitHub
-/// cannot be reached or its download fails.
+/// Where releases are published.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     GitHub,
-    Mirror,
 }
 
 impl Source {
     fn name(self) -> &'static str {
         match self {
             Source::GitHub => "GitHub",
-            Source::Mirror => "git.gtahub.st",
         }
     }
 
     fn api(self) -> &'static str {
         match self {
             Source::GitHub => "https://api.github.com/repos/zinpod/Fireball-2.0/releases",
-            Source::Mirror => "https://git.gtahub.st/api/v1/repos/skuza/vodka/releases",
         }
     }
 
     fn page(self) -> String {
         match self {
             Source::GitHub => format!("https://github.com/{REPO}/releases"),
-            Source::Mirror => "https://git.gtahub.st/skuza/vodka/releases".to_owned(),
         }
     }
 }
@@ -94,7 +84,7 @@ pub struct UpdateInfo {
     pub asset_url: Option<String>,
     pub asset_size: Option<u64>,
     pub checksums_url: Option<String>,
-    /// Which release host this came from ("GitHub" or "git.gtahub.st").
+    /// Which release host this came from ("GitHub").
     pub source: String,
 }
 
@@ -269,7 +259,6 @@ fn allowed_update_url(url: &str) -> bool {
             | "objects.githubusercontent.com"
             | "release-assets.githubusercontent.com"
             | "uploads.github.com"
-            | "git.gtahub.st"
     )
 }
 
@@ -307,7 +296,6 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
-/// The latest release, from GitHub or, when GitHub fails, from the mirror.
 /// GitHub answered 404: the repository has no published stable release yet.
 #[derive(Debug)]
 pub(crate) struct NoReleases;
@@ -340,7 +328,7 @@ pub fn check() -> Result<UpdateInfo> {
     match check_source(Source::GitHub) {
         Ok(info) => Ok(info),
         Err(github) if github.is::<NoReleases>() => Ok(up_to_date()),
-        Err(github) if !MIRROR_ENABLED => {
+        Err(github) => {
             let message = if network_failed(&github) {
                 "Could not check for updates right now. Check your internet connection and try again"
             } else {
@@ -348,9 +336,6 @@ pub fn check() -> Result<UpdateInfo> {
             };
             Err(github.context(message))
         }
-        Err(github) => check_source(Source::Mirror).map_err(|mirror| {
-            anyhow!("Could not check for updates. GitHub: {github:#}. git.gtahub.st: {mirror:#}")
-        }),
     }
 }
 
@@ -455,7 +440,7 @@ fn download_verified_zip(
     emit_progress(
         app,
         "downloading",
-        format!("Downloading VODKA v{}…", info.latest_version),
+        format!("Downloading Fireball v{}…", info.latest_version),
         0,
         info.asset_size,
     );
@@ -498,7 +483,7 @@ fn download_verified_zip(
             emit_progress(
                 app,
                 "downloading",
-                format!("Downloading VODKA v{}…", info.latest_version),
+                format!("Downloading Fireball v{}…", info.latest_version),
                 downloaded,
                 total,
             );
@@ -558,7 +543,7 @@ fn update_shader_name(name: &str) -> bool {
         )
 }
 
-/// Relative path allowed to be extracted from a VODKA release archive.
+/// Relative path allowed to be extracted from a Fireball release archive.
 /// Never touches `data/`, `cache/`, runtime DLL folders, `launcher-config.json`, or game files.
 fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
     let normalized = raw.replace('\\', "/");
@@ -694,7 +679,7 @@ fn restart_with_clean_pack(
     if stale.is_empty() {
         return restart();
     }
-    let backup = tempfile::Builder::new().prefix("vodka-previous-shaders-").tempdir_in(root)?;
+    let backup = tempfile::Builder::new().prefix("fireball-previous-shaders-").tempdir_in(root)?;
     if stale.iter().any(|p| p == od) {
         fs::create_dir(backup.path().join("nvidia-od"))?;
     }
@@ -751,7 +736,7 @@ impl CloseGate {
 
     fn begin_install(&self) -> Result<std::sync::MutexGuard<'_, bool>> {
         let closing = self.0.try_lock().map_err(|_| anyhow!("Another update is in progress"))?;
-        ensure!(!*closing, "VODKA is closing");
+        ensure!(!*closing, "Fireball is closing");
         Ok(closing)
     }
 }
@@ -786,14 +771,14 @@ impl UpdateTarget<'_> {
                     self.selected.file_name().is_some_and(|name| {
                         name.eq_ignore_ascii_case("fireball.exe") || name.eq_ignore_ascii_case("larp.exe")
                     }),
-                    "Select the VODKA executable (fireball.exe)"
+                    "Select the Fireball executable (fireball.exe)"
                 );
-                crate::config::validate_path("larpExe", self.selected)?;
+                crate::config::validate_path("coreExe", self.selected)?;
                 self.selected
             };
             exe.parent()
                 .filter(|dir| dir.is_absolute() && dir.is_dir())
-                .context("Could not determine VODKA install directory")?
+                .context("Could not determine Fireball install directory")?
                 .to_owned()
         };
         Ok(dir.canonicalize()?)
@@ -809,7 +794,7 @@ impl UpdateTarget<'_> {
         // A junction may now resolve to a different, equally valid install.
         ensure!(
             self.root()? == original_root,
-            "Could not determine VODKA install directory"
+            "Could not determine Fireball install directory"
         );
         // A different user's portable launcher can share either directory.
         // Hold both locks through replacement, restart and any rollback.
@@ -826,12 +811,12 @@ impl UpdateTarget<'_> {
 
 /// Resolve the selected tag again. Only the official release hosts determine what to install.
 pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, version: Option<&str>) -> Result<UpdateInfo> {
-    let mut info = match version {
+    let info = match version {
         Some(tag) => history::rollback(tag)?,
         None => check()?,
     };
     if version.is_none() && !info.update_available {
-        bail!("VODKA v{} is already up to date", info.current_version);
+        bail!("Fireball v{} is already up to date", info.current_version);
     }
 
     let current_exe = std::env::current_exe().context("Locating current launcher executable")?;
@@ -850,32 +835,13 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
         let archive = temp.reopen().context("Reopening downloaded update archive")?;
         Ok((install::unpack(archive, version)?, shaders))
     };
-    let (package, shaders) = match download(&info) {
-        Ok(package) => package,
-        // GitHub answered the check but the download failed: take the same
-        // version from the mirror, verified against the mirror's checksums.
-        Err(github) if MIRROR_ENABLED && info.source == Source::GitHub.name() => {
-            let mirror = history::release(Source::Mirror, Some(&format!("v{}", info.latest_version))).map_err(|e| {
-                anyhow!("Download from GitHub failed ({github:#}); the mirror could not be reached either ({e:#})")
-            })?;
-            ensure!(
-                mirror.latest_version == info.latest_version,
-                "Download from GitHub failed ({github:#}); the mirror does not have v{} yet",
-                info.latest_version
-            );
-            let package = download(&mirror)
-                .with_context(|| format!("GitHub download failed ({github:#}), then mirror download failed"))?;
-            info = mirror;
-            package
-        }
-        Err(error) => return Err(error),
-    };
+    let (package, shaders) = download(&info)?;
 
     let transaction = begin_file_transaction()?;
     emit_progress(
         app,
         "installing",
-        format!("Installing VODKA v{}…", info.latest_version),
+        format!("Installing Fireball v{}…", info.latest_version),
         0,
         None,
     );
@@ -885,7 +851,7 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
         emit_progress(
             app,
             "restarting",
-            format!("Installed v{} - restarting VODKA...", info.latest_version),
+            format!("Installed v{} - restarting Fireball...", info.latest_version),
             0,
             None,
         );
@@ -1113,7 +1079,7 @@ mod tests {
         // Even an unchanged directory loses rollback authorization if the
         // saved external selection disappears while downloading.
         let config = base.join("launcher-config.json");
-        let saved = serde_json::json!({"paths": {"larpExe": changed}});
+        let saved = serde_json::json!({"paths": {"coreExe": changed}});
         fs::write(&config, saved.to_string()).unwrap();
         let rollback = UpdateTarget { rollback: true, ..redirected };
         let external = rollback.root().unwrap();
@@ -1197,7 +1163,7 @@ mod tests {
             fs::write(&launcher, b"old launcher").unwrap();
             let mut before = b"\xef\xbb\xbf".to_vec();
             serde_json::to_writer(&mut before, &serde_json::json!({
-                "paths": {"larpExe": runner}, "futureSetting": true
+                "paths": {"coreExe": runner}, "futureSetting": true
             })).unwrap();
             if saved {
                 fs::write(&config, &before).unwrap();
@@ -1510,7 +1476,7 @@ mod tests {
             assert_eq!(fs::read(dir.join(name)).unwrap(), name.as_bytes());
         }
         let backup = fs::read_dir(root).unwrap().flatten().find(|e| {
-            e.file_name().to_string_lossy().starts_with("vodka-previous-shaders-")
+            e.file_name().to_string_lossy().starts_with("fireball-previous-shaders-")
         }).unwrap();
         assert_eq!(fs::read(backup.path().join(stale[0])).unwrap(), stale[0].as_bytes());
     }
@@ -1593,9 +1559,9 @@ mod tests {
             zw.finish().unwrap();
         }
 
-        let (launcher, installed_vodka) =
+        let (launcher, installed_core) =
             apply_archive(File::open(&zip_path).unwrap(), dir.path()).unwrap();
-        assert!(installed_vodka);
+        assert!(installed_core);
         assert_eq!(launcher.as_deref(), Some(b"NEW-LAUNCHER".as_slice()));
         assert_eq!(fs::read(dir.path().join("fireball.exe")).unwrap(), b"NEW-VODKA-CORE");
         assert_eq!(
@@ -1616,27 +1582,13 @@ mod tests {
     #[test]
     fn allowed_github_hosts_rejects_untrusted_urls() {
         assert!(allowed_update_url(
-            "https://github.com/skuza-oss/vodka/releases/download/v0.2.0/Fireball-win64.zip"
+            "https://github.com/zinpod/Fireball-2.0/releases/download/v0.2.0/Fireball-win64.zip"
         ));
         assert!(allowed_update_url(
             "https://objects.githubusercontent.com/abc/Fireball-win64.zip"
         ));
-        assert!(!allowed_update_url("http://github.com/skuza-oss/vodka"));
-        assert!(allowed_update_url(
-            "https://git.gtahub.st/attachments/0b5a598c-ceb8-453a-b96b-795148bcf850"
-        ));
-        assert!(!allowed_update_url("https://git.gtahub.st.evil.example/x.zip"));
+        assert!(!allowed_update_url("http://github.com/zinpod/Fireball-2.0"));
+        assert!(!allowed_update_url("https://github.com.evil.example/x.zip"));
         assert!(!allowed_update_url("https://evil.example.com/Fireball-win64.zip"));
-    }
-
-    /// Network: `cargo test -- --ignored mirror_release_is_usable`.
-    #[test]
-    #[ignore]
-    fn mirror_release_is_usable() {
-        let info = check_source(Source::Mirror).expect("mirror answers");
-        assert_eq!(info.source, "git.gtahub.st");
-        assert!(info.asset_url.as_deref().is_some_and(allowed_update_url));
-        assert!(info.checksums_url.as_deref().is_some_and(allowed_update_url));
-        println!("mirror latest v{} {:?}", info.latest_version, info.asset_url);
     }
 }

@@ -594,7 +594,7 @@ fn a_rank_is_one_of_the_times() {
 }
 
 #[test]
-#[ignore = "requires a D3D12 device and AMD's runtime (LARP_FSR_PATH)"]
+#[ignore = "requires a D3D12 device and AMD's runtime (FIREBALL_FSR_PATH)"]
 fn the_road_behind_a_driven_car() {
     println!("{}", crate::ffx::prepare().unwrap());
     let host = crate::host::host().unwrap();
@@ -615,7 +615,7 @@ fn the_road_behind_a_driven_car() {
         factory.CreateSwapChainForComposition(&rig.queue, &desc, None).unwrap()
     };
     // How often each drive is made again for its times; the pictures are the same each time.
-    let runs = std::env::var("LARP_LAB_RUNS").ok().map_or(1, |v| v.trim().parse::<usize>().expect("LARP_LAB_RUNS: a number").max(1));
+    let runs = std::env::var("LARP_LAB_RUNS").ok().map_or(1, |v| v.trim().parse::<usize>().expect("FIREBALL_LAB_RUNS: a number").max(1));
     println!("difference from the true picture: below the bumper, on the car, everywhere; ms: least, median, 95th percentile, most");
     for case in CASES {
         let ([below, car, all], mut took) = drive(&mut rig, swap_chain.as_raw(), case);

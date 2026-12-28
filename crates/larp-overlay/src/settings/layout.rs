@@ -11,7 +11,7 @@ const FOOT_HEIGHT: f32 = 52.0;
 pub(super) const FOOT: Rect = Rect::new(RAIL.width, SIZE.height - FOOT_HEIGHT, SIZE.width - RAIL.width, FOOT_HEIGHT);
 /// The launcher's `--radius-md`.
 pub(super) const CORNER: f32 = 14.0;
-/// Fireball: the side rail holds the badge, the tabs, the live card and the version.
+/// Fireball: the side rail holds the mark, the tabs, the live card and the version.
 pub(super) const RAIL: Rect = Rect::new(0.0, 0.0, 188.0, SIZE.height);
 /// What the launcher calls its workspace: the page beside the rail.
 pub(super) const PAGE_RECT: Rect = Rect::new(RAIL.width, 0.0, SIZE.width - RAIL.width, SIZE.height);

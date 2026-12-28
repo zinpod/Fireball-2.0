@@ -606,20 +606,20 @@ def seal(args, snapshot, root, started, identity, status):
 
 def idle():
     subprocess.run(["powershell.exe", "-NoProfile", "-Command",
-                    "if (Get-Process 'vodka*','larp*' -ErrorAction SilentlyContinue) { exit 2 }"], check=True)
+                    "if (Get-Process 'fireball*','vodka*','larp*' -ErrorAction SilentlyContinue) { exit 2 }"], check=True)
 
 
 def observe(recorder, exe):
     # The parent is our recorder. Never locate a session by executable name alone.
     script = (f"$p = Get-CimInstance Win32_Process -Filter 'ParentProcessId={recorder.pid}' | "
-              "Where-Object { $_.ExecutablePath -eq $env:VODKA_OBSERVED_EXE }; "
+              "Where-Object { $_.ExecutablePath -eq $env:FIREBALL_OBSERVED_EXE }; "
               "if (@($p).Count -eq 1) { $t = (Get-Process -Id $p.ProcessId).StartTime.ToUniversalTime(); "
               "[pscustomobject]@{pid=$p.ProcessId; fileTime=$t.ToFileTimeUtc(); "
               "processStartUtc=$t.ToString('o')} | ConvertTo-Json -Compress }")
     end = time.monotonic() + 150
     while recorder.poll() is None and time.monotonic() < end:
         data = subprocess.check_output(["powershell.exe", "-NoProfile", "-Command", script],
-                                       env=dict(os.environ, VODKA_OBSERVED_EXE=str(exe.resolve())), timeout=15)
+                                       env=dict(os.environ, FIREBALL_OBSERVED_EXE=str(exe.resolve())), timeout=15)
         if data.strip():
             return proof.loads(data)
         time.sleep(0.4)

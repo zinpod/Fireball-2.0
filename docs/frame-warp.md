@@ -1,10 +1,10 @@
-# Frame Warp experiments
+# Reflex Frame Warp
 
-VODKA uses NVIDIA NGX directly for Frame Warp. It looks for the optional `nvngx_latewarp.dll` at startup (available as a 1-click SHA-256-verified download in the launcher under **System -> Get Runtimes**, or via `scripts/get-runtimes.ps1 -Components DLSSLATEWARP`). The Streamline Latewarp bridge is unnecessary.
+Fireball uses NVIDIA NGX directly for Frame Warp. It looks for the optional `nvngx_latewarp.dll` at startup (install it in the launcher under **System**, which checks its SHA-256). The Streamline Latewarp bridge is unnecessary.
 
-Frame Warp stays off by default. Turn it on with `frame_warp = on` in `settings.ini` or live in F10 under Picture. It needs an NVIDIA RTX card, `nvngx_latewarp.dll` in `dlss/` or `streamline/` (or beside `fireball.exe`) and an active upscaler. It works alone and, experimentally, with DLSS Frame Generation. FSR and XeSS frame generation take no distortion field, so the warp pauses while either runs. `frame_warp_reach` (F10, 1.0 to 4.0 degrees, default 1.9) caps the turn per frame before the third-person, vehicle, frame-rate and zoom limits. Values above 1.9 leave NGX's clean single-pass gather kernel and can smear screen edges.
+Frame Warp is experimental and off by default. It can smear people and cars. Turn it on with `frame_warp = on` in `settings.ini` or live in **F10 → Graphics**. It needs an NVIDIA RTX card, `nvngx_latewarp.dll` in `dlss/` or `streamline/` (or beside `fireball.exe`) and an active upscaler. It works alone and, experimentally, with DLSS Frame Generation. FSR and XeSS frame generation take no distortion field, so the warp pauses while either runs. `frame_warp_reach` (**F10 → Advanced**, 1.0 to 4.0 degrees, default 1.9) caps the turn per frame before the third-person, vehicle, frame-rate and zoom limits. Values above 1.9 leave NGX's clean single-pass gather kernel and can smear screen edges.
 
-VODKA keeps its own analytic rotation field, fence-leased mirrored margin, warp work lifetime and tag-failure policy instead of the Build 21 inline versions. It does not include Build 21's draw ahead, truekeys mouse hook or 6x DLSS-G. It also clears all predictor state after a camera cut, reset or missed present. Build 21 kept the stick rate across a missed present.
+Fireball keeps its own analytic rotation field, fence-leased mirrored margin, warp work lifetime and tag-failure policy. It clears all predictor state after a camera cut, reset or missed present.
 
 ## Defaults and overrides
 
@@ -12,14 +12,14 @@ The defaults below apply once Frame Warp is on. Set environment overrides before
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `LARP_FRAME_WARP_ORBIT` | 0 | Scales third-person translation from 0 to 1. At 0 the warp turns the view around the eye: nothing inside the picture is uncovered, and near objects lean with the turn by at most the warp's angle. At 1 the eye orbits the inferred pivot and leaves a dotted strip beside the character. |
-| `LARP_FRAME_WARP_PITCH` | 0 | Scales the predicted stick pitch from 0 to 1. A stick pushed sideways is rarely level, and a self-levelling third-person camera ignores that small pitch. Without this limit the warp shows a band without picture at the top or bottom of the screen. Mouse pitch and a newer view's measured pitch remain intact. |
-| `LARP_FRAME_WARP_EDGE_PAD` | 96 | Mirrors color and depth at each edge before warping and crops afterward. Values are output pixels per edge, rounded down to multiples of 8 and capped at 256. `0` disables. Mirrored edges can briefly duplicate objects at the screen edge. |
-| `LARP_FRAME_WARP_WITH_FG` | 1 | Warps the frame DLSS Frame Generation generates from. `0`, `off`, `false` or `no` pauses the warp while DLSS-G runs. |
-| `LARP_FRAME_WARP_FG_FIELD` | 1 | With DLSS-G, tags a bidirectional distortion field so generation matches the warped picture to unwarped depth and motion vectors. Forces rotation only. `0`, `off`, `false` or `no` sends the warped picture without a field. |
-| `LARP_FRAME_WARP_MAX_DEG` | 1.9 | The reach in degrees (0.5 to 15). Overrides `frame_warp_reach`. |
-| `LARP_FRAME_WARP_INPUT_DELAY_MS` | 0 | Reads mouse input this many milliseconds before the warp (0 to 50). |
-| `LARP_FRAME_WARP_TRACE` | unset | `1` logs every frame's observed, predicted and applied turn. |
+| `FIREBALL_FRAME_WARP_ORBIT` | 0 | Scales third-person translation from 0 to 1. At 0 the warp turns the view around the eye: nothing inside the picture is uncovered, and near objects lean with the turn by at most the warp's angle. At 1 the eye orbits the inferred pivot and leaves a dotted strip beside the character. |
+| `FIREBALL_FRAME_WARP_PITCH` | 0 | Scales the predicted stick pitch from 0 to 1. A stick pushed sideways is rarely level, and a self-levelling third-person camera ignores that small pitch. Without this limit the warp shows a band without picture at the top or bottom of the screen. Mouse pitch and a newer view's measured pitch remain intact. |
+| `FIREBALL_FRAME_WARP_EDGE_PAD` | 96 | Mirrors color and depth at each edge before warping and crops afterward. Values are output pixels per edge, rounded down to multiples of 8 and capped at 256. `0` disables. Mirrored edges can briefly duplicate objects at the screen edge. |
+| `FIREBALL_FRAME_WARP_WITH_FG` | 1 | Warps the frame DLSS Frame Generation generates from. `0`, `off`, `false` or `no` pauses the warp while DLSS-G runs. |
+| `FIREBALL_FRAME_WARP_FG_FIELD` | 1 | With DLSS-G, tags a bidirectional distortion field so generation matches the warped picture to unwarped depth and motion vectors. Forces rotation only. `0`, `off`, `false` or `no` sends the warped picture without a field. |
+| `FIREBALL_FRAME_WARP_MAX_DEG` | 1.9 | The reach in degrees (0.5 to 15). Overrides `frame_warp_reach`. |
+| `FIREBALL_FRAME_WARP_INPUT_DELAY_MS` | 0 | Reads mouse input this many milliseconds before the warp (0 to 50). |
+| `FIREBALL_FRAME_WARP_TRACE` | unset | `1` logs every frame's observed, predicted and applied turn. |
 
 At startup the log records the effective values in a `frame warp: effective tuning` line.
 
@@ -45,7 +45,7 @@ F10 and the expanded F9 panel report why the warp is or is not running:
 | `no latewarp DLL` | `nvngx_latewarp.dll` was not found. |
 | `NGX failed` | NGX or feature 15 failed. This stays for the session. See the log. |
 | `FG unsupported` | FSR or XeSS frame generation is running. |
-| `off with FG (env)` | DLSS-G is running and `LARP_FRAME_WARP_WITH_FG=0`. |
+| `off with FG (env)` | DLSS-G is running and `FIREBALL_FRAME_WARP_WITH_FG=0`. |
 | `field refused` | Streamline refused the distortion field. The warp pauses under DLSS-G until a resize. |
 | `off: stretched` | The picture is stretched to the window, which bypasses the warp. |
 
@@ -57,7 +57,7 @@ The field maps both directions between the original camera and the displayed cam
 
 [NVIDIA's Reflex 2 guide](https://www.nvidia.com/en-us/geforce/news/reflex-2-the-finals-pc-latency-optimization-guide/) lists a compatibility restriction with DLSS Frame Generation. The field follows the [Streamline normalized UV example](https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/docs/ProgrammingGuideDLSS_G.md#54-bidirectional-distortion-field-buffer-generation-code-sample). [Issue 63](https://github.com/NVIDIA-RTX/Streamline/issues/63) concerns how the plugin interprets non-unit motion scales. The combination remains experimental.
 
-None of these settings changes the title's shader cache, pipeline blobs or warm manifest. `LARP_FRAME_WARP*` variables are runtime-only for the manifest. The two helper compute shaders compile on the first active warp.
+None of these settings changes the title's shader cache, pipeline blobs or warm manifest. `FIREBALL_FRAME_WARP*` variables are runtime-only for the manifest. The two helper compute shaders compile on the first active warp.
 
 ## Verification
 

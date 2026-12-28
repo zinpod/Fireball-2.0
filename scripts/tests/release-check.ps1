@@ -64,7 +64,7 @@ class Release(Offline):
             clean_build_log(good.replace(ID, "other"), pkg)
 
     def test_suite_environment(self):
-        key = "VODKA_SHADER_REPLACE_DIR"
+        key = "FIREBALL_SHADER_REPLACE_DIR"
         logs = ["test result: ok. 3 passed;", "Release packaging checks passed.", "get-runtimes tests passed."]
         with patch.dict(os.environ, {key: "inherited"}), patch("__main__.native", side_effect=logs) as run, \
                 patch("__main__.cargo_suite") as suite:
@@ -168,7 +168,7 @@ class Release(Offline):
         icon = REPO / "launcher/src-tauri/icons/icon.ico"
         native([nsis, "/V2", "/DVERSION=0.7.8", f"/DPAYLOAD={dist / 'Fireball-win64'}",
                 f"/DICON={icon}", f"/DOUTFILE={dist / SETUP}", f"/DUNINSTALL_FILES={inc}",
-                SCRIPTS / "vodka-setup.nsi"], cwd=dist)
+                SCRIPTS / "fireball-setup.nsi"], cwd=dist)
         pack(dist)
         installer(dist, inspect_package(archive, f.REV, "0.7.8", True))
         (dist / "Fireball-win64/LICENSE").write_text("rebuilt")

@@ -173,11 +173,14 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_ALIAS_HEAP_MAX_MB",
     // Frame generation: how its frames are timed and what it is given.
     "LARP_FG_SPIN_US",
+    "LARP_FG_PRESENT_QUEUE",
+    "LARP_FG_FIXED_REFRESH",
     "LARP_FG_PRIOR_DEPTH",
     "LARP_FG_HUDLESS",
     // Which of our own light passes runs.
     "LARP_AMBIENT_WALLS",
     "LARP_AMBIENT_READY",
+    "LARP_AMBIENT_SPOT",
     "LARP_WARM_SIBLINGS",
     "LARP_IN_WORLD_PIPELINE_WORKERS",
     "LARP_HITCH_MS",
@@ -401,7 +404,7 @@ fn parse_mode(value: Option<&OsStr>) -> Mode {
         Some(_) => Mode::On,
         None => {
             tracing::warn!(
-                "LARP_WARM_MANIFEST: {raw:?} is none of {}; ignored",
+                "FIREBALL_WARM_MANIFEST: {raw:?} is none of {}; ignored",
                 WORDS.join(", ")
             );
             Mode::On
@@ -472,7 +475,7 @@ pub(crate) fn load() {
     }
     let mode = parse_mode(std::env::var_os("LARP_WARM_MANIFEST").as_deref());
     if mode == Mode::Off {
-        tracing::info!("pipeline warm manifest: off (LARP_WARM_MANIFEST)");
+        tracing::info!("pipeline warm manifest: off (FIREBALL_WARM_MANIFEST)");
         return;
     }
     let Some(dir) = super::blobs::entries_dir() else {
@@ -640,7 +643,7 @@ pub(crate) fn verified(key: &str, expected: &str, actual: Option<&str>) -> bool 
             pipeline = key,
             expected,
             actual = actual.unwrap_or("none"),
-            "pipeline warm manifest: an entry names another blob than the pipeline's (LARP_WARM_MANIFEST=verify), it is replaced"
+            "pipeline warm manifest: an entry names another blob than the pipeline's (FIREBALL_WARM_MANIFEST=verify), it is replaced"
         );
     }
     false
@@ -1141,7 +1144,7 @@ mod tests {
         for key in [
             "LARP_LOADED_DETILE", "LARP_SDL", "LARP_HDR_PAPER_WHITE", "LARP_HDR_MAX_NITS", "LARP_HDR_REFRESH",
             "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET",
-            "LARP_FG_SPIN_US", "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
+            "LARP_FG_SPIN_US", "LARP_FG_PRESENT_QUEUE", "LARP_FG_FIXED_REFRESH", "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
             "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",
             "LARP_DS_TOUCHPAD", "LARP_DS_SDL", "LARP_OWNED", "LARP_DSTORAGE_CACHE_GB", "LARP_DSTORAGE_PRIORITY",
             "LARP_DSTORAGE_WORKERS", "LARP_DSTORAGE_BARRIER_PRIO", "LARP_DSTORAGE_LAND_PROTECT",
@@ -1149,7 +1152,7 @@ mod tests {
             "LARP_ASYNC_COMPUTE", "LARP_HOST_RAM_FLOOR_MB", "LARP_RECORD_PRIORITY", "LARP_TEXTURE_AT_CACHE",
             "LARP_TITLE_PRIORITY_MAX", "LARP_CORES", "LARP_AUDIO_CORES", "LARP_AUDIO_LOGICAL_CAP",
             "LARP_AUDIO_MMCSS", "LARP_AUDIO_TIMING",
-            "LARP_MIXER_CADENCE", "LARP_PIPELINE_RECOVERY", "LARP_DRAWN_RETRY", "LARP_SHED_EARLY", "LARP_AMBIENT_READY", "LARP_RAIN_FIX",
+            "LARP_MIXER_CADENCE", "LARP_PIPELINE_RECOVERY", "LARP_DRAWN_RETRY", "LARP_SHED_EARLY", "LARP_AMBIENT_READY", "LARP_AMBIENT_SPOT", "LARP_RAIN_FIX",
             "LARP_PIPELINE_WORKERS", "LARP_IN_WORLD_PIPELINE_WORKERS", "LARP_PRELOAD_THREADS", "LARP_PRELOAD_CPU",
             "LARP_CONTROLS", "LARP_NV_COMPILER_PRIO", "LARP_LAZY_PIPELINES", "LARP_LAZY_DRAWN_REPLAY",
             "LARP_CUT_PSO_PRELOAD", "LARP_WARM_SIBLINGS",
@@ -1327,7 +1330,7 @@ mod tests {
 
     fn fixture(label: &str) -> io::Result<PathBuf> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("larp-manifest-{label}-{}-{nonce}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fireball-manifest-{label}-{}-{nonce}", std::process::id()));
         std::fs::create_dir(&dir)?;
         Ok(dir)
     }
@@ -1475,7 +1478,7 @@ mod tests {
     #[test]
     fn manifest_only_checkpoint_retries_after_a_write_error() -> io::Result<()> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("larp-checkpoint-{}-{nonce}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fireball-checkpoint-{}-{nonce}", std::process::id()));
         let entries = Entries::from([(name(1), name(2))]);
         let (loaded, _) = load_from(&dir, [7; IDENTITY], Mode::On);
         *state(&loaded) = State { entries: entries.clone(), dirty: true };

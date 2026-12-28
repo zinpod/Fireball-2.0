@@ -56,6 +56,8 @@ pub fn load(prepared: &PreparedImage, dir: &Path) -> Result<LoadedImage> {
     larp_core::ensure_outside_repo(dir)?;
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let path = dir.join(prepared.file_name());
+    // The same copy under its name up to 0.9.6. Taken over, so it does not stay behind unused.
+    let _ = std::fs::rename(dir.join(prepared.file_name().replacen("fireball-", "larp-", 1)), &path);
     write_if_changed(&path, &prepared.bytes)?;
 
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();

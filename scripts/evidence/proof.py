@@ -391,14 +391,14 @@ def emit(doc, path=None):
 
 def review_outcome(doc, path):
     # A visual decision verifies rendering only. It cannot accept or reject code.
-    if os.getenv("VODKA_EVIDENCE_FIXTURE") == "1":
+    if os.getenv("FIREBALL_EVIDENCE_FIXTURE") == "1":
         return
     try:
         ref, = [r for r in doc["artifacts"] if r["role"] == "candidate"]
         pkg = read(verify(path.parent, ref))["payload"]["package"]
         p = doc["payload"]
         event = dict(terminal=True, operation="review", operationKey=p["bundleSha256"],
-                     task=os.getenv("VODKA_TASK_ID") or "visual/" + p["bundleSha256"][:32],
+                     task=os.getenv("FIREBALL_TASK_ID") or "visual/" + p["bundleSha256"][:32],
                      revision=pkg["revision"], evidenceSha256=sha(path),
                      verification="passed" if p["decision"] == "approved" else "failed")
         subprocess.run(["node", str(HERE.parent / "outcomes.mjs"), "--terminal"],
@@ -409,7 +409,7 @@ def review_outcome(doc, path):
 
 def outcome(doc, path=None):
     hook = HERE.parent / "outcomes.mjs"
-    if not hook.is_file() or os.getenv("VODKA_EVIDENCE_FIXTURE") == "1":
+    if not hook.is_file() or os.getenv("FIREBALL_EVIDENCE_FIXTURE") == "1":
         return
     try:
         if path:

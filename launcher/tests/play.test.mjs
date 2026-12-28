@@ -51,7 +51,7 @@ test('presets use one batch, preserve resolution and cap, and describe actual GP
       const [config, batch] = s.writes.splice(0)
       assert.equal(config, 'config')
       assert.equal(s.writes.length, 0)
-      assert.equal(batch.frame_generation, '2x')
+      assert.equal(batch.frame_generation, 'off')
       assert.equal(batch.frame_generator, nvidia ? 'dlss' : 'default')
       assert.equal(batch.upscaler, nvidia ? 'dlss' : 'fsr')
       assert.equal(batch.upscaler_mode, mode)
@@ -65,7 +65,7 @@ test('presets use one batch, preserve resolution and cap, and describe actual GP
       assert.equal(s.values.frame_rate, '40')
       const selected = s.graphicsPresets().find(s.matchesPreset)
       assert.equal(selected.id, id)
-      assert.match(selected.description, nvidia ? /DLSS FG 2×/ : /\+ FG 2×/)
+      assert.doesNotMatch(selected.description, /FG \d/)
       assert.ok(selected.description.includes(draw) && selected.description.includes(density))
       assert.doesNotMatch(selected.description, /Gi?B/)
       if (!nvidia) assert.doesNotMatch(selected.description, /Reflex|DLAA|MFG/)
@@ -174,7 +174,7 @@ test('footer has no idle status, can cancel with missing data, and estimates rem
   assert.equal(s.statusText(), '')
   assert.equal(s.playHeading()[0], 'Play')
   s.firstRunPending = true
-  assert.deepEqual([...s.playHeading()], ['Set up VODKA', 'VODKA finds most things on its own.'])
+  assert.deepEqual([...s.playHeading()], ['Set up Fireball', 'Fireball finds most things on its own.'])
   assert.equal(s.statusText(), '')
   s.firstRunPending = false
   s.ready = false

@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Experimental Linux setup
+  - name: Fireball on Discord
+    url: https://discord.gg/KvUDjP8DKW
+    about: Questions and help with setup.
+  - name: Fireball on Linux (experimental)
     url: https://github.com/zinpod/Fireball-2.0/blob/main/linux/README.md
-    about: Run the portable build with Proton or Wine and check the required files.
+    about: How to run it with Proton or Wine, and what to check when it fails.

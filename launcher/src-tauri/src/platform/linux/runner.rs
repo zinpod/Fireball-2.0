@@ -20,7 +20,7 @@ pub(crate) enum Runner {
     Wine,
 }
 impl Runner {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Proton => "proton",
             Self::Wine => "wine",
@@ -100,7 +100,7 @@ impl Options {
             Runner::Proton => &self.proton_prefix,
         };
         let inherited = env.value("VODKA_RUNNER").unwrap_or(OsStr::new("proton"));
-        let default = env.data()?.join(runner.name());
+        let default = env.data(runner.name())?;
         let path = if !explicit.as_os_str().is_empty() {
             explicit.clone()
         } else if inherited == runner.name() {
@@ -152,8 +152,8 @@ impl LaunchContext {
         Self::resolve(c, env, install)
     }
     pub(super) fn resolve(c: &mut Config, mut env: Environment, install: Install) -> Result<Self> {
-        install.validate(&c.paths.larp_exe)?;
-        c.paths.larp_exe = install.core.clone();
+        install.validate(&c.paths.core_exe)?;
+        c.paths.core_exe = install.core.clone();
         c.paths.shader_replace = install.shaders.clone();
         // Do not inherit entitlement flags from a different launcher session.
         env.0.remove(OsStr::new("LARP_OWNED"));

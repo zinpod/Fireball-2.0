@@ -82,11 +82,11 @@ echo 'prepared 2/2 shaders (2 cached, 0 newly translated, 3 pipelines, 0 skipped
 #[test]
 fn native_argv_environment_checks_and_fallback() {
     isolated(fake_package, |root| {
-        let base = root.join(".config/vodka");
+        let base = root.join(".config/fireball");
         let mut c = Config::initial(&base);
-        assert_eq!(c.paths.larp_exe, root.join("install/fireball.exe"));
-        assert_eq!(c.paths.data_dir, root.join(".local/share/vodka/data"));
-        assert_eq!(c.paths.cache_dir, root.join(".cache/vodka"));
+        assert_eq!(c.paths.core_exe, root.join("install/fireball.exe"));
+        assert_eq!(c.paths.data_dir, root.join(".local/share/fireball/data"));
+        assert_eq!(c.paths.cache_dir, root.join(".cache/fireball"));
         c.paths.game_dir = root.join("日本 '$ test");
         c.linux.wine_prefix = root.join("wine");
         c.linux
@@ -111,7 +111,7 @@ fn native_argv_environment_checks_and_fallback() {
         invalid.paths.cache_dir = invalid.paths.data_dir.join("inside");
         assert!(dry_check(invalid).is_err());
         let mut invalid = c.clone();
-        invalid.paths.larp_exe = root.join("other.exe");
+        invalid.paths.core_exe = root.join("other.exe");
         assert!(dry_check(invalid).is_err());
         symlink(root.join("inherited"), root.join("alias")).unwrap();
         let mut invalid = c.clone();
@@ -129,7 +129,7 @@ fn native_argv_environment_checks_and_fallback() {
             ] {
                 c.launch.prepare_mode = mode.into();
                 let ctx = LaunchContext::new(&mut c, kind).unwrap();
-                let dir = c.paths.larp_exe.parent().unwrap();
+                let dir = c.paths.core_exe.parent().unwrap();
                 let mut cmd = planned(&ctx, &c, dir, kind, false).unwrap();
                 let legacy = root.join("record.legacy");
                 if kind == Kind::Shaders {
@@ -144,7 +144,7 @@ fn native_argv_environment_checks_and_fallback() {
                         .collect::<Vec<_>>()
                 };
                 let a = args();
-                assert_eq!(a[0], mapped(&c.paths.larp_exe));
+                assert_eq!(a[0], mapped(&c.paths.core_exe));
                 if kind == Kind::Shaders {
                     assert_eq!(a[1], "prepare-shaders");
                     assert_eq!(a[2], mapped(&c.paths.game_dir));
@@ -219,9 +219,10 @@ fn native_argv_environment_checks_and_fallback() {
 #[test]
 fn migration_is_explicit_once_and_preserves_the_source() {
     isolated(fake_package, |root| {
-        let base = root.join(".config/vodka");
+        let base = root.join(".config/fireball");
         fs::create_dir_all(&base).unwrap();
-        let legacy = base.join("launcher.json");
+        let legacy = root.join(".config/vodka/launcher.json");
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
         fs::write(&legacy, "bad").unwrap();
         assert!(platform::prior(&base).is_err());
         assert!(Config::load(&base).is_err());
@@ -309,7 +310,7 @@ fn setup_guards_both_installations_and_rejects_untrusted_fixes() {
         clean().unwrap();
         assert!(!marker.exists());
         fs::write(&marker, b"keep").unwrap();
-        fs::remove_file(&c.paths.larp_exe).unwrap();
+        fs::remove_file(&c.paths.core_exe).unwrap();
         assert!(clean().is_err());
         assert_eq!(fs::read(&marker).unwrap(), b"keep");
         for id in ["nvprofile", "gpupref"] {
@@ -320,5 +321,49 @@ fn setup_guards_both_installations_and_rejects_untrusted_fixes() {
                     .contains("Unsupported")
             );
         }
+    });
+}
+
+#[test]
+fn older_folders_move_once_and_keep_a_way_back() {
+    isolated(fake_package, |root| {
+        let write = |name: &str, text: &str| {
+            let file = root.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        };
+        let old_data = root.join(".local/share/vodka/data");
+        let saved = serde_json::json!({ "paths": { "dataDir": old_data } }).to_string();
+        write(".config/vodka/launcher-config.json", &saved);
+        write(".local/share/vodka/data/7952987A/saves/slot", "story");
+        write(".local/share/vodka/proton/system.reg", "prefix");
+        write(".cache/vodka/shaders/one", "shader");
+
+        assert_eq!(platform::move_older_folders(), Vec::<String>::new());
+        let base = platform::base_dir(&root.join("install/fireball-launcher"), || unreachable!()).unwrap();
+        assert_eq!(base, root.join(".config/fireball"));
+        // The old default folder, saved as a path, is still the default.
+        let mut paths = Config::read_saved(&base).unwrap().unwrap().paths;
+        assert_eq!(paths.data_dir, old_data);
+        platform::Environment::capture().resolve_state(&mut paths).unwrap();
+        assert_eq!(paths.data_dir, root.join(".local/share/fireball/data"));
+        assert_eq!(paths.cache_dir, root.join(".cache/fireball"));
+        assert!(paths.data_dir.join("7952987A/saves/slot").is_file());
+        assert!(paths.cache_dir.join("shaders/one").is_file());
+        assert!(root.join(".local/share/fireball/proton/system.reg").is_file());
+
+        // 0.9.6 finds everything where it left it.
+        assert!(!old_data.is_symlink() && old_data.join("7952987A/saves/slot").is_file());
+        assert_eq!(fs::read_to_string(root.join(".config/vodka/launcher-config.json")).unwrap(), saved);
+        assert!(root.join(".local/share/vodka/proton/system.reg").is_file());
+        assert!(root.join(".cache/vodka/shaders/one").is_file());
+
+        // A later start changes nothing, even when the older saves have changed.
+        write(".local/share/vodka/data/7952987A/saves/slot", "later");
+        assert_eq!(platform::move_older_folders(), Vec::<String>::new());
+        assert_eq!(fs::read_to_string(paths.data_dir.join("7952987A/saves/slot")).unwrap(), "story");
+        let found = platform::save_candidates();
+        assert_eq!(found[0].0, root.join(".local/share/fireball/data"));
+        assert_eq!(found[1].0, old_data);
     });
 }

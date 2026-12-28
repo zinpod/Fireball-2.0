@@ -138,7 +138,7 @@ fn log_payload_preserves_stream_and_adds_filter_fields() {
         (
             "stderr",
             Kind::Play,
-            "larp: unhandled exception 0xc0000005",
+            "fireball: unhandled exception 0xc0000005",
             false,
             "game",
             "error",
@@ -213,7 +213,7 @@ fn report_uses_validated_settings_and_verified_release_stamp_without_running_it(
     paths.data_dir = base.join("data");
     paths.cache_dir = base.join("cache");
     paths.game_dir = base.join("game");
-    paths.larp_exe = base.join("fireball.exe");
+    paths.core_exe = base.join("fireball.exe");
     config.launch.mfg_unlocker = base.join("private-dll-name.dll");
     let settings = settings::path(&paths.data_dir);
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
@@ -223,7 +223,7 @@ fn report_uses_validated_settings_and_verified_release_stamp_without_running_it(
     )
     .unwrap();
     let exe = b"MZ...VODKA-BUILD-ID:123456789abc-20261212000000;";
-    fs::write(&paths.larp_exe, exe).unwrap();
+    fs::write(&paths.core_exe, exe).unwrap();
     let mut history = History::default();
     for (source, kind, path) in [
         ("launcher", Kind::Play, &paths.game_dir),
@@ -257,7 +257,7 @@ fn report_uses_validated_settings_and_verified_release_stamp_without_running_it(
     }
     assert!(!text.contains("private"));
     assert!(!text.contains(&base.file_name().unwrap().to_string_lossy().to_string()));
-    assert_eq!(fs::read(&config.paths.larp_exe).unwrap(), exe);
+    assert_eq!(fs::read(&config.paths.core_exe).unwrap(), exe);
     assert!(!config.paths.cache_dir.exists());
     assert!(!config.paths.game_dir.exists());
     assert_eq!(runtime_version(Some("id"), "id", "1.2.3"), "1.2.3");
@@ -270,12 +270,12 @@ fn malformed_or_missing_inputs_produce_no_raw_errors_or_untrusted_settings() {
     let temp = tempfile::tempdir().unwrap();
     let mut config = Config::default();
     config.launch.resolution = "secret".to_owned();
-    config.paths.larp_exe = temp.path().join("secret.exe");
+    config.paths.core_exe = temp.path().join("secret.exe");
     for bytes in [&b"malformed"[..], b"MZ...VODKA-BUILD-ID:123456789abc-20261212000000;VODKA-BUILD-ID:123456789abc-20261212000001;"] {
-        fs::write(&config.paths.larp_exe, bytes).unwrap();
-        assert_eq!(updater::installed_build_id(&config.paths.larp_exe), None);
+        fs::write(&config.paths.core_exe, bytes).unwrap();
+        assert_eq!(updater::installed_build_id(&config.paths.core_exe), None);
     }
-    config.paths.larp_exe = temp.path().join("secret-missing.exe");
+    config.paths.core_exe = temp.path().join("secret-missing.exe");
     let text = report(
         &config,
         temp.path(),
@@ -378,7 +378,7 @@ fn report_carries_the_end_of_the_log_set_aside() {
     let base = temp.path();
     let mut config = Config::default();
     config.paths.data_dir = base.join("data");
-    config.paths.larp_exe = base.join("fireball.exe");
+    config.paths.core_exe = base.join("fireball.exe");
     let logs = base.join("logs");
     fs::create_dir_all(&logs).unwrap();
     fs::write(logs.join("launcher.log"), "after the restart\n").unwrap();

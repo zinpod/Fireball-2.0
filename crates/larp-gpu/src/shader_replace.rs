@@ -609,7 +609,7 @@ fn folder() -> Result<PathBuf, String> {
     looked.iter().find(|d| d.is_dir()).cloned().ok_or_else(|| {
         let looked: Vec<String> = looked.iter().map(|d| d.display().to_string()).collect();
         format!(
-            "no replacement shaders: none of these folders exists: {} (LARP_SHADER_REPLACE=<folder> names another)",
+            "no replacement shaders: none of these folders exists: {} (FIREBALL_SHADER_REPLACE=<folder> names another)",
             looked.join(", ")
         )
     })
@@ -1799,7 +1799,7 @@ mod tests {
     // #1107: verify the actual DXIL and its fixed bindings even on a
     // build machine where the Radeon/Wine replacement stays inactive.
     #[test]
-    #[ignore = "requires the unpacked release or LARP_SHADER_REPLACE"]
+    #[ignore = "requires the unpacked release or FIREBALL_SHADER_REPLACE"]
     fn packaged_facial_rig_uses_only_user_data_and_the_table_srv() {
         let replacements = super::read(&packaged_dir(), true).expect("read packaged shader replacements");
         let file = replacements.files.get(&super::FACE_RIG).expect("packaged CS_FormulaOperation");
@@ -1866,7 +1866,7 @@ mod tests {
     }
 
     fn check_rejected_shadow_variants(legacy: &[u8], name: &str) {
-        let dir = std::env::temp_dir().join(format!("larp-shadow-{}-{}", std::process::id(),
+        let dir = std::env::temp_dir().join(format!("fireball-shadow-{}-{}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir(&dir).unwrap();
         std::fs::create_dir(dir.join("nvidia-od")).unwrap();

@@ -124,7 +124,7 @@ export async function runRunnerAction(action: string): Promise<void> {
   }
   const facts = state.boot.platform
   if (action === 'repair' && facts.runtimeDir) {
-    await changePath('larpExe', facts.core)
+    await changePath('coreExe', facts.core)
     return
   }
   const picker = facts.pickers.find(([key]) => key === (action === 'gameFile' ? 'gameDir' : action))
@@ -145,7 +145,7 @@ export async function runRunnerAction(action: string): Promise<void> {
     if (!await confirmAction(t('Microsoft shader compiler'), `<p>${tx('Review the Microsoft Windows SDK license before continuing.')}</p>
       <button type="button" class="link-btn" data-link="sdk-license">${tx('Read the Windows SDK license')}</button>
       <p role="alert"></p>
-      <p>${tx('Download the compiler from Microsoft, verify both checksums and install it beside the VODKA core?')}</p>`, t('Download and install'))) return
+      <p>${tx('Download the compiler from Microsoft, verify both checksums and install it beside the Fireball core?')}</p>`, t('Download and install'))) return
   } else if (action !== 'check' || !facts.actions.includes('checkSetup')) return
   if (runnerBlocked()) return
   state.setupBusy = compiler ? 'runner-compiler' : 'runner-check'

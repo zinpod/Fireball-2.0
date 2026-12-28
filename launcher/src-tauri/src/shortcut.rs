@@ -57,6 +57,21 @@ async fn change(app: AppHandle, remove: bool) -> Reply<Outcome> {
 }
 
 fn edit(desktop: &Path, exe: &Path, remove: bool) -> Result<Outcome> {
+    let outcome = edit_current(desktop, exe, remove)?;
+    // The shortcut under its older name does the same thing. Take it away once the new one
+    // is there, or together with it. One that somebody changed stays.
+    if let Some(older) = platform::OLDER.map(|name| desktop.join(name))
+        && let Ok(Some((Entry::QuickPlay, original))) = inspect(&older, exe)
+    {
+        remove_checked(&older, exe, original, || {})?;
+        if outcome == Outcome::Absent {
+            return Ok(Outcome::Removed);
+        }
+    }
+    Ok(outcome)
+}
+
+fn edit_current(desktop: &Path, exe: &Path, remove: bool) -> Result<Outcome> {
     ensure!(desktop.is_dir(), "The desktop folder does not exist.");
     ensure!(
         exe.is_absolute() && exe.is_file(),
@@ -136,7 +151,7 @@ mod tests {
         let desktop = tempfile::tempdir().unwrap();
         let exe = desktop
             .path()
-            .join("Portable VODKA 日本語")
+            .join("Portable Fireball 日本語")
             .join("fireball-launcher.exe");
         fs::create_dir(exe.parent().unwrap()).unwrap();
         fs::write(&exe, b"fixture").unwrap();
@@ -158,6 +173,25 @@ mod tests {
         assert_eq!(edit(dir, &exe, true).unwrap(), Outcome::Removed);
         assert!(!path.exists());
         assert_eq!(edit(dir, &exe, true).unwrap(), Outcome::Absent);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_shortcut_under_its_older_name_is_replaced_unless_changed() {
+        let (desktop, exe) = fixture();
+        let dir = desktop.path();
+        let path = dir.join(platform::NAME);
+        let older = dir.join(platform::OLDER.unwrap());
+        platform::write(&older, &exe, Entry::QuickPlay).unwrap();
+        assert_eq!(edit(dir, &exe, false).unwrap(), Outcome::Created);
+        assert!(path.is_file() && !older.exists());
+        assert_eq!(edit(dir, &exe, true).unwrap(), Outcome::Removed);
+        platform::write(&older, &exe, Entry::QuickPlay).unwrap();
+        assert_eq!(edit(dir, &exe, true).unwrap(), Outcome::Removed);
+        assert!(!older.exists());
+        fs::write(&older, b"mine").unwrap();
+        assert_eq!(edit(dir, &exe, false).unwrap(), Outcome::Created);
+        assert_eq!(fs::read(&older).unwrap(), b"mine");
     }
 
     #[cfg(windows)]

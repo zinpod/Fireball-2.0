@@ -53,7 +53,7 @@ def run(binary, cwd, env, ready):
                 # GTK window alone does not prove the frontend initialized.
                 if not ready and (Path(env["HOME"]) / "ui-check").exists():
                     info = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True)
-                    found = re.findall(r'^\s*(0x[0-9a-f]+) "VODKA":', info, re.M)
+                    found = re.findall(r'^\s*(0x[0-9a-f]+) "Fireball":', info, re.M)
                     for window in found:
                         prop = subprocess.check_output(["xprop", "-id", window, "_NET_WM_PID"], text=True)
                         if prop.strip().endswith(f"= {child.pid}"):
@@ -86,7 +86,7 @@ def smoke(args, base):
     (stage / "fireball.exe").write_bytes(f"VODKA-BUILD-ID:{args.build_id};".encode())
     (stage / "shader-replace").mkdir()
     (stage / "shader-replace/1234567890abcdef.pixel.dxil").write_bytes(b"fixture")
-    output = base / "vodka-linux-x86_64.tar.gz"
+    output = base / "fireball-linux-x86_64.tar.gz"
     version = json.loads((ROOT / "launcher/package.json").read_text())["version"]
     package.package(stage, output, args.native, args.sha256, args.commit, version, args.build_id)
     with tarfile.open(output) as archive:
@@ -97,7 +97,7 @@ def smoke(args, base):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(archive.extractfile(item).read())
                 dest.chmod(item.mode)
-    install = base / "vodka"
+    install = base / "fireball"
     launcher = install / "fireball-launcher"
     if launcher.read_bytes() != args.native.read_bytes():
         raise RuntimeError("ELF changed during packaging")
@@ -157,5 +157,5 @@ if __name__ == "__main__":
     parser.add_argument("commit")
     parser.add_argument("build_id")
     parser.add_argument("sha256")
-    with tempfile.TemporaryDirectory(prefix="VODKA smoke ") as temporary:
+    with tempfile.TemporaryDirectory(prefix="Fireball smoke ") as temporary:
         smoke(parser.parse_args(), Path(temporary))

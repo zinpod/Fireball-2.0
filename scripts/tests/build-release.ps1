@@ -1,10 +1,8 @@
 # Run with Windows PowerShell and Python 3.10+. No Cargo, DXC, NSIS or network required.
 $ErrorActionPreference = 'Stop'
 $temp = [IO.Path]::GetTempPath()
-$fixture = Join-Path $temp ('vodka-package-[local]-' + [guid]::NewGuid().ToString('N'))
+$fixture = Join-Path $temp ('fireball-package-[local]-' + [guid]::NewGuid().ToString('N'))
 $packager = Join-Path $fixture 'scripts\build-release.ps1'
-$mirror = Join-Path $PSScriptRoot '..\publish-mirror.ps1'
-$mirrorArgs = @{ Tag = 'v1.2.3'; Dist = Join-Path $fixture 'dist'; CheckAssets = $true }
 $target = Join-Path $fixture 'target'
 
 function Set-FixtureFile([string]$Name, [string]$Content) {
@@ -17,16 +15,6 @@ function Set-FixtureFile([string]$Name, [string]$Content) {
 function git {
     if ($args[2] -eq 'rev-parse') { return 'a' * 40 }
     & git.exe @args
-}
-
-function Assert-MirrorFailure([string]$Pattern) {
-    try {
-        & $mirror @mirrorArgs
-    } catch {
-        if ($_.Exception.Message -notmatch $Pattern) { throw }
-        return
-    }
-    throw "Expected mirror asset validation to fail with '$Pattern'."
 }
 
 function Assert-PackageFailure([string]$Pattern) {
@@ -129,7 +117,7 @@ try {
         # Dot-source only the fixture copy, in an isolated scope, to exercise
         # the real environment helper without invoking cargo, pnpm or NSIS.
         . $packager -TargetDir $target -SkipBuild -SkipInstaller
-        $key = 'VODKA_FIXTURE_' + [guid]::NewGuid().ToString('N')
+        $key = 'FIREBALL_FIXTURE_' + [guid]::NewGuid().ToString('N')
         try {
             Invoke-Build $fixture @{ $key = '1' } {
                 if ([Environment]::GetEnvironmentVariable($key) -ne '1') { throw 'Variable not set.' }
@@ -169,12 +157,9 @@ try {
         } finally { $reader.Dispose() }
     } finally { $archive.Dispose() }
 
-    # An old archive on disk must not join a Windows-only mirror upload.
-    $linuxName = 'vodka-linux-x86_64.tar.gz'
+    $linuxName = 'fireball-linux-x86_64.tar.gz'
     $linuxArchive = Join-Path $fixture "dist\$linuxName"
     Set-FixtureFile "dist/$linuxName" 'old archive'
-    $assets = @(& $mirror @mirrorArgs)
-    if (Compare-Object @('Fireball-win64.zip', 'SHA256SUMS.txt') $assets) { throw "Unexpected Windows assets: $assets" }
 
     foreach ($bad in @(
         @{},
@@ -197,20 +182,12 @@ try {
         "$((Get-FileHash -LiteralPath $linuxArchive).Hash)  $linuxName"
     )
     if (Compare-Object $expectedSums $sums) { throw "Incorrect combined sums: $sums" }
-    $assets = @(& $mirror @mirrorArgs)
-    if (Compare-Object @('Fireball-win64.zip', $linuxName, 'SHA256SUMS.txt') $assets) { throw "Unexpected combined assets: $assets" }
     $entries = @(python -B -c "import sys, tarfile; print(*tarfile.open(sys.argv[1]).getnames(), sep='\n')" $linuxArchive)
-    if ($LASTEXITCODE -or 'vodka/fireball-launcher' -notin $entries -or
+    if ($LASTEXITCODE -or 'fireball/fireball-launcher' -notin $entries -or
         @($entries -like '*launcher*').Count -ne 1 -or @($entries -like '*.py').Count -ne 0 -or
-        (Compare-Object @($expected | ForEach-Object { "vodka/$_" }) @($entries -like 'vodka/shader-replace/*.*'))) {
+        (Compare-Object @($expected | ForEach-Object { "fireball/$_" }) @($entries -like 'fireball/shader-replace/*.*'))) {
         throw "Incorrect Linux archive: $entries"
     }
-    [IO.File]::Delete($linuxArchive)
-    Assert-MirrorFailure 'Missing .*vodka-linux-x86_64\.tar\.gz'
-    # A valid ZIP digest elsewhere in SHA256SUMS.txt must not validate this archive.
-    Copy-Item -LiteralPath $zip -Destination $linuxArchive
-    Assert-MirrorFailure 'does not match vodka-linux-x86_64\.tar\.gz'
-
     $odPath = Join-Path $fixture "target/$odName"
     Remove-Item -LiteralPath $odPath
     Assert-PackageFailure 'Missing shader output .*nvidia-od'

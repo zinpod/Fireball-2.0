@@ -296,7 +296,7 @@ class OfflineTests(unittest.TestCase):
         for path in paths:
             log = path / "victory.log"
             original = log.read_bytes()
-            log.write_bytes(original.replace(b'"used":60', b'"used":88').replace(b"VODKA_EVIDENCE", b"\x1b[3mVODKA_EVIDENCE\x1b[0m"))
+            log.write_bytes(original.replace(b'"used":60', b'"used":88').replace(b"FIREBALL_EVIDENCE", b"\x1b[3mFIREBALL_EVIDENCE\x1b[0m"))
             f.rehash(path)
             self.assertEqual(cmp.compare(*paths)["exitCode"], 2 if path.name == "A" else 1)
             log.write_bytes(original)

@@ -10,7 +10,7 @@ import {
   formatBytes,
   isBulkSetupFix,
   isBusyProcess,
-  larpRootDir,
+  installDir,
   selectedRuntimes,
   settingValue,
   tx,
@@ -39,7 +39,7 @@ function runtimeDot(status: string): string {
 function renderRuntimeRow(pkg: Package): string {
   const id = esc(pkg.id)
   const status = state.runtimeBusy && state.runtimeProgress?.id === pkg.id ? 'Downloading' : pkg.status
-  const unavailable = !state.config.paths.larpExe || state.runtimeLoading
+  const unavailable = !state.config.paths.coreExe || state.runtimeLoading
   return `
     <article class="runtime-row">
       <div class="runtime-info">
@@ -59,7 +59,7 @@ function renderRuntimeRow(pkg: Package): string {
         <button type="button" class="btn sm ghost icon-only component-more" id="more-${id}" popovertarget="actions-${id}" aria-label="${tx('More actions for {0}', t(pkg.title))}">⋯</button>
         <div popover="auto" id="actions-${id}" class="component-menu" role="group" aria-labelledby="package-${id}">
           <button type="button" class="btn sm ghost" data-runtime="import" data-package="${id}" data-unavailable="${unavailable}">${icons.upload}${tx('Import file…')}</button>
-          <button type="button" class="btn sm ghost" data-open-runtime-folder="${id}"${!larpRootDir() ? ' disabled' : ''}>${icons.folder}${tx('Open folder')}</button>
+          <button type="button" class="btn sm ghost" data-open-runtime-folder="${id}"${!installDir() ? ' disabled' : ''}>${icons.folder}${tx('Open folder')}</button>
         </div>
       </div>
       <div class="runtime-progress-slot" id="progress-${id}" hidden role="status">
@@ -75,7 +75,7 @@ function renderRuntimeRow(pkg: Package): string {
 }
 
 function renderRuntimes(): string {
-  const root = larpRootDir()
+  const root = installDir()
   const { recommended, optional, pending, verified } = selectedRuntimes()
   const ready = !!root && state.runtimesChecked && !state.runtimeLoading
   return `<div id="runtime-section" class="runtimes-stack">
@@ -96,7 +96,7 @@ function renderRuntimes(): string {
       ${optional.map(renderRuntimeRow).join('')}
     </section>` : ''}
     ${!state.packages.length ? `<div class="empty-state">${state.runtimeLoading ? tx('Verifying local runtime SHA-256 digests…')
-      : root ? tx('No components found. Recheck all to try again.') : tx('Check the VODKA core in Settings → Folders first.')}</div>` : ''}
+      : root ? tx('No components found. Recheck all to try again.') : tx('Check the Fireball core in Settings → Folders first.')}</div>` : ''}
     ${root ? `<div class="runtimes-dir">
       <bdi dir="ltr" class="runtimes-dir-text" title="${esc(root)}">${esc(root)}</bdi>
       <button type="button" class="btn sm icon-only ghost" data-action="copy-runtime-dir" title="${tx('Copy runtime folder path')}" aria-label="${tx('Copy runtime folder path')}">${icons.copy}</button>
@@ -133,7 +133,7 @@ function wireComponentMenus(): void {
 
 function drawRuntimeProgress(): void {
   const verify = el<HTMLButtonElement>('verify-runtimes')
-  if (verify) verify.disabled = state.runtimeBusy || state.runtimeLoading || !larpRootDir()
+  if (verify) verify.disabled = state.runtimeBusy || state.runtimeLoading || !installDir()
   for (const pkg of state.packages) {
     const slot = el('progress-' + pkg.id)
     const badge = el('badge-' + pkg.id)
@@ -185,7 +185,7 @@ async function refreshRuntimes(rerender = true): Promise<void> {
   state.runtimeLoading = true
   if (rerender && state.tab === 'System') views.renderPane()
   try {
-    const next = await invoke<Package[]>('runtime_status', { larpExe: state.config.paths.larpExe })
+    const next = await invoke<Package[]>('runtime_status', { coreExe: state.config.paths.coreExe })
     if (request === state.runtimeRequest) {
       state.packages = next
       state.runtimesChecked = true
@@ -216,11 +216,11 @@ async function refreshRuntimes(rerender = true): Promise<void> {
  * any that are missing first. Returns false when they still are not there.
  */
 async function ensureCoreRuntimes(): Promise<boolean> {
-  const larpExe = state.config.paths.larpExe
-  if (!larpExe) return true
+  const coreExe = state.config.paths.coreExe
+  if (!coreExe) return true
   let packages: Package[]
   try {
-    packages = await invoke<Package[]>('runtime_status', { larpExe })
+    packages = await invoke<Package[]>('runtime_status', { coreExe })
   } catch {
     return true // The core reports its own error if something is really missing.
   }
@@ -230,11 +230,11 @@ async function ensureCoreRuntimes(): Promise<boolean> {
   if (!missing.length) return true
   await installRuntimeIds(missing)
   if (missing.every(id => state.packages.find(pkg => pkg.id === id)?.status !== 'Missing')) return true
-  setNotice(t('Fireball needs {0} before it can start. Check your internet connection, then install it in Settings → Tools.', missing.join(', ')), true)
+  setNotice(t('Fireball needs {0} before it can start. Check your internet connection, then install it in System.', missing.join(', ')), true)
   return false
 }
 async function installRuntimeIds(ids: string[]): Promise<void> {
-  if (state.runtimeBusy || state.setupBusy || state.updateInstalling || isBusyProcess() || !state.config.paths.larpExe || !ids.length) return
+  if (state.runtimeBusy || state.setupBusy || state.updateInstalling || isBusyProcess() || !state.config.paths.coreExe || !ids.length) return
   state.runtimeBusy = true
   state.runtimeRequest++
   state.runtimeLoading = false
@@ -242,12 +242,12 @@ async function installRuntimeIds(ids: string[]): Promise<void> {
   views.updateChrome()
 
   try {
-    const larpExe = state.config.paths.larpExe
+    const coreExe = state.config.paths.coreExe
     for (const id of ids) {
       state.runtimeProgress = { id, message: t('Installing {0}…', id), bytes: 0, total: null }
       views.updateChrome()
       drawRuntimeProgress()
-      state.packages = await invoke<Package[]>('install_runtimes', { larpExe, id })
+      state.packages = await invoke<Package[]>('install_runtimes', { coreExe, id })
     }
     state.runtimesChecked = true
     setNotice(t('Runtime installation complete.'))
@@ -271,7 +271,7 @@ async function installRuntimeIds(ids: string[]): Promise<void> {
 }
 
 async function runRuntimeAction(act: string, id?: string): Promise<void> {
-  if (state.runtimeBusy || state.setupBusy || state.updateInstalling || isBusyProcess() || !state.config.paths.larpExe) return
+  if (state.runtimeBusy || state.setupBusy || state.updateInstalling || isBusyProcess() || !state.config.paths.coreExe) return
   if (act === 'all') {
     await installRuntimeIds(selectedRuntimes().pending.map(pkg => pkg.id))
     return
@@ -301,11 +301,11 @@ async function runRuntimeAction(act: string, id?: string): Promise<void> {
   setNotice()
 
   try {
-    const larpExe = state.config.paths.larpExe
+    const coreExe = state.config.paths.coreExe
     state.packages =
       act === 'import'
-        ? await invoke<Package[]>('import_runtime', { larpExe, id, files })
-        : await invoke<Package[]>('install_runtimes', { larpExe, id: act })
+        ? await invoke<Package[]>('import_runtime', { coreExe, id, files })
+        : await invoke<Package[]>('install_runtimes', { coreExe, id: act })
     state.runtimesChecked = true
     setNotice(act === 'import' ? t('Verified and imported runtime files.') : t('Runtime installation complete.'))
   } catch (error) {
@@ -328,15 +328,16 @@ async function runRuntimeAction(act: string, id?: string): Promise<void> {
 }
 
 async function openRuntimeFolder(pkgId: string): Promise<void> {
-  if (!larpRootDir()) return
-  await invoke<void>('open_runtime_folder', { larpExe: state.config.paths.larpExe, id: pkgId || null })
+  if (!installDir()) return
+  await invoke<void>('open_runtime_folder', { coreExe: state.config.paths.coreExe, id: pkgId || null })
 }
 
 /** Mirrors `pcsetup::recommended_preset` (Rust): console and texture detail by VRAM. */
 function recommendedPreset(): { console: string; texture: string } | null {
   const gb = (state.hardware?.vramBytes ?? 0) / 2 ** 30
   if (gb <= 0) return null
-  if (gb < 7) return { console: 'series-s', texture: '2 levels down' }
+  if (gb < 5) return { console: 'series-s', texture: '2 levels down' }
+  if (gb < 7) return { console: 'series-s', texture: '1 level down' }
   if (gb < 11) return { console: 'series-s', texture: 'default' }
   return null
 }
@@ -393,8 +394,6 @@ async function applySetupFix(id: string): Promise<boolean> {
         }
       }
       state.setupResults[id] = t('Recommended settings applied.')
-    } else if (id === 'gpu') {
-      await invoke<void>('open_link', { name: 'larpcity-releases' })
     } else if (id === 'driver') {
       await invoke<void>('open_link', { name: 'nvidia-driver' })
     } else {
@@ -440,6 +439,7 @@ function renderHardware(): string {
     [t('CPU'), hw?.logicalCores ? t('{0} threads', hw.logicalCores) : unknown],
     [t('OS'), hw?.os || unknown],
   ]
+  for (const card of hw?.additionalAdapters ?? []) facts.push([t('Other graphics card'), card.gpu])
   return `<dl class="system-hardware">${facts.map(([label, value]) =>
     `<div><dt>${esc(label)}</dt><dd><bdi>${esc(value)}</bdi></dd></div>`).join('')}</dl>`
 }
@@ -497,7 +497,6 @@ function renderSetup(): string {
         </details>` : ''}
       </section>
       ${renderRuntimes()}
-      <div><button type="button" class="btn sm ghost" data-tab="Saves">${icons.folder}<span>${tx('Saves')}</span></button></div>
     </div>`
 }
 

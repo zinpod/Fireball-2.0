@@ -54,7 +54,7 @@ import {
   dlssFgStackState,
   el,
   isBusyProcess,
-  larpRootDir,
+  installDir,
   replaceContent,
   selectedRuntimes,
   tx,
@@ -76,32 +76,33 @@ const pages: Record<Tab, { label: string; icon: string; page: Page }> = {
   Logs: { label: 'Logs', icon: icons.tabScroll, page: logsPage },
 }
 
-// Fireball sidebar. Logs and System stay reachable from Home and Settings.
-const navItems: { tab: Tab; label: string; icon: string; also: string }[] = [
-  { tab: 'Play', label: 'Home', icon: icons.tabFlame, also: 'Logs' },
-  { tab: 'Mods', label: 'Mods', icon: icons.tabPuzzle, also: '' },
-  { tab: 'Saves', label: 'Files', icon: icons.tabDisk, also: '' },
-  { tab: 'Settings', label: 'Settings', icon: icons.tabSliders, also: 'System' },
+// Fireball sidebar. Every page has its own entry; Help holds the log, reports and versions.
+const navItems: { tab: Tab; label: string; icon: string }[] = [
+  { tab: 'Play', label: 'Home', icon: icons.tabFlame },
+  { tab: 'Settings', label: 'Settings', icon: icons.tabSliders },
+  { tab: 'Saves', label: 'Saves', icon: icons.tabDisk },
+  { tab: 'Mods', label: 'Mods', icon: icons.tabPuzzle },
+  { tab: 'System', label: 'System', icon: icons.tabChip },
+  { tab: 'Logs', label: 'Help', icon: icons.tabScroll },
 ]
 
 const pageTitles: Record<Tab, string> = {
-  Play: 'Home', Settings: 'Settings', Saves: 'Files', Mods: 'Mods', System: 'Settings', Logs: 'Fireball logs',
+  Play: 'Home', Settings: 'Settings', Saves: 'Saves', Mods: 'Mods', System: 'System', Logs: 'Help',
 }
 
-/** Settings views: every setting by category, then Tools (the System page) and About. */
-function renderSettingsNav(): string {
-  return `<nav class="fb-subnav" id="fb-subnav" aria-label="${tx('Settings')}" hidden>
-    <button type="button" data-fb-view="prefs" data-jump-settings="graphics">${tx('All settings')}</button>
-    <button type="button" data-fb-view="tools" data-tab="System">${tx('Tools')}</button>
+/** Help views: the log with its report tools, then versions, support links and the license. */
+function renderHelpNav(): string {
+  return `<nav class="fb-subnav" id="fb-subnav" aria-label="${tx('Help')}" hidden>
+    <button type="button" data-fb-view="logs" data-action="fb-logs">${tx('Logs')}</button>
     <button type="button" data-fb-view="about" data-action="fb-about">${tx('About')}</button>
   </nav>`
 }
 
-function updateSettingsNav(): void {
+function updateHelpNav(): void {
   const nav = el('fb-subnav')
   if (!nav || typeof nav.querySelectorAll !== 'function') return
-  nav.hidden = state.tab !== 'Settings' && state.tab !== 'System'
-  const view = state.tab === 'System' ? 'tools' : state.fbAbout ? 'about' : 'prefs'
+  nav.hidden = state.tab !== 'Logs'
+  const view = state.fbAbout ? 'about' : 'logs'
   for (const btn of nav.querySelectorAll<HTMLButtonElement>('[data-fb-view]')) {
     btn.setAttribute('aria-current', String(btn.dataset.fbView === view))
   }
@@ -125,7 +126,7 @@ function getTopbarSubtitle(): string {
     case 'Mods':
       return t('Changes apply the next time you play.')
     case 'Saves':
-      return t('VODKA backs up your saves before every import or update.')
+      return t('Fireball backs up your saves before every import or update.')
     case 'Logs':
       return ''
   }
@@ -152,7 +153,7 @@ function updatePaletteTrigger(): void {
 
 function updateSystemBadge(): void {
   const badge = el('nav-badge-system')
-  const tab = el('tab-System') ?? el('tab-Settings')
+  const tab = el('tab-System')
   if (!badge || !tab) return
   const checks = state.setupChecks.filter(check => check.status === 'bad' || check.status === 'warn').length
   const runtimes = state.runtimesChecked ? selectedRuntimes().pending.length : 0
@@ -177,13 +178,13 @@ function updateChrome(): void {
   if (pane) pane.inert = state.editingProfile || state.updateInstalling
   syncRunnerControls()
   for (const btn of document.querySelectorAll<HTMLButtonElement>('.rail-nav [role="tab"][data-tab]')) {
-    const selected = btn.dataset.tab === state.tab || (btn.dataset.also ?? '').split(' ').includes(state.tab)
+    const selected = btn.dataset.tab === state.tab
     btn.setAttribute('aria-selected', String(selected))
     btn.tabIndex = selected ? 0 : -1
   }
 
   updateSystemBadge()
-  updateSettingsNav()
+  updateHelpNav()
 
   const consoleDot = el('nav-dot-console')
   if (consoleDot) consoleDot.hidden = !state.process?.active
@@ -218,7 +219,7 @@ function updateChrome(): void {
     btn.disabled = isBusyProcess() || state.runtimeBusy || !!state.setupBusy || state.updateInstalling || btn.dataset.unavailable === 'true'
   }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="install-dlss-fg"]')) {
-    btn.disabled = isBusyProcess() || state.runtimeBusy || !!state.setupBusy || state.updateInstalling || !state.config.paths.larpExe
+    btn.disabled = isBusyProcess() || state.runtimeBusy || !!state.setupBusy || state.updateInstalling || !state.config.paths.coreExe
   }
 }
 
@@ -375,7 +376,7 @@ function renderPane(): void {
   }
 
   canvas.classList.toggle('is-play', state.tab === 'Play')
-  canvas.classList.toggle('is-console', state.tab === 'Logs')
+  canvas.classList.toggle('is-console', state.tab === 'Logs' && !state.fbAbout)
   pane.setAttribute('aria-labelledby', 'tab-' + state.tab)
 
   const { page } = pages[state.tab]
@@ -488,17 +489,17 @@ function normalizeTab(value: string): Tab {
   }
 }
 
-/** About stands in for the settings, their search and the profile bar. */
+/** About stands in for the log on the Help page. */
 export function closeAbout(): void {
   if (!state.fbAbout) return
   state.fbAbout = false
-  if (state.tab === 'Settings') renderPane()
+  if (state.tab === 'Logs') renderPane()
 }
 
 function selectTab(destination: string, focus = false): void {
   const next = normalizeTab(destination)
   if (state.tab !== next) {
-    if (state.tab === 'Settings') state.fbAbout = false
+    if (state.tab === 'Logs') state.fbAbout = false
     state.tab = next
     if (state.tab === 'Mods') state.mods = undefined
     if (state.notice && !state.notice.error) setNotice()
@@ -675,7 +676,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await refreshRuntimes()
       break
     case 'copy-runtime-dir': {
-      const dir = larpRootDir()
+      const dir = installDir()
       if (!dir) break
       await navigator.clipboard.writeText(dir)
       setNotice(t('Copied runtime directory path.'))
@@ -751,8 +752,12 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     case 'fb-about':
       state.fbAbout = true
-      if (state.tab === 'Settings') renderPane()
-      else selectTab('Settings')
+      if (state.tab === 'Logs') renderPane()
+      else selectTab('Logs')
+      break
+    case 'fb-logs':
+      if (state.tab === 'Logs') closeAbout()
+      else selectTab('Logs')
       break
     case 'check-update':
       await checkForUpdates(true)
@@ -797,27 +802,27 @@ function mountShell(): void {
       <div class="shell fb-shell">
         <aside class="fb-sidebar fb-lockable" aria-label="${tx('Launcher navigation')}" data-tauri-drag-region>
           <div class="fb-brand wordmark" data-tauri-drag-region aria-label="Fireball">
-            <span class="fb-brand-logo" data-tauri-drag-region>${icons.brandLogo}</span>
+            ${icons.brandLogo}
             <span class="wordmark-name" data-tauri-drag-region>FIREBALL</span>
           </div>
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
             ${navItems.map(item => `
               <button type="button" class="nav-item" id="tab-${item.tab}" role="tab" data-tab="${item.tab}"
-                data-also="${item.also}" title="${tx(item.label)}" aria-controls="pane" aria-selected="${item.tab === state.tab}">
+                title="${tx(item.label)}" aria-controls="pane" aria-selected="${item.tab === state.tab}">
                 ${item.icon}
                 <span class="nav-label">${tx(item.label)}</span>
                 <span class="nav-meta">
-                  ${item.tab === 'Settings' ? '<span class="nav-pill" id="nav-badge-system" aria-hidden="true" hidden>0</span>' : ''}
+                  ${item.tab === 'System' ? '<span class="nav-pill" id="nav-badge-system" aria-hidden="true" hidden>0</span>' : ''}
                   ${item.tab === 'Play' ? '<span class="dot live" id="nav-dot-console" hidden></span>' : ''}
                 </span>
               </button>`).join('')}
           </nav>
           <div class="fb-sidebar-foot">
-            <button type="button" class="fb-github" data-action="open-link" data-link="github" title="${tx('Fireball on GitHub')}">
-              ${icons.github}<span>${tx('Fireball on GitHub')}</span>
-            </button>
-            <button type="button" class="fb-github" data-action="open-link" data-link="discord" title="${tx('Discord support')}">
+            <button type="button" class="fb-link" data-action="open-link" data-link="discord" title="${tx('Discord support')}">
               ${icons.chat}<span>${tx('Discord support')}</span>
+            </button>
+            <button type="button" class="fb-link" data-action="open-link" data-link="github" title="${tx('Fireball on GitHub')}">
+              ${icons.github}<span>${tx('Fireball on GitHub')}</span>
             </button>
             <div class="fb-version">${updateMenu()}</div>
           </div>
@@ -829,7 +834,7 @@ function mountShell(): void {
               <header class="page-head">
                 <h1 class="page-title" id="topbar-title">${tx('Play')}</h1>
                 <p class="page-meta" id="topbar-meta"></p>
-                ${renderSettingsNav()}
+                ${renderHelpNav()}
                 ${renderLogActions()}
                 <button type="button" class="btn sm" id="setup-recheck" data-action="setup-recheck" hidden>${icons.refresh}<span>${tx('Recheck all')}</span></button>
                 <div class="facts-bar" id="play-facts" hidden></div>
@@ -864,6 +869,15 @@ function mountShell(): void {
     updateChrome()
   }
   el('update-menu')!.addEventListener('beforetoggle', drawUpdateUi)
+  // The menu opens under Play, wherever the page is scrolled to.
+  el('launch-menu')!.addEventListener('beforetoggle', event => {
+    const menu = event.target as HTMLElement
+    const play = el('launch-more')!.parentElement!.getBoundingClientRect()
+    const rtl = document.dir === 'rtl'
+    menu.style.top = Math.max(44, Math.min(play.bottom + 8, window.innerHeight - 240)) + 'px'
+    menu.style.left = rtl ? 'auto' : play.left + 'px'
+    menu.style.right = rtl ? document.documentElement.clientWidth - play.right + 'px' : 'auto'
+  })
   for (const menu of app.querySelectorAll<HTMLElement>('.action-menu')) {
     menu.onclick = event => {
       const button = (event.target as Element).closest('button')

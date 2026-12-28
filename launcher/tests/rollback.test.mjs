@@ -11,7 +11,7 @@ const names = ['drawUpdateUi', 'showCheckResult', 'releaseSummary', 'showUpdate'
   'setUpdateEditingLocked', 'pickPath', 'changePath', 'savePath', 'flushPendingWrites', 'saveConfig', 'reportSaveFailure']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
-const script = new Script(launcherScript("const laterKey = 'vodka.updateLater'\n" + handlers.map(node => node.getText()).join('\n')), { filename: 'launcher:updater' })
+const script = new Script(launcherScript("const laterKey = 'fireball.updateLater'\n" + handlers.map(node => node.getText()).join('\n')), { filename: 'launcher:updater' })
 const releases = [{ latestVersion: '0.6.2', assetSize: 123 }, { latestVersion: '0.5.5' }]
 const core = 'F:\\fixture\\fireball.exe'
 
@@ -22,7 +22,7 @@ function fixture(renderMenu = false) {
     modsBusy: false, setupBusy: null, updateRevision: 0, capturingBind: null, regions,
     pathFields: [], cacheEdit: undefined, el: () => null, esc: String, backendText: String,
     starting: false, process: undefined, runtimeBusy: false, updateInstalling: false, updateChecking: false,
-    config: { paths: { larpExe: core } }, notices, requests, icons: { chevron: '' },
+    config: { paths: { coreExe: core } }, notices, requests, icons: { chevron: '' },
     t: (text, arg) => text.replace('{0}', arg), tx: text => text, formatBytes: String,
     setNotice: error => notices.push(String(error)),
     updateChrome() {}, boot: {}, updateInfo: null, colorSaveTimer: undefined, bindingsSaveTimer: undefined,
@@ -136,7 +136,7 @@ test('approval pins the selected tag across a concurrent latest check and waits 
   const request = s.requests[2]
   assert.equal(request.command, 'install_update')
   assert.equal(request.args.version, 'v0.5.5')
-  assert.equal(request.args.larpExe, core)
+  assert.equal(request.args.coreExe, core)
   assert.equal(s.updateInfo.latestVersion, '0.7.0')
   request.reject('fixture install failed')
   await tick()
@@ -194,23 +194,23 @@ test('user close stays available until files are being installed and returns on 
 test('a failed runner save cannot redirect a later update or unrelated write', async () => {
   const s = fixture()
   const other = 'F:/other/fireball.exe'
-  const editing = s.changePath('larpExe', other)
+  const editing = s.changePath('coreExe', other)
   s.requests[0].resolve()
   await tick()
   assert.equal(s.requests[1].command, 'save_config')
-  assert.equal(s.requests[1].args.config.paths.larpExe, other)
-  assert.equal(s.config.paths.larpExe, core)
+  assert.equal(s.requests[1].args.config.paths.coreExe, other)
+  assert.equal(s.config.paths.coreExe, core)
   const unrelated = s.saveConfig()
   s.requests[1].reject('fixture write failure')
   assert.equal(await editing, false)
   await tick()
-  assert.equal(s.requests[2].args.config.paths.larpExe, core)
+  assert.equal(s.requests[2].args.config.paths.coreExe, core)
   s.requests[2].resolve()
   await unrelated
   const update = s.installUpdate()
   await tick()
   assert.equal(s.requests[3].command, 'install_update')
-  assert.equal(s.requests[3].args.larpExe, core)
+  assert.equal(s.requests[3].args.coreExe, core)
   s.requests[3].resolve({})
   await update
 })
@@ -218,8 +218,8 @@ test('a failed runner save cannot redirect a later update or unrelated write', a
 test('rollback drains nested writes and ignores late path validation and stale picker replies', async () => {
   const s = fixture(), picker = Promise.withResolvers(), pendingConfig = Promise.withResolvers()
   s.open = () => picker.promise
-  const choosing = s.pickPath('larpExe')
-  const validating = s.changePath('larpExe', 'F:/other/fireball.exe')
+  const choosing = s.pickPath('coreExe')
+  const validating = s.changePath('coreExe', 'F:/other/fireball.exe')
   assert.equal(s.requests[0].command, 'check_path')
   const bindings = Promise.withResolvers()
   s.bindingsQueue = bindings.promise.then(() => { s.configQueue = pendingConfig.promise })
@@ -231,18 +231,18 @@ test('rollback drains nested writes and ignores late path validation and stale p
   pendingConfig.resolve()
   await tick()
   assert.equal(s.requests[1].command, 'install_update')
-  assert.equal(s.requests[1].args.larpExe, core)
-  await s.changePath('larpExe', 'F:/changed/fireball.exe')
+  assert.equal(s.requests[1].args.coreExe, core)
+  await s.changePath('coreExe', 'F:/changed/fireball.exe')
   s.requests[0].resolve()
   await validating
-  assert.equal(s.config.paths.larpExe, core)
+  assert.equal(s.config.paths.coreExe, core)
   s.requests[1].reject('download failed')
   await install
   assert.ok(s.regions.every(region => !region.inert))
   picker.resolve('F:/stale/fireball.exe')
   await choosing
   assert.equal(s.requests.length, 2)
-  assert.equal(s.config.paths.larpExe, core)
+  assert.equal(s.config.paths.coreExe, core)
 })
 
 test('forward review guards double clicks, held keys, concurrent work and repeated approval', async () => {

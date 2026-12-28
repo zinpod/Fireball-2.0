@@ -1866,7 +1866,7 @@ fn alias_heap_max_bytes() -> u64 {
         let bytes = parse_heap_max_bytes(std::env::var("LARP_ALIAS_HEAP_MAX_MB").ok().as_deref());
         tracing::info!(
             max_mb = bytes >> 20,
-            "alias pool: max placed heap size (LARP_ALIAS_HEAP_MAX_MB; 0 disables splitting)"
+            "alias pool: max placed heap size (FIREBALL_ALIAS_HEAP_MAX_MB; 0 disables splitting)"
         );
         bytes
     })
@@ -2322,7 +2322,7 @@ fn alias_pool_high() -> bool {
     *ON.get_or_init(|| {
         let on = std::env::var_os("LARP_RESIDENCY_ALIAS_POOL")
             .is_none_or(|v| v.to_str().map(str::trim) != Some("0"));
-        tracing::info!(on, "alias pool: heaps at HIGH residency priority (LARP_RESIDENCY_ALIAS_POOL)");
+        tracing::info!(on, "alias pool: heaps at HIGH residency priority (FIREBALL_RESIDENCY_ALIAS_POOL)");
         on
     })
 }
@@ -2334,7 +2334,7 @@ fn alias_overlap_limit() -> bool {
     *ON.get_or_init(|| {
         let on = std::env::var_os("LARP_ALIAS_OVERLAP_LIMIT")
             .is_none_or(|v| v.to_str().map(str::trim) != Some("0"));
-        tracing::info!(on, "alias pool: common-byte overlap limit (LARP_ALIAS_OVERLAP_LIMIT)");
+        tracing::info!(on, "alias pool: common-byte overlap limit (FIREBALL_ALIAS_OVERLAP_LIMIT)");
         on
     })
 }

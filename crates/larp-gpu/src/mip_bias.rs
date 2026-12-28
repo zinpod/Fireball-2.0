@@ -209,7 +209,7 @@ impl Stats {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "LARP_MIP_BIAS: {} samplers; the title's own biases {hist}; changed {}, unchanged by the sum {}, kept: comparison {}, min/max {}, flat LOD range {}, point {}",
+            "FIREBALL_MIP_BIAS: {} samplers; the title's own biases {hist}; changed {}, unchanged by the sum {}, kept: comparison {}, min/max {}, flat LOD range {}, point {}",
             self.total, self.changed, self.same, self.kept[0], self.kept[1], self.kept[2], self.kept[3]
         )
     }
@@ -248,7 +248,7 @@ fn adjust_beside(desc: D3D12_SAMPLER_DESC, biased: impl FnOnce() -> bool) -> D3D
     if !stats.announced {
         stats.announced = true;
         tracing::info!(
-            "LARP_MIP_BIAS: {}; offset now {:+.3} (render/display {})",
+            "FIREBALL_MIP_BIAS: {}; offset now {:+.3} (render/display {})",
             describe(mode),
             offset(mode, ratio),
             ratio.map_or("n/a, upscaler off".to_string(), |r| format!("{r:.3}"))

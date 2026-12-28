@@ -197,7 +197,7 @@ fn place(
 /// Call before the title runs.
 pub fn install(blake3_hex: &str, base: usize) {
     if std::env::var("LARP_POOL_FULL_GUARD").is_ok_and(|v| v.trim() == "0") {
-        tracing::info!("hook: pool full guard off (LARP_POOL_FULL_GUARD)");
+        tracing::info!("hook: pool full guard off (FIREBALL_POOL_FULL_GUARD)");
         return;
     }
     let Some(p) = blake3_hex.eq_ignore_ascii_case(BUILD).then_some(TABLE) else {

@@ -647,7 +647,7 @@ pub(super) fn install_hook() {
     }
     CONNECTED_NOW.store(present(), Ordering::Release);
     if !hooks_enabled() {
-        tracing::debug!("adaptive triggers: disabled (LARP_DS_TRIGGERS=0 or LARP_DUALSENSE=0)");
+        tracing::debug!("adaptive triggers: disabled (FIREBALL_DS_TRIGGERS=0 or FIREBALL_DUALSENSE=0)");
         return;
     }
     let active = enabled();
@@ -695,7 +695,7 @@ pub(super) fn install_hook() {
         tracing::info!("adaptive triggers: forwarding the title's DualSense effects");
     } else {
         tracing::info!(
-            "adaptive triggers: hooks ready in standby (will activate automatically when a PlayStation pad connects; LARP_DS_TRIGGERS=0 disables)"
+            "adaptive triggers: hooks ready in standby (will activate automatically when a PlayStation pad connects; FIREBALL_DS_TRIGGERS=0 disables)"
         );
     }
     let log = env_flag("LARP_PAD_EFFECTS_LOG");

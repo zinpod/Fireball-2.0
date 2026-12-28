@@ -22,7 +22,7 @@ while (($#)); do
             fi ;;
         --print-env) print_env=1 ;;
         -h|--help)
-            echo 'Usage: bash linux/run.sh [--print-env] [--dry-run] GAME_EXE_OR_DIR [-- vodka run options...]'
+            echo 'Usage: bash linux/run.sh [--print-env] [--dry-run] GAME_EXE_OR_DIR [-- Fireball run options...]'
             echo '       bash linux/run.sh [--print-env] --prepare full|balanced|fast GAME_EXE_OR_DIR'
             echo '       bash linux/run.sh [--print-env] --config'
             echo '       bash linux/run.sh [--print-env] --prepare-shaders|--translate GAME_DIR [-- options...]'
@@ -32,7 +32,7 @@ while (($#)); do
         --)
             [[ $mode != prepare ]] || die '--prepare takes no additional arguments.'
             shift; break ;;
-        -*) die "Unknown option $1. Put vodka run options after --." ;;
+        -*) die "Unknown option $1. Put Fireball run options after --." ;;
         *) [[ -z $game ]] || die 'Pass one game path.'; game=$1 ;;
     esac
     shift
@@ -43,7 +43,7 @@ if [[ $mode == config ]]; then
     args=(config)
 else
     game=${game:-${LARP_GAME_EXE:-}}
-    [[ -n $game ]] || die 'Pass the game executable or folder, or set LARP_GAME_EXE.'
+    [[ -n $game ]] || die 'Pass the game executable or folder, or set FIREBALL_GAME_EXE.'
     [[ $game != *$'\r'* && $game != *$'\n'* ]] || die 'Invalid game path.'
     if [[ $mode == prepare-shaders || $mode == translate ]]; then
         [[ $game == /* ]] || die 'Use an absolute Linux path for the game.'
@@ -77,6 +77,7 @@ else
     fi
 fi
 
+if ((!print_env)); then move_older_folders; fi
 preflight
 export LARP_DATA_DIR LARP_CACHE_DIR LARP_SHADER_REPLACE
 LARP_DATA_DIR=$(wine_path "$data")
@@ -90,11 +91,11 @@ fi
 # Check before linux_path resolves links. A redirected log must not
 # truncate an unrelated file or block launch on a pipe.
 if [[ ${LARP_LOG_FILE:-} == /* && ( -L $LARP_LOG_FILE || ( -e $LARP_LOG_FILE && ! -f $LARP_LOG_FILE ) ) ]]; then
-    printf 'Skipping non-regular VODKA log: %s\n' "$LARP_LOG_FILE" >&2
+    printf 'Skipping non-regular Fireball log: %s\n' "$LARP_LOG_FILE" >&2
     export LARP_LOG_FILE=
 fi
 if ((!print_env)) && [[ -n ${LARP_LOG_FILE:-} ]]; then
-    printf 'VODKA log: %s\n' "$LARP_LOG_FILE" >&2
+    printf 'Fireball log: %s\n' "$LARP_LOG_FILE" >&2
 fi
 # Match the desktop launcher's FSR search order for direct and legacy launches.
 # An explicit override (including an empty value) always wins.
@@ -112,11 +113,11 @@ extra_paths=()
 for key in LARP_FSR_PATH LARP_DLSS_PATH LARP_DLSS_INT8_DIR LARP_STREAMLINE_DIR LARP_XESS_PATH LARP_SDL_PATH LARP_MODS_DIR LARP_MNK_BINDINGS LARP_MFG_UNLOCKER LARP_LOG_FILE; do
     value=${!key:-}
     [[ -n $value ]] || continue
-    [[ $value != *$'\n'* && $value != *$'\r'* ]] || die "Invalid path for $key"
+    [[ $value != *$'\n'* && $value != *$'\r'* ]] || die "Invalid path for FIREBALL_${key#LARP_}"
     case $value in
         [a-zA-Z]:[\\/]*|\\\\*) continue ;;
         /*) ;;
-        *) die "Use an absolute Linux or Windows path for $key." ;;
+        *) die "Use an absolute Linux or Windows path for FIREBALL_${key#LARP_}." ;;
     esac
     path=$(linux_path "$value")
     if [[ $key == LARP_MNK_BINDINGS || $key == LARP_MFG_UNLOCKER || $key == LARP_LOG_FILE ]]; then
@@ -140,11 +141,11 @@ export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}d3dcompiler_47=n
 # which loses stdout and the process exit status.
 cmd=("$command_path" "$(wine_path "$bin/fireball.exe")" "${args[@]}")
 if ((print_env)); then
-    printf 'Runner=%s\nWINEPREFIX=%s\nLARP_DATA_DIR=%s\nLARP_CACHE_DIR=%s\nLARP_SHADER_REPLACE=%s\n' \
+    printf 'Runner=%s\nWINEPREFIX=%s\nFIREBALL_DATA_DIR=%s\nFIREBALL_CACHE_DIR=%s\nFIREBALL_SHADER_REPLACE=%s\n' \
         "$runner" "$WINEPREFIX" "$LARP_DATA_DIR" "$LARP_CACHE_DIR" "$LARP_SHADER_REPLACE"
     if [[ $runner == proton ]]; then printf 'PROTONPATH=%s\n' "$PROTONPATH"; fi
-    if [[ -n ${LARP_LOG_FILE:-} ]]; then printf 'LARP_LOG_FILE=%s\n' "$LARP_LOG_FILE"; fi
-    if [[ -n ${LARP_FSR_PATH:-} ]]; then printf 'LARP_FSR_PATH=%s\n' "$LARP_FSR_PATH"; fi
+    if [[ -n ${LARP_LOG_FILE:-} ]]; then printf 'FIREBALL_LOG_FILE=%s\n' "$LARP_LOG_FILE"; fi
+    if [[ -n ${LARP_FSR_PATH:-} ]]; then printf 'FIREBALL_FSR_PATH=%s\n' "$LARP_FSR_PATH"; fi
     printf '%q ' "${cmd[@]}"
     printf '\n'
     exit 0

@@ -21,7 +21,7 @@ pub(crate) fn check_desktop() -> Result<()> {
     };
     ensure!(
         display || default_wayland(),
-        "VODKA needs a graphical desktop session. Open fireball-launcher from your desktop or use bash linux/run.sh --help for command-line options."
+        "Fireball needs a graphical desktop session. Open fireball-launcher from your desktop or use bash linux/run.sh --help for command-line options."
     );
     Ok(())
 }

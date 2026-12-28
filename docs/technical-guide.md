@@ -1,85 +1,106 @@
 # Fireball technical guide
 
-Fireball is a high-performance standalone Windows x64 launcher and runtime for an Xbox Series compatibility layer. It runs the title from a copy you supply and focuses on pushing rendered frame rates, VRAM stability, and effortless PC setup.
+This is the long version of the [README](../README.md): every way to install Fireball, what the settings do, the command line, and how to build it yourself.
 
-**This repository and its release ZIP contain no original game files, game code, game assets, saves, caches, or proprietary SDK binaries.** Supply your own copy of the Xbox Series title. The project is independent of the game's developer and publisher. The layer uses replacement HLSL written by hand or adapted from the layer's own shader translation output. See `shaders/replace/README.md` in the source tree.
+Fireball is a compatibility layer with its own launcher. It runs the Xbox Series version of the game on a 64-bit Windows PC, from a copy you supply.
+
+**This repository and its releases contain no game files, game code, game assets, saves or caches.** Fireball is independent of the game's developer and publisher. The replacement shaders it ships are written by hand or adapted from its own shader translation. [Their readme](../shaders/replace/README.md) explains how.
 
 ## Requirements
 
-- **Minimum GPU** is **NVIDIA RTX** or **AMD Radeon RX 6000+ (RDNA 2+)**, with **8 GB or more of VRAM** on either family. NVIDIA RTX is the tested Windows configuration. GPUs without mesh shaders may show missing objects.
-- ⚠️ AMD Radeon support is experimental (RDNA 2 or newer). Even high-end GPUs may crash, show missing textures or fail to start. Start with FSR and frame generation off.
-- Selected Radeon RX 7000 cards enable the car glass shader by default. RX 6000, RX 9000 and unrecognized Radeon devices skip it because some drivers hang or crash during compilation. Car windows may appear dark or flicker when it is skipped. Set `LARP_AMD_GLASS_PREPASS=0` before starting the launcher to disable the shader on other Radeon cards.
-- Windows 10 or 11 x64 and an x86-64-v3 CPU with AVX2. For experimental Linux support, see the [Linux guide](../linux/README.md).
-- A Direct3D 12 GPU and driver with enhanced barriers, Shader Model 6.6, Resource Binding Tier 3 for direct descriptor indexing, and support for 32-lane waves. Hardware ray tracing requires DXR. The benchmark below used an RTX 3070 and the Series S preset. Other GPUs, drivers, and the Series X preset may behave differently. [Direct3D 12 descriptor indexing requirements](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html#device-capability).
-- On Windows, Microsoft Direct3D 12 Agility SDK 1.620.2 beside the executable. The downloader also offers DLSS, FidelityFX, Streamline, and SDL3 for the features you use.
+- **Supported:** NVIDIA RTX cards, with 8 GB or more of video memory recommended. This is the best tested setup.
+- **Experimental:** Radeon RX 6000 and newer. Even fast cards may crash, show missing textures or fail to start. Start with FSR and leave frame generation off.
+- **Experimental, in Low-end mode:** GTX 16 series, RX 5000 and older. Low-end mode turns ray tracing off, uses simpler lighting and turns on by itself. Cards without mesh shaders may show missing objects.
+- Intel Arc hasn't been tested.
+- Windows 10 or 11, 64-bit, and a processor with AVX2 (x86-64-v3). For Linux, see the [Linux guide](../linux/README.md).
+- A graphics driver with enhanced barriers, Shader Model 6.6, Resource Binding Tier 3 for [direct descriptor indexing](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html#device-capability) and 32-lane waves. Hardware ray tracing needs DXR.
+- Microsoft's Direct3D 12 Agility SDK 1.620.2 beside `fireball.exe`. The launcher downloads it for you, along with DLSS, FSR, XeSS, Streamline and SDL3 if you want them.
 
-## Quick start
+The car glass shader is on for some Radeon RX 7000 cards. RX 6000, RX 9000 and Radeon cards Fireball doesn't recognize skip it, because some drivers hang or crash on it. Car windows may look dark or flicker without it. To turn it off on every Radeon card, set `FIREBALL_AMD_GLASS_PREPASS=0` before you start the launcher.
 
-For a per-user Windows installation, download `Fireball-Setup.exe` and `SHA256SUMS.txt` from the same release. Compare the installer hash using `Get-FileHash -Algorithm SHA256 .\Fireball-Setup.exe` before running it. Choose a dedicated Fireball folder.
+## Install
 
-For a portable installation, download `Fireball-win64.zip` and `SHA256SUMS.txt` from the same release. Compare the listed hash with the output of `Get-FileHash -Algorithm SHA256 .\Fireball-win64.zip`, then extract the ZIP to a writable folder outside your game directory.
-
-To keep launcher settings beside the executable, create an empty file named `fireball-portable.txt` next to `fireball-launcher.exe` before first launch. Existing saves and settings stay where they are.
-
-New installations follow the Windows display language. Choose **Settings → Game & Paths → Launcher Language** to switch languages or return to **System Default**. This setting only changes the launcher. The game has its own text and subtitle setting.
-
-With multiple controllers connected, Auto checks for duplicate input from remapping software. This can delay PlayStation buttons and triggers by about 16 ms. Two simultaneous button presses on different controllers can look like a duplicate.
-
-If a PlayStation controller does not respond, install **SDL3** under **Runtimes** and choose **SDL** under **Settings → Controls → DualSense Controller → PlayStation input**. Restart the game. **Native** gives the controller priority and pauses other controllers while it reports input. **Auto** respects your existing environment overrides. Switching input modes keeps your saved trigger and vibration preferences.
-
-If the mouse pointer stays visible while you use a controller, try setting `LARP_HIDE_PAD_CURSOR=1`. You can also edit `bindings.ini` during play. The game reloads saved changes automatically.
-
-### GUI launcher
-
-Keep `fireball-launcher.exe` beside `fireball.exe`. Start on **Play**, choose your game folder and install the recommended files under **Runtimes**. Use **Repair** for files that fail verification. Set graphics options on **Play** and remap keys in **Settings → Controls**. Changes save automatically. If the launcher reports a missing Microsoft Edge WebView2 Runtime, install or repair the Evergreen Runtime and reopen the launcher. The `fireball.exe` command line works without WebView2.
-
-To watch the opening videos, turn off **Settings → Game & Paths → Skip Intro Movies** before starting the game.
-
-**Go back to an older version** in **Settings → Game & Paths → Previous versions**. Select an eligible stable release from v0.4.15 onward, then confirm **Install and restart**. This changes the Fireball launcher and runtime together. Game files, saves and caches stay in place. Older launchers may ignore newer settings, so keep a copy of custom settings and shaders. Use **Check updates** to return to the latest release.
-
-### First-person camera
-
-First-person FOV requires the supported 1.0.2.1 game executable. Open **Settings → Graphics → First-person FOV** or use **F10 → HDR & FX** in the game. Select **Default** to keep the original camera, or choose 70° to 120°. The number is the base horizontal angle on a 16:9 screen. Zoom and camera effects can change the visible angle. **F7** switches camera mode on supported builds.
-
-### HDR
-
-Turn on HDR in Windows, enable **HDR10** in **Settings → Graphics**, then restart the game. Adjust the four sliders there or use **F10 → HDR & FX** for live changes. **Default** keeps the game's own picture settings. Other values override the game's HDR menu each time it applies settings.
-
-- **HDR peak brightness** (`hdr_peak_brightness`) sets the brightest highlights. Match your display's peak brightness. Choose 300 to 400 nits in steps of 20, up to 2000 in steps of 100, or 2500, 3000 or 4000. The game defaults to 1000. **Default** lowers the game's value to the peak your display reports, but not below 300. F10 shows the peak given to the game and the one the display reports.
-- **HDR black level** (`hdr_black_level`) controls shadow depth. Lower values give deeper blacks.
-- **HDR brightness** (`hdr_brightness`) controls overall brightness within the peak limit. Both brightness and black level range from 0 to 100 in steps of 5 and default to 50.
-- **HDR HUD brightness** (`hdr_paper_white`) sets the brightness of the HUD, menus and overlays. Choose 80, 100, 120, 150 (default), 180, 203, 250, 300, 400 or 500 nits. Direct `fireball.exe` launches also accept `LARP_HDR_PAPER_WHITE` from 80 to 500. The launcher clears this variable, so use the slider when launching from there.
-
-If the picture starts dim, change an HDR picture value in F10 and change it back. The game normally gets a one-frame black level adjustment shortly after the world appears to refresh its HDR settings. Set `LARP_HDR_REFRESH=0` to disable this startup workaround for troubleshooting.
-
-### Linux launcher
-
-Windows and Linux use the same Tauri launcher. On Linux, install GTK 3 and WebKitGTK 4.1, extract `vodka-linux-x86_64.tar.gz` on a Linux filesystem and run `./fireball-launcher` inside the extracted `vodka` directory. In **System**, choose Proton with umu or an initialized Wine prefix for the Windows runtime, then select **Check setup**. Linux support is experimental. See the [Linux guide](../linux/README.md) for dependencies, manual updates and command-line helpers.
-
-### Command line
-
-Open PowerShell in the extracted folder. This example downloads the Direct3D runtime, DLSS, Streamline, MFG-Unlocker (for RTX 20/30/40 DLSS Frame Generation), FidelityFX, and SDL3. Use `-Components D3D12` for the Direct3D runtime alone. The downloader verifies pinned SHA-256 digests and saves upstream license terms beside them.
+Every release has two downloads. Take one of them plus `SHA256SUMS.txt`, and compare the hash before you run anything:
 
 ```powershell
-.\scripts\get-runtimes.ps1 -Components D3D12,DLSS,Streamline,MFG,FSR,SDL3
-$env:LARP_DLSS_PATH = Join-Path $PWD.Path 'dlss'
-$env:LARP_STREAMLINE_DIR = Join-Path $PWD.Path 'streamline'
-$env:LARP_MFG_UNLOCKER = Join-Path $PWD.Path 'mfg\MFGUnlocker.dll'
-$env:LARP_FSR_PATH = Join-Path $PWD.Path 'fsr'
-$env:LARP_RESOLUTION = '1920x1080'
-$env:LARP_FRAME_RATE = '60'
-.\fireball.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
+Get-FileHash -Algorithm SHA256 .\Fireball-Setup.exe
+Get-FileHash -Algorithm SHA256 .\Fireball-win64.zip
 ```
 
-Run `.\fireball.exe config` to see the active data and cache paths. On Windows they default to `%LOCALAPPDATA%\larp\data` and `%LOCALAPPDATA%\larp\cache`. If a `data` or `cache` folder already exists beside `fireball.exe`, as in a portable installation, that folder is used instead, and the launcher picks it up on first run too. Set `LARP_DATA_DIR` and `LARP_CACHE_DIR` to use other locations outside the source checkout.
+- **`Fireball-Setup.exe`** installs Fireball for your Windows user. Give it a folder of its own.
+- **`Fireball-win64.zip`** is the portable version. Extract it to a folder you can write to, outside the game folder.
 
-### DLSS 5 Neural Rendering
+To keep the launcher's settings beside the program, create an empty file named `fireball-portable.txt` next to `fireball-launcher.exe` before you open it for the first time. Saves and settings you already have stay where they are.
 
-Neural Rendering is experimental and off by default. It requires native Windows, an active upscaler and a current NVIDIA driver. Use **Get Runtimes** to install the model. GeForce RTX 50 and recognized RTX PRO Blackwell workstation and laptop GPUs require a signed NVIDIA model and confirmation from NGX. GeForce RTX 20/30/40 and recognized RTX A-series and RTX Ada workstation and laptop GPUs prefer the signed model and can use the SHA-256-verified openNR fallback with driver 610.88 or newer. A model number alone, such as RTX 5000, does not identify the architecture.
+## The launcher
 
-### Native DLSS Frame Generation on RTX 20/30/40/50 (Built-in MFG-Unlocker)
+Keep `fireball-launcher.exe`, `fireball.exe` and the `shader-replace` folder together. Pick your game folder on **Home**, then open **System** and install the runtimes it recommends. If one is damaged or missing, use **Repair** or **Install** there. Changes save by themselves.
 
-On NVIDIA RTX GPUs (including RTX 20/30/40 series), the launcher integrates [Universal MFG-Unlocker v1.7.3](https://github.com/dashdogy/MFG-Unlocker) directly alongside NVIDIA Streamline so you get **native DLSS Frame Generation (2×–4×) + NVIDIA Reflex** with much higher visual quality than FSR Frame Generation:
+If the launcher says the Microsoft Edge WebView2 Runtime is missing, install or repair the Evergreen version and open it again. The `fireball.exe` command line works without it.
+
+### System
+
+**PC recommendations** checks the usual causes of crashes and low frame rates: page file, NVIDIA shader cache profile, which graphics card runs `fireball.exe`, hardware-accelerated GPU scheduling, driver version, game files, controller remappers, overlays, memory and disk space. It also suggests settings for your card's video memory. **Apply all recommended** fixes what it can in one go. The page file and GPU scheduling fixes ask for administrator approval and a restart.
+
+### Saves
+
+Open **Saves** to back up, restore or import saves. **Import from another install** finds saves from other builds on your PC. Fireball backs up your current saves before every import.
+
+If you play from the launcher on Windows, your saves and settings stay where they are. If you start `fireball.exe` yourself without choosing a folder, versions after 0.9.6 copy your saves to `%LOCALAPPDATA%\Fireball Data` the first time. The copy is checked, and your old save folder is left as it was. If the copy can't be made, Fireball keeps using the old folder and says so in the log. Shaders are prepared again once.
+
+### Language
+
+New installations follow the Windows display language. Change it under **Settings → Game & Launcher → Launcher Language**. This only changes the launcher. The game has its own text and subtitle settings.
+
+### Opening videos
+
+To watch them, turn off **Settings → Game & Launcher → Skip Intro Movies** before you start the game.
+
+### Going back to an older version
+
+Choose **Help → About → Other versions**, pick a release and confirm **Install and restart**. The launcher and `fireball.exe` change together. Game files, saves and caches stay in place. An older version may ignore newer settings, so keep a copy of your own settings and shaders. If your saves were copied to a new folder, 0.9.6 and older open the old one, with your progress from the day of the copy. Bring newer saves over with **Saves → Import from another install** where it lists them, or copy them by hand. Check for updates to get back to the latest release.
+
+### Mods
+
+Open **Mods** and select **Open folder**. Copy `.dll` or `.asi` files you trust straight into the `mods` folder beside `fireball.exe`, then go back to the launcher to refresh the list. Mods can read your files and run code on your PC.
+
+Close the game before you switch mods on or off. If one doesn't load, look in **Help → Logs**. An extra mods folder, if you set one, is searched first. Duplicate names can be skipped, and ViceHook manages the ASI files next to it.
+
+**Native mods** and **VISE** are separate, so turning native mods off leaves VISE on. If VISE is installed, manage its loader, plugins and scripts in its own section. Luau scripts need `vise-luau.asi`. The launcher leaves conflicting files alone.
+
+On the command line, `FIREBALL_MODS_DIR` adds a search folder and `FIREBALL_NO_MODS=1` turns native mods off.
+
+## Graphics
+
+Most settings are in the launcher under **Settings** and in the game under **F10**. The game reads the launcher's changes at its next start. F10 changes most things right away and says when one needs a restart.
+
+### Upscaling
+
+`upscaler_mode` takes `native` (DLAA with DLSS), `ultra quality`, `quality`, `balanced`, `performance` or `ultra performance`. With DLSS, FSR or XeSS, Auto picks Quality on Series S and Performance on Series X.
+
+Scaled sizes are rounded to whole 16-pixel tiles to keep reflections aligned. At 1920×1080, Quality renders at 1280×720 and Performance at 960×544. DLAA uses the exact output size. The launcher shows the expected size beside each mode, and **F9** shows the real one.
+
+**Game Default (TAAU)** is the game's own upscaler. At 1920×1080 it renders at 1280×720. An older `upscaler = off` setting means the same thing.
+
+For DLAA on Series S, choose an output resolution up to 2560×1440, then DLSS and Native / DLAA. It's experimental there and falls back to Quality if the memory checks fail.
+
+The separate **DLSS model preset** changes how DLSS processes the picture, not the size it renders at.
+
+### Frame generation
+
+**The game can crash with frame generation on, and we don't know why yet.** Leave it off at first. If the game already runs at 40 fps or more, try 2×.
+
+It needs DLSS, FSR or XeSS upscaling. Pick the multiplier and the generator under **Settings → Upscaling & Frame Gen**, or in **F10 → Graphics**.
+
+| Generator | Cards | Multiplier |
+| --- | --- | --- |
+| DLSS | RTX | 2× to 4×, depending on the card. RTX 20 and 30 need the frame generation unlocker |
+| FSR | Most cards | 2× |
+| XeSS | NVIDIA and Radeon, Arc untested | 2×. Up to 4× is there for Arc. Changing to it needs a restart |
+
+**Auto** uses DLSS where your card has it, otherwise FSR. FSR replaced Fireball's own generator in 0.9.6. If your settings still say `fireball`, that now means FSR.
+
+Install the files for the one you want under **System**. For DLSS that is Streamline, plus [Universal MFG-Unlocker 1.7.3](https://github.com/dashdogy/MFG-Unlocker) on RTX 20, 30 and 40 cards. The same settings in `settings.ini`:
 
 ```ini
 upscaler = dlss
@@ -89,134 +110,160 @@ frame_generation = 2x
 reflex = on
 ```
 
-Game Default (TAAU) uses the game’s own upscaler. At 1920×1080 it renders at 1280×720. Existing `upscaler = off` settings keep this behavior.
+For FSR, use `frame_generator = fsr`. For XeSS, install Intel XeSS and use `frame_generator = xess`. You can keep DLSS as the upscaler with either. XeSS uses Intel's swap chain and skips the MFG-Unlocker.
 
-`upscaler_mode` takes `native` (DLAA with DLSS), `ultra quality`, `quality`, `balanced`, `performance` or `ultra performance`.
+FSR frame generation turns itself off after about 8 seconds below 20 fps, or below 40 fps when you're over your video memory. Restart the game to get it back. After a run in which the graphics card stopped responding, the next one starts with frame generation off. F10 tells you when that happens.
 
-For Series S DLAA, select an output resolution up to 2560×1440, then choose DLSS and Native / DLAA. Auto works if it selects DLSS. Native mode is experimental on Series S and falls back to Quality if the memory checks fail.
+When a run starts with FSR frame generation on, its pictures get a graphics queue of their own, so they reach the screen at even times. Restart the game after you turn it on. At low frame rates with VSync off, Fireball holds the pictures to the screen's fixed refresh, so a G-Sync or FreeSync screen doesn't drop below its slowest rate. If something looks wrong, set `FIREBALL_FG_PRESENT_QUEUE=0` or `FIREBALL_FG_FIXED_REFRESH=0` before you start the launcher.
 
-With DLSS, FSR or XeSS, Auto selects Quality on Series S and Performance on Series X. Scaled render sizes round to whole 16-pixel tiles to keep reflection buffers aligned: at 1920×1080, Quality renders at 1280×720 and Performance renders at 960×544 on either profile (1920×1088 for Series X Performance at 3840×2160). DLAA uses the exact output resolution. The launcher shows the expected input size beside each mode. Press F9 to see the game’s actual render and output sizes. The separate DLSS model preset changes how DLSS processes the image.
+[Reflex Frame Warp](frame-warp.md) has its own page.
 
-Choose **Performance overlay size** in **Graphics** or **F10 → HDR & FX** to resize the F9 panel from 75% to 200%. The panel shrinks to fit smaller windows. The default is 100%. An explicit `LARP_PANEL_SCALE` value such as `125%` overrides the saved size.
+### DLSS 5 Neural Rendering
 
-**XeSS frame generation** — Install **Intel XeSS** under **Runtimes**, set **Frame generation** to **2x**, then select **XeSS** as the **Frame generator** on NVIDIA or AMD. Restart the game. You can keep DLSS as your upscaler. This selects Intel’s swap chain and skips MFG Unlocker. It does not load a separate XeSS engine from an external SM86 pack.
+Experimental and off by default. It needs Windows, an active upscaler and a current NVIDIA driver. Install the model under **System**.
 
-FSR is also available for both upscaler and frame generator (`frame_generator = fsr`, `frame_generation = 2x`). The benchmark figures below count native rendered frames with frame generation disabled.
+GeForce RTX 50 and the RTX PRO Blackwell cards Fireball recognizes need a model signed by NVIDIA and confirmation from NGX. GeForce RTX 20, 30 and 40, and the RTX A-series and RTX Ada cards it recognizes, prefer the signed model and can fall back to openNR, checked by SHA-256, with driver 610.88 or newer. A model number alone, such as RTX 5000, doesn't say which generation a card is.
 
-### PC Setup
+### HDR
 
-The launcher's **PC Setup** page checks the usual causes of crashes and low frame rates: pagefile, NVIDIA shader cache profile, which GPU runs `fireball.exe` on PCs with two GPUs, hardware-accelerated GPU scheduling, driver version, game files, controller remappers, overlays, RAM and disk space, plus settings for your card's VRAM. **Apply all recommended** fixes them in one go (pagefile and GPU scheduling ask for administrator approval and a restart). Coming from LarpCity? The same page finds your LarpCity saves and imports them, backing up Fireball's own saves first.
+Turn on HDR in Windows, enable **HDR10** in **Settings → Display** and restart the game. Adjust the picture there or live in **F10 → Display**. **Default** keeps the game's own picture settings. Other values override the game's HDR menu each time it applies settings.
 
-### Mods
+- **HDR peak brightness** (`hdr_peak_brightness`) sets the brightest highlights, from 300 to 4000 nits. Match it to your display. The game's own value is 1000. **Default** lowers that to the peak your display reports, but not below 300. F10 shows both numbers.
+- **HDR black level** (`hdr_black_level`) sets how dark shadows get. Lower is deeper.
+- **HDR brightness** (`hdr_brightness`) sets the overall brightness below the peak. This and the black level go from 0 to 100 in steps of 5 and start at 50.
+- **HDR HUD brightness** (`hdr_paper_white`) sets the HUD, menus and overlays, from 80 to 500 nits. The default is 150. If you start `fireball.exe` directly, `FIREBALL_HDR_PAPER_WHITE` works too. The launcher clears that variable, so use the slider there.
 
-Open **Mods** in the launcher and select **Open folder**. Copy trusted `.dll` or `.asi` files directly into the `mods` folder beside `fireball.exe`. Return to the launcher to refresh the list. Mods can access your files and run code on your PC.
+If the picture starts dim, change an HDR value in F10 and change it back. Fireball normally nudges the black level for one frame shortly after the world appears, to make the game refresh its HDR settings. `FIREBALL_HDR_REFRESH=0` turns that off for troubleshooting.
 
-Close the game before switching mods on or off. The next launch uses the enabled files. Check **Console** for load errors. The optional extra folder is searched first. Duplicate names can be skipped, and ViceHook manages nearby ASI files.
+### Ultrawide
 
-**Native mods** and **VISE** are separate. Disabling native mods leaves VISE active. If VISE is installed, manage its loader, plugins and scripts in its own section. Luau scripts need `vise-luau.asi`. The launcher leaves conflicting files alone.
+Turn on **Settings → Display → Ultrawide**, or set `FIREBALL_ULTRAWIDE=1`, to play at your monitor's own resolution: 21:9, 32:9 or any other shape, with the HUD, menus and loading art fitted to it. It's built into `fireball.exe` and off by default. On a 16:9 screen you don't need it.
 
-For command-line use, `LARP_MODS_DIR` adds a search folder and `LARP_NO_MODS=1` disables native mods.
+Its options, such as a fixed `res_x` and `res_y`, `fov_scale`, `hud_scale` and `disable_upscaling`, are in `ultrawide\uw-options.ini` beside `fireball.exe`. The file is made the first time you start with it on.
 
-### Ultrawide (built-in VI-Ultrawide)
+You can also just pick **3440×1440** or a 16:10 size under **Resolution**, or set `FIREBALL_RESOLUTION=3440x1440`. Those sizes bring the same fixes even with the Ultrawide switch off, and ignore `uw-options.ini`. To go back, turn Ultrawide off and choose Default or a 16:9 resolution.
 
-Turn on **Ultrawide** in the launcher's Graphics page (or set `LARP_ULTRAWIDE=1`) to play at your monitor's own resolution: 21:9, 32:9 or any other shape, with the HUD and menus laid out for it and the loading art fitted. It is built into `fireball.exe` (no `dxgi.dll` needed). Its options (a fixed `res_x`/`res_y` instead of the monitor's, `fov_scale`, `hud_scale`, `disable_upscaling`, ...) are in `ultrawide\uw-options.ini` beside `fireball.exe`, created on the first start with it on. Off by default; 16:9 players need nothing.
+### First-person camera
 
-**Ultrawide and 16:10 monitors** — Choose **3440×1440** or a 16:10 size under **Resolution**, or set `LARP_RESOLUTION` to a preset such as `3440x1440`. These presets use VI-Ultrawide’s resolution, aspect ratio and UI fixes automatically, even with the Ultrawide toggle off. They ignore `uw-options.ini`. To return to a standard mode, turn off Ultrawide and choose Default or a 16:9 resolution.
+This needs game version 1.0.2.1. **F7** switches the view. Set the field of view under **Settings → Effects & Camera → First-person FOV**, or in **F10 → Display** while first person is on. **Default** keeps the original camera. Otherwise choose 70° to 120°, measured horizontally on a 16:9 screen. Zoom and camera effects can change what you see.
 
-### Native PC Keyboard & Mouse Controls
+### Screen effects
 
-Fireball ships with native 1:1 raw mouse aiming, context-aware per-seat driving/boat/aircraft controls, surgical native RAGE actions (`H` headlights, `G` quick throw/detonate, `X` swap camera shoulder, `Ctrl` underwater dive, `RMB` drive-by aim without braking, scroll-wheel weapon switching, 0 ms minigame right-stick detection), PC keyboard key-cap / PlayStation button prompts, and a live in-game **`F10 → Controls`** editor (ported from `CNF-Mouse-Keyboard`, `Night6767/NativeKeyboardandMouse`, `Darner`, and `larpcity/larp`, GPL-3.0-or-later).
+These are under **Settings → Effects & Camera** and in **F10 → Graphics**. The five experimental ones are on by default, and changing them needs a restart.
 
-Keep your current controller scheme. With the default keyboard bindings, use **Shift** to run, **Space** to jump or use the handbrake, **Ctrl** to crouch or lean, **N** for the horn, and **Enter** to confirm menus. For automatic repeated taps, assign **Shift** to **Auto-Sprint Key** and choose **Tap A** under **Sprint Mode**. To mute controller feedback, set **Vibration & Haptics Strength** to **0** in the game's controller settings.
+| Setting | Key and variable | What it does |
+| --- | --- | --- |
+| Motion blur | `motion_blur` | Blur from the camera and moving objects |
+| Depth of field | `depth_of_field`, `FIREBALL_DEPTH_OF_FIELD=0` | Experimental. Off keeps everything in focus |
+| Vignette | `vignette`, `FIREBALL_VIGNETTE=0` | Experimental. Off stops the corners being darkened. A few shaders are prepared again |
+| Aim and speed vignette | `aim_vignette`, `FIREBALL_AIM_VIGNETTE=0` | Experimental, game version 1.0.2.1. Off removes the extra darkening when you aim or drive fast |
+| Dark screen edges | `dark_edges`, `FIREBALL_DARK_EDGES=0` | Experimental and partial. If you see square blocks with it off, turn it back on |
+| Heat haze | `heat_haze`, `FIREBALL_HEAT_HAZE=0` | Experimental. Off removes the heat shimmer and keeps the sky and atmosphere |
 
-**Partial trigger pressure** — For a minigame that needs a steady trigger, hold **U** for LT or **O** for RT. Each starts at 50%. For a single-trigger prompt, a vehicle interaction, or a minigame that doesn't detect these keys, hold **Alt** as well (the default **RightStickMouse** modifier).
+### Performance overlay
 
-| Hold | Decrease | Increase |
+**F9** shows it. Resize it from 75% to 200% with **Performance overlay size** in **Settings → Display** or **F10 → Display**. It shrinks to fit small windows. `FIREBALL_PANEL_SCALE=125%` overrides the saved size.
+
+### Photo mode
+
+Use the game's capture action in photo mode to save a full-size PNG. It goes to the `screenshots` folder in Fireball's data folder. Run `fireball.exe config` to see where that is. HDR pictures are converted to SDR for the PNG.
+
+## Controls
+
+### Hotkeys
+
+| Key | What it does |
+| --- | --- |
+| `F5` | Forces the on-foot controls on or off |
+| `F6` | Locks or frees the mouse pointer |
+| `F7` | First-person view |
+| `F8` | Vehicle camera auto-center: `auto`, `off` or `on` |
+| `[` and `]` | Mouse aim sensitivity |
+| `F9` | Performance overlay |
+| `F10` | Settings, with controls and key bindings |
+| `Alt`+`Enter` | Borderless full screen |
+
+### Keyboard and mouse
+
+Mouse aim is raw 1:1, and the keys follow what you're doing: on foot, driving, in a boat or flying. Prompts can show keys or PlayStation buttons. Change bindings in **F10 → Key bindings** or in the launcher under **Settings → Mouse & Keyboard**. You can also edit `bindings.ini` while you play, and the game reloads it when you save.
+
+The defaults to know:
+
+| Key | What it does |
+| --- | --- |
+| `Shift` | Run |
+| `Space` | Jump, or handbrake |
+| `Ctrl` | Crouch or lean, or dive while swimming |
+| `Enter` | Confirm in menus |
+| `H` / `N` | Headlights / horn |
+| `G` | Quick throw while aiming, or detonate |
+| `X` | Swap shoulder while aiming |
+| Right mouse button | Aim, also from a car without braking |
+| Mouse wheel | Switch weapon |
+
+To sprint without tapping, put **Shift** on **Auto-Sprint** and set the sprint mode to **Tap A**.
+
+**Flying.** With keyboard driving on, use **W/S** for throttle, **Shift/Ctrl** for pitch, **Q/E** for yaw and **G** for landing gear. Throttle follows your forward and back keys. Give pitch two keys that don't clash with anything to keep it that way. If either one has no usable key, forward and back control pitch instead.
+
+**Partial trigger pressure.** Some minigames want a steady trigger. Hold **U** for LT or **O** for RT. Each starts at 50%.
+
+| Hold | Less | More |
 | --- | --- | --- |
 | **U** for LT | **7** | **8** |
 | **O** for RT | **9** | **0** |
 
-Use the top row of number keys. Release the number to keep that pressure, then release **U** or **O** to let go of the trigger. You can hold both triggers at different levels. For example, to steady engine RPM, hold **Alt + O**, tap **9** or **0** until the gauge is in range, then keep holding **Alt + O**. Existing key assignments take priority. In detected two-trigger minigames, the mouse buttons also raise pressure gradually while held and lower it on release.
+Use the number keys in the top row. Let go of the number to keep that pressure, and let go of **U** or **O** to release the trigger. You can hold both at different levels. If a minigame doesn't react, or for a single-trigger prompt or something in a vehicle, hold **Alt** as well (the default **RightStickMouse** key). To steady engine revs, for example, hold **Alt + O**, tap **9** or **0** until the gauge is in range, and keep holding **Alt + O**. Keys you've already assigned come first. In two-trigger minigames that Fireball detects, the mouse buttons also build up pressure while held and lower it on release.
 
-**Aircraft** — With keyboard driving enabled, pilots use **W/S** for throttle, **Shift/Ctrl** for pitch, **Q/E** for yaw and **G** for landing gear. Throttle follows the forward and back bindings. Choose two non-conflicting pitch keys under **Vehicles & Aircraft** to keep those keys on throttle. If either direction has no usable key, forward and back control pitch instead.
+### Controllers
 
-- **Live hotkeys:** `F5` Force On-Foot toggle · `F6` cursor lock/unlock · `F7` First-Person View · `F8` cycle vehicle camera auto-center (`auto` 1.5 s / `off` / `on`) · `[` / `]` live AimSensitivity · `F9` performance HUD · `F10` settings & live Controls · `Alt+Enter` borderless fullscreen toggle.
+If a PlayStation controller doesn't respond, install **SDL3** under **System**, choose **SDL** under **Settings → Controller → PlayStation input** and restart the game. **Native input** gives that controller priority and pauses the others while it reports input. **Auto** respects environment overrides you already have. Your trigger and vibration settings stay the same.
 
-### Photo mode export
+With more than one controller connected, Auto checks for doubled input from remapping software. That can delay PlayStation buttons by about 16 ms. Pressing buttons on two controllers at once can look like a double.
 
-Use the game's capture action in photo mode to save a full-size SDR PNG. The file is in the `screenshots` folder under Vodka's active data directory. Run `fireball.exe config` to see the directory, or set `LARP_DATA_DIR` to choose it. HDR10 captures are converted to SDR for the PNG.
+If the mouse pointer stays visible while you use a controller, try `FIREBALL_HIDE_PAD_CURSOR=1`. To turn vibration off, set **Vibration & Haptics Strength** to **0** in the game's controller settings.
 
-### Post-Processing & Screen Effects
+## Command line
 
-In **Settings → Graphics → Post-Processing & Screen Effects** (also in `settings.ini` and the in-game `F10` menu), you can toggle:
-
-- **Motion Blur** (`motion_blur`) — camera and object motion blur.
-- **Depth of Field** (`depth_of_field` / `LARP_DEPTH_OF_FIELD=0`) — *experimental*; disables depth-of-field blur so everything stays in focus.
-- **Vignette** (`vignette` / `LARP_VIGNETTE=0`) — *experimental*; disables final-pass corner darkening (re-translates only the ~13 composite shaders on next launch).
-- **Aim & Speed Vignette** (`aim_vignette` / `LARP_AIM_VIGNETTE=0`) — *experimental, build 1.0.2.1*; disables the extra dark vignette and exposure shift while aiming or driving fast.
-- **Dark Screen Edges** (`dark_edges` / `LARP_DARK_EDGES=0`) — *experimental, partial*; disables the dark top/bottom/side screen gradients in both the composite and local-exposure grid.
-- **Heat Haze** (`heat_haze` / `LARP_HEAT_HAZE=0`) — *experimental*; takes the built-in zero-heat-haze skip path in `PS_EarlyComposite_HeatHaze_*` and `CS_*ApplyDiffusionInScattering_HeatHaze`, removing heat shimmer distortion while keeping sky and atmospheric scattering intact.
-
-All five shader/hook toggles default to **On** (leaving the title's look and full shader cache untouched until toggled off).
-
-## Performance
-
-Measured on an **RTX 3070 8 GB** + **Ryzen 5 7600 (6C/12T)**, Xbox Series S preset, **1920×1080**, **DLSS Quality (Preset K)**, **Hardware Ray Tracing ON**, **Native / Frame Generation OFF**, 8 subrender workers, warm caches:
-
-### VODKA v0.4.0 vs LarpCity `v1.2.6-rc.2` (Back-to-Back Warm Runs, `-NoCardTimes`)
-
-| Benchmark | **VODKA v0.4.0** | LarpCity `v1.2.6-rc.2` (`06c7b857`) | Gain |
-| --- | ---: | ---: | ---: |
-| **City — Median (120 s open world)** | **`30.4 fps`** (`33.0 ms`) | `25.4 fps` (`39.4 ms`) | **+19.7%** (`+5.0 fps` / `-6.4 ms`) |
-| **City — Matched Draws (`8.4k–9.1k`)** | **`29.8 fps`** | `26.0 fps` | **+14.6%** (`+3.8 fps`) |
-| **City — 1% Low (p99 frametime)** | **`23.4 fps`** (`42.8 ms`) | `20.4 fps` (`49.1 ms`) | **+14.7%** (`+3.0 fps`) |
-| **City — CPU Frame Prep** | **`3.9 ms`** | `6.3 ms` | **-38.1%** (`-2.4 ms`) |
-| **Prologue — Median (best of 2 `rc.2`)** | **`47.0 fps`** | `43.2 fps` | **+8.8%** (`+3.8 fps`) |
-| **Prologue — 1% Low (p99 frametime)** | **`36.2 fps`** | `33.0 fps` | **+9.7%** (`+3.2 fps`) |
-| **Prologue — Peak VRAM** | **`6,122 MB`** | `6,414 MB` | **-292 MB** |
-
-### Deterministic Prologue Cutscene (Historical Progression, `-NoCardTimes`)
-
-| Metric / Draw Band | Original `cnf` v2 (`ce75e9b`) | **VODKA v0.2.2** | **VODKA v0.3.0 (Fat LTO + PGO)** | Gain vs `cnf` v2 |
-| --- | --- | --- | --- | --- |
-| **Overall Median FPS** | `40.20 fps` (`25.60 ms`) | `49.70 fps` (`20.10 ms`) | **`49.70 fps`** (`20.10 ms`) | **+23.6%** (`-5.50 ms`) |
-| **Overall Mean FPS** | `36.34 fps` | `45.59 fps` | **`47.11 fps`** | **+29.6%** |
-| **500–2000 draws** (interior / close-ups) | `43.80 fps` (`23.90 ms`) | `52.50 fps` (`19.10 ms`) | **`55.20 fps`** (`18.10 ms`) | **+26.0%** (`-5.80 ms`) |
-| **3000–4500 draws** (heavy outdoor / water) | `27.60 fps` (`36.20 ms`) | `35.90 fps` (`27.80 ms`) | **`38.60 fps`** | **+39.9%** |
-| **4500–7000 draws** (peak complexity) | `31.50 fps` (`31.70 ms`) | `35.90 fps` (`27.80 ms`) | **`36.90 fps`** | **+17.1%** |
-| **Time to World Entry** | `60.5 s` | `52.4 s` | **`42.4 s`** | **-29.9%** (`-18.1 s`) |
-| **Peak VRAM** | `7511 MB` | `7428 MB` | **`6415 MB`** | **-1096 MB** |
-
-### Apples-to-Apples Same-Path `v0.2.2` → `v0.3.0` Progression (`LARP_CARD_TIMES=1`, `-Fast`)
-
-| Build (same binary path & warm cache) | Overall Median | Mean | 1% Low | CPU Prep Median | `500–2000` draws | `3000–4500` draws |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **VODKA v0.2.2** baseline | `38.70 fps` (`26.00 ms`) | `39.67 fps` | `25.40 fps` | `6.20 ms` | `49.50 fps` (`22.00 ms`) | `30.20 fps` |
-| **VODKA v0.3.0 (Fat LTO + PGO)** | **`50.00 fps`** (`20.00 ms`) | **`47.14 fps`** | **`33.40 fps`** | **`3.00 ms`** | **`55.70 fps`** (`18.40 ms`) | **`37.60 fps`** |
-| **Net `v0.3.0` Gain vs `v0.2.2`** | **+11.30 FPS (+29.2%)** | **+7.47 FPS** | **+8.00 FPS (+31.5%)** | **-3.20 ms (>2×)** | **+6.20 FPS (-3.60 ms)** | **+7.40 FPS (+24.5%)** |
-
-### Open-World City Stress Test (`v0.3.0`, 15 s warmup + 120 s measurement, `-NoCardTimes`, 7000+ draws)
-
-- **Overall:** **`33.00 fps` median** (`30.30 ms`), **`32.96 fps` mean**, **`48.4 s` world entry**, **`5867 MB` peak VRAM** (with NVIDIA DXCache trimmer reclaiming up to **~3.0 GB** of system RAM working set and `sendprep` gaining up to **1.29 ms/frame** of CPU/GPU overlap).
-- **By draw band:** `3000–4500`: **`37.70 fps`** · `4500–7000`: **`33.10 fps`** · `7000+`: **`32.00 fps`** (`31.30 ms`).
-
-In addition to Sprints 1–8 (which cut D3D12 command-list submissions from **152.5 to 78 lists/frame** and stripped >28,000 static DXIL instructions while keeping bit-exact unfused `SV_Position` invariance), `v0.3.0` adds Fat LTO + Prologue/City PGO (`x86-64-v3`), `RaytraceVBuffer` release-counter removal & `RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES` across 81 compute RT shaders, VRAM `LiveSlab` + `PREFER_FAST_TRACE` DXR acceleration, lock-free descriptor & region hot paths, 8 GB VRAM size-segregated heaps + `ownedslab` + `placeline`, split `sendprep` submissions, the complete **Gimzzy v3.0.0** audio-crackling and RAM/VRAM leak fix pack, and `larp-shader` exact mesh output counts & native f16/interp fixes. See the [changelog](../CHANGELOG.md) for full details.
-
-### Offline shader prewarming
-
-To pre-translate shaders into the active `LARP_CACHE_DIR\shaders` cache before launching (also integrated into the GUI launcher):
+Open PowerShell in the Fireball folder. This downloads the runtimes and starts the game. The downloader checks each file against a pinned SHA-256 and saves the license terms beside it. Use `-Components D3D12` if you only want the Direct3D runtime.
 
 ```powershell
-.\fireball.exe prepare-shaders 'F:\Games\Xbox Series Title' --pipelines
+.\scripts\get-runtimes.ps1 -Components D3D12,DLSS,Streamline,MFG,FSR,SDL3
+$env:FIREBALL_DLSS_PATH = Join-Path $PWD.Path 'dlss'
+$env:FIREBALL_STREAMLINE_DIR = Join-Path $PWD.Path 'streamline'
+$env:FIREBALL_MFG_UNLOCKER = Join-Path $PWD.Path 'mfg\MFGUnlocker.dll'
+$env:FIREBALL_FSR_PATH = Join-Path $PWD.Path 'fsr'
+$env:FIREBALL_RESOLUTION = '1920x1080'
+$env:FIREBALL_FRAME_RATE = '60'
+.\fireball.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
 ```
 
-Choose **Settings → Advanced → Shader preparation**. **Full** is the launcher default. **Balanced** prepares compute shaders and graphics shaders used in previous draws. **Fast** translates shaders without preparing pipelines. On the command line, use `--prepare-mode full`, `--prepare-mode balanced` or `--prepare-mode fast`. The CLI defaults to Fast. The existing `--pipelines` flag selects Full and cannot be combined with `--prepare-mode`.
+`.\fireball.exe config` shows the data and cache folders in use. If there's already a `data` or `cache` folder beside `fireball.exe`, as in a portable installation, Fireball uses that instead. `FIREBALL_DATA_DIR` and `FIREBALL_CACHE_DIR` move them.
+
+### Preparing shaders
+
+The launcher does this for you. From the command line:
+
+```powershell
+.\fireball.exe prepare-shaders 'F:\Games\Xbox Series Title' --prepare-mode full
+```
+
+- **Full** prepares everything it can before you play. It's the launcher's default.
+- **Balanced** prepares compute shaders and the graphics shaders your game has used before.
+- **Fast** only translates shaders. It's the command line's default.
+
+In the launcher, the choice is under **Settings → Advanced → Shader preparation**. The older `--pipelines` flag means Full and can't be combined with `--prepare-mode`.
+
+Keep the shader cache when you update. Fireball reuses what still fits, and the first start may take longer while it checks.
+
+## Measuring performance
+
+We don't have benchmark numbers for the current version. To compare builds or settings yourself, follow [how we measure](development/performance.md). Count frames with frame generation off, because generated frames hide what the game really does.
 
 ## Diagnosing long frames
 
-For a repeatable GPU crash, enable **Settings → Advanced → GPU crash details** before launching again. This adds diagnostic overhead. Turn it off after collecting the log. Command-line users can set `LARP_D3D12_DRED=hw` for hardware breadcrumbs on supported devices.
+For a repeatable GPU crash, enable **Settings → Advanced → GPU crash details** before launching again. This adds diagnostic overhead. Turn it off after collecting the log. Command-line users can set `FIREBALL_D3D12_DRED=hw` for hardware breadcrumbs on supported devices.
 
-Keep the shader cache when updating. Upgrading to v0.7.7 requires one shader rebuild. Future updates can reuse unchanged translations when your GPU profile and settings match the verified shader table. The first launch can take longer while Fireball refreshes the pipeline manifest. It loads previously used pipelines and shadow casters while there is enough free RAM and Windows commit space.
+While the game loads, Fireball also loads the pipelines and shadow casters you used before, as long as there is enough free memory.
 
 The log reports frame intervals of 65 ms or more after startup. Search for `hitch: frame interval` and `DLSS frame generation: paused`. Times are in milliseconds. The preparation, wait and presentation counters can overlap, so adding them can overstate the delay.
 
@@ -230,21 +277,24 @@ Optional environment variables for troubleshooting are listed below. Restart the
 
 | Variable | Effect |
 | --- | --- |
-| `LARP_HITCH_MS=100` | Log frames of 100 ms or longer. Set to `0` to disable these reports. |
-| `LARP_HOST_RAM_FLOOR_MB=768` | Skip new optional GPU copies when free system memory drops below 768 MiB. Off by default. Host copies may take more memory and run slower. |
-| `LARP_THIN_PRIORITY=normal` | Restore the previous translator thread priority and Windows power policy. |
-| `LARP_THIN_PRIORITY=normal-unthrottled` | Keep translator threads at normal priority while requesting the same Windows power policy as the default demand mode. Use this to test priority inheritance separately from power throttling. |
-| `LARP_BG_ECORES=0` | Disable background efficiency-core placement on hybrid CPUs. |
-| `LARP_ADAPTIVE_MIP_LIMITS=1` | Experimental. Allow up to four times as many texture requests per frame after two slow frames. Keeps the game's page budget and returns to normal under RAM or VRAM pressure. Off by default. |
-| `LARP_IN_WORLD_PIPELINE_WORKERS=2` | Limit pipeline workers after startup to two, capped by the startup worker count. |
-| `LARP_LAZY_PIPELINES=1` | Skip replay of the full pipeline list. Compute, bake, cull and previously used graphics pipelines still load at startup. Leave Lazy Pipeline Compilation off for the smoothest first visit to a scene. |
-| `LARP_DRAWN_RETRY=0` | Restore the previous startup order and memory rules for graphics pipelines from earlier sessions, for comparisons: with under 2 GiB of RAM free they are released and not retried. By default those that make a draw wait are made first and kept while 2 GiB of commit and 256 MiB of RAM are free, up to an estimated 256 MiB. Released ones are retried in batches at the end of loading and while playing, when memory allows. |
-| `LARP_SHED_EARLY=0` | Keep the host code of every shader read at startup in RAM until the whole pipeline list is made, as before, for comparisons. By default each is released once no queued pipeline reads it and the shader cache on disk has the same bytes. |
-| `LARP_AMBIENT_READY=0` | Low-end mode: have each point of the indirect light's stand-in work out every cell of the picture for itself, as before, for comparisons. By default what is the same for all points is worked out once a frame. The light is the same. |
-| `LARP_PIPELINE_BANNER=startup` | Show compilation progress only during startup. The launcher's hide option still takes precedence. |
-| `LARP_KEEP_GRAPHICS_PIPELINES=base` | Keep extra base pipelines in RAM. `all` adds quad variants. Both can increase startup time and memory use. Extra retention stops below 4 GiB of physical or commit headroom. Leave unset for selective preloading. |
-| `LARP_RR_PREWARM_SR=0` | Skip early creation of the fallback upscaler on high-memory GPUs. |
-| `LARP_DLSS_KEEP_SR=1` | Keep Super Resolution resident alongside Ray Reconstruction on all GPUs. By default, GPUs under 10 GiB DXGI budget (or with under 1 GiB headroom) release idle Super Resolution after 3 s of clean Ray Reconstruction to avoid duplicate VRAM use, with a 15 s backoff if the game alternates rapidly. Set `=0` to always release on any GPU. |
+| `FIREBALL_FG_PRESENT_QUEUE=0` | Show FSR frame generation's pictures behind the game's own work on the graphics card, as in 0.9.6. |
+| `FIREBALL_FG_FIXED_REFRESH=0` | Let a G-Sync or FreeSync screen follow frame generation at any frame rate. |
+| `FIREBALL_AMBIENT_SPOT=0` | Low-end mode: let a bright window or lamp light the wall beside it at once, as in 0.9.6. |
+| `FIREBALL_HITCH_MS=100` | Log frames of 100 ms or longer. Set to `0` to disable these reports. |
+| `FIREBALL_HOST_RAM_FLOOR_MB=768` | Skip new optional GPU copies when free system memory drops below 768 MiB. Off by default. Host copies may take more memory and run slower. |
+| `FIREBALL_THIN_PRIORITY=normal` | Restore the previous translator thread priority and Windows power policy. |
+| `FIREBALL_THIN_PRIORITY=normal-unthrottled` | Keep translator threads at normal priority while requesting the same Windows power policy as the default demand mode. Use this to test priority inheritance separately from power throttling. |
+| `FIREBALL_BG_ECORES=0` | Disable background efficiency-core placement on hybrid CPUs. |
+| `FIREBALL_ADAPTIVE_MIP_LIMITS=1` | Experimental. Allow up to four times as many texture requests per frame after two slow frames. Keeps the game's page budget and returns to normal under RAM or VRAM pressure. Off by default. |
+| `FIREBALL_IN_WORLD_PIPELINE_WORKERS=2` | Limit pipeline workers after startup to two, capped by the startup worker count. |
+| `FIREBALL_LAZY_PIPELINES=1` | Skip replay of the full pipeline list. Compute, bake, cull and previously used graphics pipelines still load at startup. Leave Lazy Pipeline Compilation off for the smoothest first visit to a scene. |
+| `FIREBALL_DRAWN_RETRY=0` | Restore the previous startup order and memory rules for graphics pipelines from earlier sessions, for comparisons: with under 2 GiB of RAM free they are released and not retried. By default those that make a draw wait are made first and kept while 2 GiB of commit and 256 MiB of RAM are free, up to an estimated 256 MiB. Released ones are retried in batches at the end of loading and while playing, when memory allows. |
+| `FIREBALL_SHED_EARLY=0` | Keep the host code of every shader read at startup in RAM until the whole pipeline list is made, as before, for comparisons. By default each is released once no queued pipeline reads it and the shader cache on disk has the same bytes. |
+| `FIREBALL_AMBIENT_READY=0` | Low-end mode: have each point of the indirect light's stand-in work out every cell of the picture for itself, as before, for comparisons. By default what is the same for all points is worked out once a frame. The light is the same. |
+| `FIREBALL_PIPELINE_BANNER=startup` | Show compilation progress only during startup. The launcher's hide option still takes precedence. |
+| `FIREBALL_KEEP_GRAPHICS_PIPELINES=base` | Keep extra base pipelines in RAM. `all` adds quad variants. Both can increase startup time and memory use. Extra retention stops below 4 GiB of physical or commit headroom. Leave unset for selective preloading. |
+| `FIREBALL_RR_PREWARM_SR=0` | Skip early creation of the fallback upscaler on high-memory GPUs. |
+| `FIREBALL_DLSS_KEEP_SR=1` | Keep Super Resolution resident alongside Ray Reconstruction on all GPUs. By default, GPUs under 10 GiB DXGI budget (or with under 1 GiB headroom) release idle Super Resolution after 3 s of clean Ray Reconstruction to avoid duplicate VRAM use, with a 15 s backoff if the game alternates rapidly. Set `=0` to always release on any GPU. |
 
 ## Build from source
 
@@ -259,7 +309,7 @@ Run checks from the repository root in PowerShell. The launcher check installs t
 .\scripts\tests\build-release.ps1     # Temporary packaging fixtures
 ```
 
-Keep `shader-replace` beside `fireball.exe` when moving a build. If you use a custom Cargo target directory, build with that directory selected to stage the matching shaders. You can also point `LARP_SHADER_REPLACE` to an existing compiled shader folder.
+Keep `shader-replace` beside `fireball.exe` when moving a build. If you use a custom Cargo target directory, build with that directory selected to stage the matching shaders. You can also point `FIREBALL_SHADER_REPLACE` to an existing compiled shader folder.
 
 Keep Cargo build outputs separate for each checkout. Sharing a target directory between checkouts can reuse stale binaries. Cargo's registry cache can still be shared. Replacement shaders compile with up to four DXC workers. Use `cargo build -j 1` to compile them serially.
 
@@ -269,7 +319,7 @@ To package a clean checkout, run the release script. For a local test build with
 .\scripts\build-release.ps1
 ```
 
-The script builds `fireball.exe` with `-C target-cpu=x86-64-v3` and bundles it with `fireball-launcher.exe` and the replacement shaders. It writes the portable folder, ZIP, installer and checksums under `dist\`. Use `-SkipInstaller` for a portable build. This also removes any previous installer from `dist\`. Use `-TargetDir` for a dedicated Cargo output directory or `-SkipBuild` to repackage an existing compatible release build. Extract the resulting ZIP outside the checkout and follow the quick start.
+The script builds `fireball.exe` with `-C target-cpu=x86-64-v3` and bundles it with `fireball-launcher.exe` and the replacement shaders. It writes the portable folder, ZIP, installer and checksums under `dist\`. Use `-SkipInstaller` for a portable build. This also removes any previous installer from `dist\`. Use `-TargetDir` for a dedicated Cargo output directory or `-SkipBuild` to repackage an existing compatible release build. Extract the resulting ZIP outside the checkout and follow the [install steps](#install).
 
 ## License
 

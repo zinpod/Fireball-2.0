@@ -291,7 +291,7 @@ fn resolve_xess_dir() -> Result<std::path::PathBuf, String> {
             }
         }
     }
-    Err("LARP_XESS_PATH unset (and libxess_fg.dll/libxell.dll not found beside exe or in xess\\)".to_owned())
+    Err("FIREBALL_XESS_PATH unset (and libxess_fg.dll/libxell.dll not found beside exe or in xess\\)".to_owned())
 }
 
 fn load() -> Result<Api, String> {

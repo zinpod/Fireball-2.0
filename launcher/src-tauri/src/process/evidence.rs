@@ -35,17 +35,29 @@ pub(super) enum SdkFailure {
     Xdxr,
 }
 
+/// What follows the program's name in a line it writes about itself. Cores up to 0.9.6 put
+/// `larp: ` there.
+pub(crate) fn core_line(line: &str) -> Option<&str> {
+    line.strip_prefix("fireball: ").or_else(|| line.strip_prefix("larp: "))
+}
+
+/// The patched copy of the title that the core loads, under its name today or up to 0.9.6.
+pub(super) fn is_title_image(module: &str) -> bool {
+    (module.starts_with("fireball-image-") || module.starts_with("larp-image-")) && module.ends_with(".dll")
+}
+
 pub(super) fn archive_breakpoint(header: &str) -> bool {
-    header
-        .strip_prefix("larp: unhandled exception 0x80000003 at larp-image-")
+    core_line(header)
+        .and_then(|line| line.strip_prefix("unhandled exception 0x80000003 at "))
+        .and_then(|site| site.strip_prefix("fireball-image-").or_else(|| site.strip_prefix("larp-image-")))
         .and_then(|site| site.strip_suffix(".dll+0x4da6315"))
         .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Only the loader's trapping policy emits this header (YCX81, #1327).
 pub(super) fn trapped_import(line: &str) -> Option<&str> {
-    let import = line
-        .strip_prefix("larp: unimplemented import ")?
+    let import = core_line(line)?
+        .strip_prefix("unimplemented import ")?
         .strip_suffix(" called")?;
     let (dll, symbol) = import.split_once('!')?;
     (!dll.is_empty()
@@ -132,11 +144,12 @@ impl Diagnostics {
         }
         let trimmed = lower.trim();
         let import_trap = kind == Kind::Play && trapped_import(&line.text).is_some();
-        let gpu_failure = trimmed.starts_with("larp: host gpu failure:");
+        let core = core_line(trimmed).unwrap_or_default();
+        let gpu_failure = core.starts_with("host gpu failure:");
         if import_trap
-            || trimmed.starts_with("larp: unhandled exception ")
+            || core.starts_with("unhandled exception ")
             || gpu_failure
-            || trimmed.starts_with("larp: windows commit limit reached")
+            || core.starts_with("windows commit limit reached")
             || trimmed.starts_with("llvm error: out of memory")
         {
             // #908: the runtime can continue after device creation failed. Only
@@ -173,7 +186,7 @@ impl Diagnostics {
             self.fault.push(if import_trap || gpu_failure {
                 line.text.clone()
             } else {
-                line.text.trim().trim_start_matches("larp: ").to_owned()
+                core_line(line.text.trim()).unwrap_or(line.text.trim()).to_owned()
             });
         } else if !self.fault.is_empty()
             && self.fault.len() < 9

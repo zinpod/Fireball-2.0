@@ -15,7 +15,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 
 async function refreshReady(): Promise<void> {
-  const allKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings', 'shaderReplace']
+  const allKeys: (keyof Paths)[] = ['gameDir', 'coreExe', 'dataDir', 'cacheDir', 'bindings', 'shaderReplace']
   const snapshot = allKeys.map(k => state.config.paths[k])
 
   const game = state.config.linux?.gameFile || state.config.paths.gameDir
@@ -147,7 +147,7 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
     }
     if (reloadBindings && key !== 'gameDir') invalidateBindings()
     if (key === 'mfgUnlocker') state.config.launch.mfgUnlocker = value
-    else if (!edit && key !== 'larpExe' && key !== 'gameDir') state.config.paths[key] = value
+    else if (!edit && key !== 'coreExe' && key !== 'gameDir') state.config.paths[key] = value
     if (key === 'dataDir') {
       state.saveSourcesRequest++
       state.saveSources = null
@@ -172,7 +172,7 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
         state.cacheWrite = undefined
         if (!state.cacheEdit) syncInput(state.config.paths.cacheDir)
       }
-    } else if (key === 'larpExe' || key === 'gameDir') {
+    } else if (key === 'coreExe' || key === 'gameDir') {
       await saveConfig(label, { key, value, gameFile })
       if (key === 'gameDir') invalidateBindings()
     } else await saveConfig(label)
@@ -189,7 +189,7 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
       }
     }
     if (reloadBindings) await refreshBindings()
-    if (key === 'larpExe') {
+    if (key === 'coreExe') {
       state.packages = []
       state.runtimesChecked = false
       state.runtimeRequest++
@@ -208,12 +208,12 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
 }
 
 async function pickPath(key: keyof Paths | 'mfgUnlocker'): Promise<boolean | undefined> {
-  if (state.updateInstalling || (key === 'larpExe' && state.boot?.platform && !state.boot.platform.pickers.some(([id]) => id === key))) return
+  if (state.updateInstalling || (key === 'coreExe' && state.boot?.platform && !state.boot.platform.pickers.some(([id]) => id === key))) return
   const revision = state.updateRevision
   const before = key === 'cacheDir' ? state.cacheEdit : undefined
   const field = pathFields.find(f => f.key === key)
   const ext = key === 'mfgUnlocker' ? 'dll' : field?.ext
-  const locatingCore = key === 'larpExe' && state.firstRunPending
+  const locatingCore = key === 'coreExe' && state.firstRunPending
   const current = key === 'mfgUnlocker' ? state.config.launch.mfgUnlocker : state.config.paths[key]
   const chosen = await open({
     title: locatingCore ? t('Locate core') : t('Select {0}', t(field?.label ?? 'MFG-Unlocker DLL')),
@@ -224,7 +224,7 @@ async function pickPath(key: keyof Paths | 'mfgUnlocker'): Promise<boolean | und
   })
   if (key === 'cacheDir' && state.cacheEdit !== before) return
   if (revision !== state.updateRevision || typeof chosen !== 'string') return
-  if (chosen === current && !state.config.linux?.gameFile && (key === 'gameDir' || key === 'larpExe')) {
+  if (chosen === current && !state.config.linux?.gameFile && (key === 'gameDir' || key === 'coreExe')) {
     await refreshReady()
     return state.pathStates[key].state === 'ok'
   }

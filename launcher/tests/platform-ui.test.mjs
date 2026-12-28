@@ -7,7 +7,7 @@ import { t } from '../src/i18n.ts'
 import { runtimePlan } from '../src/runtimePlan.ts'
 
 const names = [
-  'tx', 'esc', 'larpRootDir', 'openRuntimeFolder', 'updateMenu', 'checkForUpdates', 'showPreviousVersions',
+  'tx', 'esc', 'installDir', 'openRuntimeFolder', 'updateMenu', 'checkForUpdates', 'showPreviousVersions',
   'installUpdate', 'runRunnerAction', 'runnerBlocked', 'editRunner', 'commitRunner', 'restoreRunnerField',
   'requiredSetupFailure', 'syncRunnerControls', 'firstRunReady', 'launchProcess', 'changedSettings', 'resetOverrides',
   'resetSetting', 'resetActiveSettingsTab', 'refreshPcChecks', 'saveConfig', 'settingValue', 'reviewLauncherImport',
@@ -20,14 +20,14 @@ const script = launcherScript(functions.map(n => n.getText().replace(/^export /,
 function fixture() {
   const calls = []
   const config = {
-    launch: {}, paths: { larpExe: '/install/fireball.exe', gameDir: '/game' },
+    launch: {}, paths: { coreExe: '/install/fireball.exe', gameDir: '/game' },
     linux: { runner: 'proton', wine: '', pins: { frame_generation: 'off' } },
   }
   const platform = {
-    updateMode: 'manual', archive: 'vodka-linux-x86_64.tar.gz', profile: false, agility: false,
+    updateMode: 'manual', archive: 'fireball-linux-x86_64.tar.gz', profile: false, agility: false,
     defaultPins: { frame_generation: 'off' }, requiredChecks: ['setup'], runnerChoices: ['proton', 'wine'], actions: ['checkSetup', 'installCompiler'],
     pickers: [['gameDir', 'fileOrDirectory'], ['wine', 'file'], ['proton', 'directory']],
-    runtimeDir: '/install', core: config.paths.larpExe, messages: [],
+    runtimeDir: '/install', core: config.paths.coreExe, messages: [],
   }
   const s = {
     calls, config, boot: { config, platform, appVersion: '1' }, t, structuredClone, icons: {},
@@ -53,14 +53,14 @@ test('System opens the selected component or root by ID and never asks for a dir
   await s.openRuntimeFolder('dlss')
   await s.openRuntimeFolder('')
   assert.deepEqual(structuredClone(s.calls), [
-    ['open_runtime_folder', { larpExe: '/install/fireball.exe', id: 'dlss' }],
-    ['open_runtime_folder', { larpExe: '/install/fireball.exe', id: null }],
+    ['open_runtime_folder', { coreExe: '/install/fireball.exe', id: 'dlss' }],
+    ['open_runtime_folder', { coreExe: '/install/fireball.exe', id: null }],
   ])
 })
 
 test('manual releases exclude updater calls and Agility even with a stale catalog', async () => {
   const s = fixture()
-  assert.match(s.updateMenu(), /vodka-linux-x86_64\.tar\.gz[^]*data-link="releases"/)
+  assert.match(s.updateMenu(), /fireball-linux-x86_64\.tar\.gz[^]*data-link="releases"/)
   assert.doesNotMatch(s.updateMenu(), /check-update|previous-versions/)
   await s.checkForUpdates(false)
   await s.checkForUpdates(true)

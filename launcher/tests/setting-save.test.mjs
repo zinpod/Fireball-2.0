@@ -61,7 +61,7 @@ function detecting(tab, saved) {
     },
     icons: {}, friendlyDescriptions: {}, esc: String, tx: String, isTitleModified: () => true,
     percentageKeys: new Set(), displayChoice: app.settingValue, renderResolutionSelectHtml: () => '', renderUpscalerModeSelectHtml: () => '',
-    renderPresetRow: () => ({ hint: '', control: '' }), runtimeNote: () => '', renderFitHint: () => '',
+    renderPresetRow: () => ({ hint: '', control: '' }), runtimeNote: () => '', frameGenNote: () => '', askedFrameGen: () => undefined, frameGenOff: () => undefined, renderFitHint: () => '',
   })
   if (tab === 'Play') app.updateQuickGraphics()
   else app.drawSettingsTabContent()

@@ -1,6 +1,6 @@
 ---
-name: vodka-upstream
-description: "Evaluate or selectively port a VODKA, LarpCity, vodka-rdna or Tequila change into the current checkout."
+name: fireball-upstream
+description: "Evaluate or selectively port a change from another project into the current checkout."
 ---
 
 # Compare upstream changes

@@ -209,7 +209,7 @@ pub(crate) mod check {
         let [checked, passed] = std::array::from_fn(|i| COUNTS[i].swap(0, Relaxed));
         if checked + passed > 0 {
             tracing::debug!(
-                "buffer objects' copies written in place (LARP_OBJECT_DIRECT): {checked} re-checked, \
+                "buffer objects' copies written in place (FIREBALL_OBJECT_DIRECT): {checked} re-checked, \
                  {passed} passed over (a lock open, left the class or an upload pending); never read back over PCIe"
             );
         }
@@ -226,7 +226,7 @@ pub(crate) fn line(frames: f64) {
     let c: [u64; 4] = std::array::from_fn(|i| COUNTS[i].swap(0, Relaxed));
     let all = c[0] + c[2];
     tracing::info!(
-        "buffer objects written in place at their closes (LARP_OBJECT_DIRECT=1) per frame: {:.1} ({:.2} MB); queued \
+        "buffer objects written in place at their closes (FIREBALL_OBJECT_DIRECT=1) per frame: {:.1} ({:.2} MB); queued \
          instead, an upload pending or a submission in flight saw it {:.1} ({:.2} MB); {:.1} % in place",
         c[0] as f64 / frames,
         c[1] as f64 / 1e6 / frames,

@@ -418,7 +418,7 @@ pub(crate) fn promoted_srv_report(frames: f64) {
     let s: [f64; 12] = std::array::from_fn(|i| PROMOTED_SRV_STATS[i].swap(0, Ordering::Relaxed) as f64 / frames);
     if s.iter().sum::<f64>() > 0.0 {
         tracing::info!(
-            "promoted root SRVs (LARP_CARD_TIMES), per frame: fed_direct={:.1} fed_pad_cpu={:.1} fed_pad_gpu={:.1} \
+            "promoted root SRVs (FIREBALL_CARD_TIMES), per frame: fed_direct={:.1} fed_pad_cpu={:.1} fed_pad_gpu={:.1} \
              cache_hit={:.1} upload_direct={:.1} upload_padded={:.1} shadow_direct={:.1} shadow_pad_gpu={:.1} \
              shadow_pad_cpu={:.1} const_direct={:.1} const_padded={:.1} zeros={:.1}",
             s[0], s[1], s[11], s[2], s[3], s[4], s[5], s[6], s[10], s[7], s[8], s[9]
@@ -428,7 +428,7 @@ pub(crate) fn promoted_srv_report(frames: f64) {
         std::array::from_fn(|i| PROMOTED_TABLE_SRV_STATS[i].swap(0, Ordering::Relaxed) as f64 / frames);
     if t.iter().sum::<f64>() > 0.0 {
         tracing::info!(
-            "promoted table SRVs space2 (LARP_CARD_TIMES), per frame: raw_fed_hit={:.1} raw_fed_new={:.1} \
+            "promoted table SRVs space2 (FIREBALL_CARD_TIMES), per frame: raw_fed_hit={:.1} raw_fed_new={:.1} \
              raw_staged={:.1} raw_cache={:.1} raw_other={:.1} tex_quick={:.1} tex_take={:.1} tex_other={:.1} \
              null_empty={:.1} shape_mismatch={:.1}",
             t[0], t[1], t[2], t[9], t[3], t[4], t[5], t[6], t[7], t[8]
@@ -437,7 +437,7 @@ pub(crate) fn promoted_srv_report(frames: f64) {
     let m: [f64; 16] = std::array::from_fn(|i| PROMOTED_MORE_STATS[i].swap(0, Ordering::Relaxed) as f64 / frames);
     if m.iter().sum::<f64>() > 0.0 {
         tracing::info!(
-            "promoted bundles, table UAVs and sampler tables (LARP_CARD_TIMES), per frame: bundle_hit={:.1} \
+            "promoted bundles, table UAVs and sampler tables (FIREBALL_CARD_TIMES), per frame: bundle_hit={:.1} \
              bundle_made={:.1} bundle_views_copied={:.1} uav_bound={:.1} uav_null={:.1} \
              (null_slot={:.1} live_mismatch={:.1}) srv_live_mismatch={:.1} sampler_tables={:.1} \
              sampler_moved={:.1} uav_no_root={:.2} uav_outside_table={:.2} uav_no_record={:.2} \
@@ -9032,11 +9032,11 @@ impl State {
             return;
         }
         if self.ray_hits_left_out(p) {
-            once!("programs that shade ray hits left out: low-end mode, no ray finds anything (LARP_RT_HITS_KEEP=1 runs them)");
+            once!("programs that shade ray hits left out: low-end mode, no ray finds anything (FIREBALL_RT_HITS_KEEP=1 runs them)");
             return;
         }
         if self.sky_miss_left_out(p) {
-            once!("reflections' miss program left out for opaque surfaces: low-end mode (LARP_RAYMISS_KEEP=1 runs it)");
+            once!("reflections' miss program left out for opaque surfaces: low-end mode (FIREBALL_RAYMISS_KEEP=1 runs it)");
             return;
         }
         if hair_resolve(p) {
@@ -10560,7 +10560,7 @@ impl State {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| {
             let on = std::env::var("LARP_CBV_SCRATCH_REUSE").is_ok_and(|v| v.trim() == "1");
-            tracing::info!(on, "perf: revalidate deferred CBV scratch across indirect epochs (LARP_CBV_SCRATCH_REUSE)");
+            tracing::info!(on, "perf: revalidate deferred CBV scratch across indirect epochs (FIREBALL_CBV_SCRATCH_REUSE)");
             on
         })
     }
@@ -14201,11 +14201,11 @@ impl State {
         }
         // (done: there is nothing for it to shade)
         if kind == DISPATCH && self.ray_hits_left_out(p) {
-            once!("programs that shade ray hits left out: low-end mode, no ray finds anything (LARP_RT_HITS_KEEP=1 runs them)");
+            once!("programs that shade ray hits left out: low-end mode, no ray finds anything (FIREBALL_RT_HITS_KEEP=1 runs them)");
             return true;
         }
         if kind == DISPATCH && self.sky_miss_left_out(p) {
-            once!("reflections' miss program left out for opaque surfaces: low-end mode (LARP_RAYMISS_KEEP=1 runs it)");
+            once!("reflections' miss program left out for opaque surfaces: low-end mode (FIREBALL_RAYMISS_KEEP=1 runs it)");
             return false;
         }
         if kind == DISPATCH && hair_resolve(p) {
@@ -14390,7 +14390,7 @@ impl State {
                 crate::indirect::bound_guarded(list, (&args.buffer, offset), stride, max, count_arg)
                     .map(|(b, o)| {
                         static LOGGED: std::sync::Once = std::sync::Once::new();
-                        LOGGED.call_once(|| tracing::info!("RT lighting dispatch guard recorded (LARP_GUARD_RT_DISPATCH=1)"));
+                        LOGGED.call_once(|| tracing::info!("RT lighting dispatch guard recorded (FIREBALL_GUARD_RT_DISPATCH=1)"));
                         (Some(b), o, kind, stride)
                     })
             } else {
@@ -14572,7 +14572,7 @@ fn window_fence_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let on = window_fence_setting(std::env::var("LARP_WINDOW_FENCE").ok().as_deref());
-        tracing::info!(on, "distant windows: barrier before their indirect draws (LARP_WINDOW_FENCE)");
+        tracing::info!(on, "distant windows: barrier before their indirect draws (FIREBALL_WINDOW_FENCE)");
         on
     })
 }

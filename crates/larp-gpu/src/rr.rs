@@ -504,8 +504,8 @@ pub(crate) fn gather(
         return None;
     }
     let map = match map() {
-        None => return fallback("LARP_RR_GBUFFER=none disables G-buffer detection"),
-        Some(Err(why)) => return fallback(&format!("LARP_RR_GBUFFER invalid: {why}")),
+        None => return fallback("FIREBALL_RR_GBUFFER=none disables G-buffer detection"),
+        Some(Err(why)) => return fallback(&format!("FIREBALL_RR_GBUFFER invalid: {why}")),
         Some(Ok(map)) => map,
     };
     if flags & FFX_HDR == 0 {

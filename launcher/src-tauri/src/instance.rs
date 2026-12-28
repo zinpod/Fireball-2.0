@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager, async_runtime};
 use crate::{process, quick_play, settings};
 
 const RESTART: &str = "--after-update=";
-const RESERVED: &str = "VODKA is restarting after an update. Try again in a moment.";
+const RESERVED: &str = "Fireball is restarting after an update. Try again in a moment.";
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 // Linux flock survives a concurrent fork until the child reaches exec, even
@@ -67,7 +67,7 @@ pub fn lock_setup(id: &str, root: &Path, config: &crate::Config) -> Result<Optio
     }
     // An update can temporarily remove the executable. In that case the
     // ordinary runtime lookup falls back to the settings folder.
-    let exe = &config.paths.larp_exe;
+    let exe = &config.paths.core_exe;
     let selected = exe
         .parent()
         .filter(|p| p.is_absolute() && p.join(lease::LOCK).is_file())
@@ -103,7 +103,7 @@ fn wait_for(lock: &File) -> Result<()> {
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(TryLockError::WouldBlock) => {
-                bail!("VODKA did not finish starting or restarting. Try again.")
+                bail!("Fireball did not finish starting or restarting. Try again.")
             }
             Err(TryLockError::Error(error)) => return Err(error.into()),
         }
@@ -176,7 +176,7 @@ fn register(
     plugin(owner)?;
     ensure!(
         owner,
-        "VODKA is already running. Open its existing window to continue."
+        "Fireball is already running. Open its existing window to continue."
     );
     if restart.is_some() {
         fs::remove_file(dir.join("restart"))?;
@@ -283,7 +283,7 @@ mod tests {
         let mut config = crate::Config::default();
         // The updater has already moved the old executable aside. A missing
         // fixture also makes it impossible for this test to invoke elevation.
-        config.paths.larp_exe = root.join("fireball.exe");
+        config.paths.core_exe = root.join("fireball.exe");
         let pack = other.path().join("shader-replace");
         fs::create_dir(&pack).unwrap();
         let marker = pack.join(".shader-pack-version");

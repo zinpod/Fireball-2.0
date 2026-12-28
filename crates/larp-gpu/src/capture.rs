@@ -64,7 +64,7 @@ fn on_demand(frame: u64) -> bool {
 /// stretch in hand is not taken: part of it is over.
 pub fn key() {
     if folder().is_none() {
-        tracing::warn!("capture key: no capture folder (LARP_CAPTURE; CAPTURE=1 at the launch); nothing captured");
+        tracing::warn!("capture key: no capture folder (FIREBALL_CAPTURE; CAPTURE=1 at the launch); nothing captured");
         return;
     }
     let frame = crate::queue::presented() + 3;
@@ -767,7 +767,7 @@ fn bytes_switch() -> &'static [BytesWanted] {
                     None => tracing::warn!(
                         entry,
                         follow = f,
-                        "LARP_DUMP_DRAW_BYTES: a follow is \
+                        "FIREBALL_DUMP_DRAW_BYTES: a follow is \
                          <view or slot>@<view>.<word>[>><shift>][&<mask>][*<scale>][#<bytes>][^<count>/<stride>], \
                          views s<slot>+<dword>, root<slot> or u<index>, or \
                          heap@u<index>&<slot mask>>><shift>&<element mask>[*<scale>][#<bytes>] (numbers decimal); \
@@ -780,7 +780,7 @@ fn bytes_switch() -> &'static [BytesWanted] {
         if !out.is_empty() {
             tracing::debug!(
                 programs = out.len(),
-                "LARP_DUMP_DRAW_BYTES: in dumped frames, the draws of these programs get the first bytes of each \
+                "FIREBALL_DUMP_DRAW_BYTES: in dumped frames, the draws of these programs get the first bytes of each \
                  buffer they read, host copy and title memory, in frame-<n>-bytes.txt"
             );
         }
@@ -888,7 +888,7 @@ pub(crate) fn draw_bytes(
             )
         };
         let Some(buffer) = buffer.filter(|_| made.is_ok()) else {
-            tracing::warn!("LARP_DUMP_DRAW_BYTES: the readback buffer could not be made");
+            tracing::warn!("FIREBALL_DUMP_DRAW_BYTES: the readback buffer could not be made");
             return;
         };
         crate::hostmem::committed(crate::hostmem::Pool::Diagnostics, &heap, &buffer);
@@ -956,7 +956,7 @@ fn dump_bytes(frame: u64) {
     // SAFETY: the copies finished; the mapping spans the slots handed out.
     let host: &[u8] = unsafe {
         if bytes.buffer.Map(0, None, Some(&mut data)).is_err() {
-            tracing::warn!(frame, "LARP_DUMP_DRAW_BYTES: the readback buffer could not be mapped");
+            tracing::warn!(frame, "FIREBALL_DUMP_DRAW_BYTES: the readback buffer could not be mapped");
             return;
         }
         std::slice::from_raw_parts(data.cast::<u8>(), (BYTES_SLOT * used) as usize)
@@ -1045,13 +1045,13 @@ fn dump_bytes(frame: u64) {
         title_unreadable = untitled,
         differ,
         no_room = full,
-        "draw bytes (LARP_DUMP_DRAW_BYTES): draws and views recorded, views whose host bytes could not be read, \
+        "draw bytes (FIREBALL_DUMP_DRAW_BYTES): draws and views recorded, views whose host bytes could not be read, \
          whose title bytes could not, and whose two copies differ"
     );
     let Ok(mut file) = std::fs::File::create(folder.join(format!("frame-{frame}-bytes.txt"))) else { return };
     let _ = writeln!(
         file,
-        "draw bytes (LARP_DUMP_DRAW_BYTES): per draw (its line in frame-{frame}-ops.txt), the first bytes of each \
+        "draw bytes (FIREBALL_DUMP_DRAW_BYTES): per draw (its line in frame-{frame}-ops.txt), the first bytes of each \
          buffer its program reads: title memory when the draw was recorded, the host copy read back on the draw's \
          list before it; words are 32-bit little-endian. The host copy is the one the layer's lookup gives now: a \
          host slot made earlier from another copy, or left null, is not seen here. A `slot@` line says what the host's \

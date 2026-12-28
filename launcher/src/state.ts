@@ -8,6 +8,7 @@ import {
   type Bootstrap,
   type Config,
   type Definition,
+  type FrameGenRun,
   type Hardware,
   type LiveTelemetry,
   type LogFilter,
@@ -70,7 +71,7 @@ class LauncherState {
   firstRunPending = false
   pathStates: Record<keyof Paths, PathCheckState> = {
     gameDir: { state: 'missing', detail: 'Checking…' },
-    larpExe: { state: 'missing', detail: 'Checking…' },
+    coreExe: { state: 'missing', detail: 'Checking…' },
     dataDir: { state: 'missing', detail: 'Checking…' },
     cacheDir: { state: 'missing', detail: 'Checking…' },
     bindings: { state: 'optional', detail: 'Optional' },
@@ -83,10 +84,12 @@ class LauncherState {
   autoScroll = true
   search = ''
   settingsTab: SettingsTab = 'graphics'
-  /** Fireball: Settings shows the About view instead of a settings section. */
+  /** Fireball: Help shows the About view instead of the log. */
   fbAbout = false
-  /** Fireball: Home banner from the game folder, keyed by the folder it came from. */
-  fbBanner: { gameDir: string; url: string | null } | undefined = undefined
+  /** Fireball: the last run lost the graphics card, so the next start has no frame generation. */
+  safeStartNext = false
+  /** Fireball: what the running game last logged about frame generation. */
+  frameGenRun: FrameGenRun | undefined
   changedOnly = false
   paletteOpen = false
   tokensOpen = false

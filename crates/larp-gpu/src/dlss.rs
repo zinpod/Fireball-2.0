@@ -802,10 +802,10 @@ fn probe(allocate: GetParams, destroy: DestroyParams) -> Option<Layout> {
             return None;
         }
         let map = Map { params, layout };
-        map.set_u32(c"larp.probe.u32", 0x1234_5678);
-        map.set_f32(c"larp.probe.f32", 2.5);
-        let whole = map.get_u32(c"larp.probe.u32") == Some(0x1234_5678)
-            && map.get(layout.get_f32, c"larp.probe.f32").map(|v| v as u32) == Some(2.5f32.to_bits());
+        map.set_u32(c"fireball.probe.u32", 0x1234_5678);
+        map.set_f32(c"fireball.probe.f32", 2.5);
+        let whole = map.get_u32(c"fireball.probe.u32") == Some(0x1234_5678)
+            && map.get(layout.get_f32, c"fireball.probe.f32").map(|v| v as u32) == Some(2.5f32.to_bits());
         // SAFETY: a map from `allocate`.
         unsafe { destroy(params) };
         if whole {
@@ -972,7 +972,7 @@ pub fn prepare() -> Result<String, String> {
         return Err(format!(
             "DLSS is not available (SuperSampling.Available {available:?}, FeatureInitResult {init_result:?}; \
              model folder {})",
-            model.as_deref().unwrap_or("none: LARP_DLSS_PATH unset")
+            model.as_deref().unwrap_or("none: FIREBALL_DLSS_PATH unset")
         ));
     }
     let preset = preset();
@@ -997,7 +997,7 @@ pub fn prepare() -> Result<String, String> {
         preset_name(preset),
         if rr_available { "available" } else { "unavailable" },
         layout.name,
-        if negate_jitter { ", jitter negated (LARP_DLSS_JITTER=negate)" } else { "" }
+        if negate_jitter { ", jitter negated (FIREBALL_DLSS_JITTER=negate)" } else { "" }
     ))
 }
 
@@ -2174,6 +2174,8 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                         map.set_resource(c"GBuffer.SpecularMvec", guides.specular_mv.as_ref().map_or(std::ptr::null_mut(), Interface::as_raw));
                         map.set_pointer(c"WorldToViewMatrix", wtv.as_ref().map_or(std::ptr::null(), |m| m.as_ptr().cast()));
                         map.set_pointer(c"ViewToClipMatrix", vtc.as_ref().map_or(std::ptr::null(), |m| m.as_ptr().cast()));
+                        // NGX records on the native list and cannot see a queued barrier.
+                        list.flush_pending_barriers();
                         // SAFETY: open host list, live RR feature, guide textures and parameter map.
                         unsafe { (ngx.evaluate)(raw, feature.handle as *const c_void, map.params, std::ptr::null()) }
                     })
@@ -2262,6 +2264,8 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 evaluate_with_history(&feature.last_evaluated, dispatch, sr_reset, |reset| {
                     set_eval_common(&map, color, dlss_out, depth, vectors, exposure, jitter, scale, render, frame_ms, pre_exposure, reset);
                     map.set_resource(c"DLSS.Input.Bias.Current.Color.Mask", sr_reactive.unwrap_or(std::ptr::null_mut()));
+                    // NGX records on the native list and cannot see a queued barrier.
+                    list.flush_pending_barriers();
                     // SAFETY: an open host list, a live feature and its map.
                     unsafe { (ngx.evaluate)(raw, feature.handle as *const c_void, map.params, std::ptr::null()) }
                 })
@@ -2350,7 +2354,7 @@ pub(crate) fn report(frames: f64) {
     let fsr = crate::fsr::report(frames);
     let xess = crate::xess::report(frames);
     tracing::debug!(
-        "  upscaler (LARP_UPSCALER) per frame: DLSS {:.2} evaluated, {:.2} failed, {:.2} resets, {:.2} dispatches \
+        "  upscaler (FIREBALL_UPSCALER) per frame: DLSS {:.2} evaluated, {:.2} failed, {:.2} resets, {:.2} dispatches \
          with nothing recorded (no host list or resource), {:.2} without an exposure texture; {fsr}; {xess}; queries {:.2} \
          phase counts, {:.2} jitters, {:.2} memory, {:.2} other; jitter passed {jitter}; pre-exposure passed {pre}; \
          last render {}x{}, output {}x{}; since the start {} DLSS features made, {} released, {} mode picks answered \

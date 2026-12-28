@@ -183,7 +183,7 @@ fn upscaler_bias() -> UpscalerBias {
     static MODE: std::sync::OnceLock<UpscalerBias> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| {
         let mode = UpscalerBias::from_number(ASKED.load(std::sync::atomic::Ordering::Relaxed).into());
-        tracing::info!(mode = mode.name(), "sampler: the title's upscaler LOD bias (texture_sharpness, LARP_SECONDARY_MIP_BIAS)");
+        tracing::info!(mode = mode.name(), "sampler: the title's upscaler LOD bias (texture_sharpness, FIREBALL_SECONDARY_MIP_BIAS)");
         mode
     })
 }
@@ -217,7 +217,7 @@ pub(crate) fn aniso16() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let on = aniso16_of(ASKED_ANISO16.load(std::sync::atomic::Ordering::Relaxed), larp_shader::lowend());
-        tracing::info!(on, "sampler: 16x anisotropic filtering (anisotropic_filtering, LARP_ANISO_16)");
+        tracing::info!(on, "sampler: 16x anisotropic filtering (anisotropic_filtering, FIREBALL_ANISO_16)");
         on
     })
 }

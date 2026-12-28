@@ -107,7 +107,7 @@ pub(super) fn playtest_command(mut config: Config, kind: Kind, vendor: u32) -> R
         config.launch.prepare_mode = "full".into();
     }
     let ctx = LaunchContext::new(&mut config, kind)?;
-    let root = runtime_dir(&config.paths.larp_exe)?;
+    let root = runtime_dir(&config.paths.core_exe)?;
     configure_for_vendor(&mut config, kind, Some(vendor))?;
     planned_with_writes(&ctx, &config, &root, kind, false, false)
 }

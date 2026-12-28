@@ -76,7 +76,7 @@ fn asked(value: Option<&str>) -> Option<usize> {
         Ok(0) => None,
         Ok(records) => Some(records),
         Err(_) => {
-            tracing::warn!("record pool: LARP_RECORD_POOL={text} is not a number; using {RECORDS}");
+            tracing::warn!("record pool: FIREBALL_RECORD_POOL={text} is not a number; using {RECORDS}");
             Some(RECORDS)
         }
     }

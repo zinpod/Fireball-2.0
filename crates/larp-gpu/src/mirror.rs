@@ -337,6 +337,9 @@ pub(crate) fn light(list: &HostList, lit: This, colour: This, rect: RECT) -> boo
     list.keep(cells);
     list.keep(points);
     list.keep(&pipeline);
+    // Drawn on the native list ahead of the sky's own flush: the title's barrier that makes
+    // the lit image a render target may still be queued.
+    list.flush_pending_barriers();
     let l = &list.list;
     // SAFETY: an open list; a slot of our heap; live resources and objects
     // (the pass's own live as long as the process, the pipeline is kept by
@@ -372,7 +375,7 @@ pub(crate) fn light(list: &HostList, lit: This, colour: This, rect: RECT) -> boo
             size = ?[to.Width, u64::from(to.Height)],
             rect = ?[rect.left, rect.top, rect.right, rect.bottom],
             format = to.Format.0,
-            "a mirror's view is given the light around (LARP_MIRROR_AMBIENT)"
+            "a mirror's view is given the light around (FIREBALL_MIRROR_AMBIENT)"
         );
     }
     true

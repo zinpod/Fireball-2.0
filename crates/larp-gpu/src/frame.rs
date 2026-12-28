@@ -514,7 +514,7 @@ fn catch_up() -> bool {
     *ENABLED.get_or_init(|| {
         let enabled = parse_catch_up(std::env::var("LARP_FRAME_CATCH_UP").ok().as_deref());
         if enabled {
-            tracing::info!("frame pacing: LARP_FRAME_CATCH_UP=1, short waits can take the latest missed tick");
+            tracing::info!("frame pacing: FIREBALL_FRAME_CATCH_UP=1, short waits can take the latest missed tick");
         }
         enabled
     })

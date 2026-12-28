@@ -2095,7 +2095,7 @@ fn outside_lock() -> bool {
             .ok()
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
         if !on {
-            tracing::info!("the fed graphics heap: bytes taken under the feed's lock (LARP_OPT_FEED_UNLOCKED=0), no shards");
+            tracing::info!("the fed graphics heap: bytes taken under the feed's lock (FIREBALL_OPT_FEED_UNLOCKED=0), no shards");
         }
         on
     })
@@ -2193,7 +2193,7 @@ fn waited_long(waited: std::time::Duration) {
         tracing::warn!(
             waited_ms = waited.as_secs_f64() * 1e3,
             "the fed graphics heap: a submission waited for title threads still copying (said once; \
-             LARP_OPT_FEED_UNLOCKED=0 takes the bytes under the lock instead, with no wait)"
+             FIREBALL_OPT_FEED_UNLOCKED=0 takes the bytes under the lock instead, with no wait)"
         );
     });
 }
@@ -2289,7 +2289,7 @@ pub(crate) fn fill(shadow: &mut Arc<Shadow>) -> bool {
         #[cfg(feature = "diagnostics")]
         if check_on() {
             tracing::debug!(
-                "the fed graphics heap's check (LARP_HEAP_CHECK=1): title memory against what went up, at each flip and at \
+                "the fed graphics heap's check (FIREBALL_HEAP_CHECK=1): title memory against what went up, at each flip and at \
                  each list's submission over the ranges its binds read"
             );
         }
@@ -2305,7 +2305,7 @@ pub(crate) fn fill(shadow: &mut Arc<Shadow>) -> bool {
             }
             tracing::info!(
                 mapped_fill = filled,
-                "the fed graphics heap in card memory the CPU maps (LARP_HEAP_DIRECT)"
+                "the fed graphics heap in card memory the CPU maps (FIREBALL_HEAP_DIRECT)"
             );
         }
         // (Before the range: a caller that finds the range finds the copy.)
@@ -3609,7 +3609,7 @@ fn lie_line(frames: f64) {
         return;
     }
     tracing::info!(
-        "the fed graphics heap's copies by where they lie (LARP_CARD_TIMES), per frame: {:.1} sends of {:.1} copies; sorted by where they go in their send, each against the furthest byte those before it reach: {:.1} begin          before it, {:.1} at it ({:.1} of them with their upload pieces touching too), {:.1} within {LIE_NEAR} bytes          behind it ({:.0} bytes between), {:.1} within {LIE_CLOSE} ({:.1} KB between), {:.1} further; the first of          each send and those further make {:.1} blocks",
+        "the fed graphics heap's copies by where they lie (FIREBALL_CARD_TIMES), per frame: {:.1} sends of {:.1} copies; sorted by where they go in their send, each against the furthest byte those before it reach: {:.1} begin          before it, {:.1} at it ({:.1} of them with their upload pieces touching too), {:.1} within {LIE_NEAR} bytes          behind it ({:.0} bytes between), {:.1} within {LIE_CLOSE} ({:.1} KB between), {:.1} further; the first of          each send and those further make {:.1} blocks",
         c[0],
         c[1],
         c[2],

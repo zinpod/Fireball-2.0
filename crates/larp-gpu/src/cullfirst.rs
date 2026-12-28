@@ -67,7 +67,7 @@ pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = crate::enabled_by_default("LARP_CULL_FIRST");
-        tracing::info!(on, "culling: the title's culling chain waits for its pipelines and is never skipped (LARP_CULL_FIRST)");
+        tracing::info!(on, "culling: the title's culling chain waits for its pipelines and is never skipped (FIREBALL_CULL_FIRST)");
         on
     })
 }

@@ -29,7 +29,7 @@ function renderDlssRuntimeCallouts(): string {
     { enabled: dlssAvailable && settingValue('ray_reconstruction') === 'on', id: 'dlss-rr', label: t('DLSS Ray Reconstruction') },
     { enabled: dlssAvailable && state.config.launch.dlssInt8 !== 'off', id: 'dlss-int8', label: t('DLSS INT8 Accelerator') },
   ]
-  const unavailable = !state.config.paths.larpExe
+  const unavailable = !state.config.paths.coreExe
   const disabled = unavailable || state.runtimeBusy || isBusyProcess() || state.updateInstalling
   return features
     .filter(({ enabled, id }) => enabled && state.packages.some(pkg => pkg.id === id && pkg.status === 'Missing'))

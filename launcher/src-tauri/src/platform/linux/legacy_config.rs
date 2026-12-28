@@ -137,10 +137,10 @@ pub(crate) fn prior(base: &Path) -> Result<Option<Config>> {
         };
         let env = Environment::capture();
         if let Ok(i) = Install::resolve(&env, &c.paths.shader_replace) {
-            if c.paths.larp_exe.exists() {
-                i.validate(&c.paths.larp_exe)?;
+            if c.paths.core_exe.exists() {
+                i.validate(&c.paths.core_exe)?;
             }
-            c.paths.larp_exe = i.core;
+            c.paths.core_exe = i.core;
         }
         env.populate(&mut c)?;
         Ok(c)

@@ -2012,7 +2012,7 @@ fn texture_shards() -> &'static [Arc<Shard>] {
         for i in 0..count {
             let shard = Arc::new(Shard::default());
             let reader = shard.clone();
-            let name = format!("larp-textures-{i}");
+            let name = format!("fireball-textures-{i}");
             let builder = std::thread::Builder::new().name(name.clone());
             let run = move || {
                 start_texture_worker(&name);
@@ -2330,7 +2330,7 @@ fn make_ahead() {
                 drop(extra);
             }
         };
-        match std::thread::Builder::new().name("larp-upload-arenas".into()).spawn(work) {
+        match std::thread::Builder::new().name("fireball-upload-arenas".into()).spawn(work) {
             Ok(_) => Some(send),
             Err(e) => {
                 tracing::warn!("texture events: no arena thread, arenas are made when one runs out: {e}");
@@ -2466,7 +2466,7 @@ fn filled_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = crate::enabled_by_default("LARP_FILLED_LEVELS");
-        tracing::info!(on, "textures: views start at the first level whose bytes are there (LARP_FILLED_LEVELS)");
+        tracing::info!(on, "textures: views start at the first level whose bytes are there (FIREBALL_FILLED_LEVELS)");
         on
     })
 }
@@ -2587,7 +2587,7 @@ fn filled_read(late: &Late, before: u32) {
                 address = format_args!("{:#x}", late.address),
                 held,
                 first_with_bytes = now,
-                "textures: a read found levels without bytes; its views start at the first level with bytes (LARP_FILLED_LEVELS; said at powers of two)"
+                "textures: a read found levels without bytes; its views start at the first level with bytes (FIREBALL_FILLED_LEVELS; said at powers of two)"
             );
         }
     }

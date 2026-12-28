@@ -5,7 +5,11 @@ use std::path::{Path, PathBuf};
 /// Only update a folder created by this build. The loader scans regular
 /// files, so keep temporary files inside the marker directory.
 pub fn stage(dir: &Path, built: &[PathBuf]) -> io::Result<bool> {
-    let marker = dir.join(".vodka-build");
+    let marker = dir.join(".fireball-build");
+    // A folder made by a build from before the rename.
+    if !marker.exists() && dir.join(".vodka-build").is_dir() {
+        fs::rename(dir.join(".vodka-build"), &marker)?;
+    }
     match fs::create_dir(dir) {
         Ok(()) => fs::create_dir(&marker)?,
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {

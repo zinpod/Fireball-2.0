@@ -6,6 +6,7 @@ import { brand, t } from '../i18n'
 import { el, isBulkSetupFix, settingValue, tx } from '../render'
 import { state, type NoticeAction } from '../state'
 import { type ProcessStatus } from '../types'
+import { renderAbout } from './about'
 import { esc, renderChoices, renderSwitch } from '../ui'
 import { type Page } from '../views'
 import { LogBuffer, logSearch, matchesLog, type StoredLogLine } from './log-buffer'
@@ -26,14 +27,14 @@ function refineFailureNotice({ kind, message: raw, startupError, total }: Proces
   }
   if (startupError === 'enhancedBarriers') {
     return {
-      text: 'VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).',
+      text: 'Fireball requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).',
       actions: [{ ...logs, primary: true }],
     }
   }
   if (startupError && typeof startupError === 'object' && 'd3d12' in startupError) {
     const code = '0x' + startupError.d3d12.toString(16).toUpperCase().padStart(8, '0')
     return {
-      text: t('VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.', code),
+      text: t('Fireball could not initialize Direct3D 12 ({0}). See launcher.log for details.', code),
       actions: [{ ...logs, primary: true }],
     }
   }
@@ -56,7 +57,7 @@ function refineFailureNotice({ kind, message: raw, startupError, total }: Proces
   const isPagefileOom = /^Windows ran out of virtual memory \/ pagefile/i.test(raw)
   const gpuCode = /^GPU (?:failure|Driver Reset \/ Device Removed) \(0x(887a000[567])\)/i.exec(raw)?.[1]
   const isVramOom = /^Out of VRAM\b/i.test(raw)
-  if (/internal VODKA error|0xc0000409/i.test(raw) && !isVramOom) {
+  if (/internal Fireball error|0xc0000409/i.test(raw) && !isVramOom) {
     return { text: raw, actions: [logs] }
   }
   if (gpuCode) {
@@ -191,6 +192,7 @@ function renderLogActions(): string {
 }
 
 function renderLogs(): string {
+  if (state.fbAbout) return renderAbout()
   return `
     <div class="console-shell">
       <div class="console-toolbar">
@@ -272,21 +274,12 @@ function createLogRowElement(line: StoredLogLine, highlights?: RegExp): HTMLDivE
 let homeFrame: number | undefined
 
 /** Fireball Home: the last log lines, as plain text. */
-function refreshHomeLog(): void {
-  const pre = el('fb-home-log')
-  if (!pre) return
-  const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8
-  pre.textContent = logBuffer.lines.slice(-200).map(formatPlainLog).join('') || t('No log lines yet.')
-  if (atEnd) pre.scrollTop = pre.scrollHeight
-}
-
 function appendLogs(batch: DiagnosticLogLine[], timestamp: string): void {
-  // Older cores and some messages still name the project VODKA; show Fireball.
-  logBuffer.append(batch.map(line => line.text.includes('VODKA') ? { ...line, text: brand(line.text) } : line), timestamp)
+  // Older cores and some messages still name the project Fireball; show Fireball.
+  logBuffer.append(batch.map(line => line.text.includes('Fireball') ? { ...line, text: brand(line.text) } : line), timestamp)
   if (state.tab === 'Play' && homeFrame === undefined && typeof requestAnimationFrame === 'function') {
     homeFrame = requestAnimationFrame(() => {
       homeFrame = undefined
-      refreshHomeLog()
     })
   }
   if (state.tab !== 'Logs' || pendingFrame !== undefined) return
@@ -438,7 +431,6 @@ async function runLogAction(name: string, triggerBtn?: HTMLButtonElement): Promi
 export {
   appendLogs,
   logsPage,
-  refreshHomeLog,
   refreshLogs,
   refineFailureNotice,
   renderLogActions,

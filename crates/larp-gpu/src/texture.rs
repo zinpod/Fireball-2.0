@@ -36,7 +36,7 @@ fn alias_direct_enabled() -> bool {
     *ON.get_or_init(|| {
         let on = !std::env::var("LARP_ALIAS_DIRECT")
             .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"));
-        tracing::info!(on, "alias copies: direct texture-to-texture CopyResource (LARP_ALIAS_DIRECT)");
+        tracing::info!(on, "alias copies: direct texture-to-texture CopyResource (FIREBALL_ALIAS_DIRECT)");
         on
     })
 }
@@ -227,7 +227,7 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
                         height = of_from.Height,
                         written_as = of_from.Format.0,
                         read_as = of_to.Format.0,
-                        "alias copies: using direct CopyResource (LARP_ALIAS_DIRECT)"
+                        "alias copies: using direct CopyResource (FIREBALL_ALIAS_DIRECT)"
                     );
                     let plan = Arc::new(AliasPlan::Direct);
                     map.insert(placed as usize, plan.clone());

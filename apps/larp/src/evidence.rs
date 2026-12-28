@@ -62,7 +62,7 @@ impl Stream {
     fn emit(&mut self, out: &mut impl Write, event: &str, fields: &str) -> Result<()> {
         let (qpc, utc) = self.clock.stamp()?;
         let line = format!(
-            "VODKA_EVIDENCE {{\"event\":{},\"pid\":{},\"processStartUtc\":\"{}\",\"utc\":\"{utc}\",\"qpcNs\":{qpc}{fields}}}\n",
+            "FIREBALL_EVIDENCE {{\"event\":{},\"pid\":{},\"processStartUtc\":\"{}\",\"utc\":\"{utc}\",\"qpcNs\":{qpc}{fields}}}\n",
             quote(event),
             std::process::id(),
             self.clock.start
@@ -524,7 +524,7 @@ mod tests {
         assert!(result.status.success());
         assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
         for log in [&result.stdout, &result.stderr] {
-            assert!(!String::from_utf8_lossy(log).contains("VODKA_EVIDENCE "));
+            assert!(!String::from_utf8_lossy(log).contains("FIREBALL_EVIDENCE "));
         }
     }
 
@@ -682,7 +682,7 @@ mod tests {
         let stdout = String::from_utf8(result.stdout).unwrap();
         let events: Vec<_> = stdout
             .lines()
-            .filter_map(|line| line.split_once("VODKA_EVIDENCE ").map(|(_, json)| json))
+            .filter_map(|line| line.split_once("FIREBALL_EVIDENCE ").map(|(_, json)| json))
             .collect();
         assert_eq!(events.len(), 4, "{stdout}");
         for (line, name) in events
@@ -739,7 +739,7 @@ mod tests {
     fn full_accepts_the_gameplay_console() {
         use clap::Parser;
         let cli = crate::Cli::try_parse_from([
-            "vodka",
+            "fireball",
             "prepare-shaders",
             "--prepare-mode",
             "full",

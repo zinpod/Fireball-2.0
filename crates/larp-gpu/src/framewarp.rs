@@ -300,7 +300,7 @@ fn camera_tuning() -> &'static CameraTuning {
             edge_pad = edge_pad(),
             max_deg = f32::from_bits(MAX_DEG_BITS.load(Ordering::Relaxed)),
             input_delay_ms = f32::from_bits(INPUT_DELAY_MS_BITS.load(Ordering::Relaxed)),
-            "frame warp: effective tuning (LARP_FRAME_WARP_* overrides applied)"
+            "frame warp: effective tuning (FIREBALL_FRAME_WARP_* overrides applied)"
         );
         tuning
     })
@@ -439,7 +439,7 @@ impl OverlayStats {
             WarpState::MissingDll => "nvngx_latewarp.dll missing (Launcher -> Get Runtimes or copy to dlss/)".to_owned(),
             WarpState::NgxFailed => "NVIDIA Reflex 2 unavailable: NGX feature 15 failed (see log)".to_owned(),
             WarpState::BlockedByFg if !self.with_fg => {
-                "Paused: frame generation is on and LARP_FRAME_WARP_WITH_FG=0".to_owned()
+                "Paused: frame generation is on and FIREBALL_FRAME_WARP_WITH_FG=0".to_owned()
             }
             WarpState::BlockedByFg => "Paused: FSR/XeSS frame generation (use DLSS or turn it off)".to_owned(),
             WarpState::FieldRefused => "Paused: DLSS-G refused the distortion field (until resize)".to_owned(),
@@ -2523,7 +2523,7 @@ mod tests {
         assert!(stats(WarpState::NgxFailed).status().contains("NGX feature 15 failed"));
         assert!(stats(WarpState::BlockedByFg).status().contains("FSR/XeSS"));
         let env_off = OverlayStats { with_fg: false, ..stats(WarpState::BlockedByFg) };
-        assert!(env_off.status().contains("LARP_FRAME_WARP_WITH_FG=0"));
+        assert!(env_off.status().contains("FIREBALL_FRAME_WARP_WITH_FG=0"));
         let ready_after_warp = OverlayStats { gpu_us: 120, age_ms: 9.5, warp_deg: 0.4, ..stats(WarpState::Ready) };
         assert!(ready_after_warp.status().contains("ready"));
         let warped = OverlayStats { state: WarpState::Active, ..ready_after_warp };

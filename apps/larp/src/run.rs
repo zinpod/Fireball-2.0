@@ -50,6 +50,9 @@ pub fn run(
 
     // A title that relaunched itself: the old process must be gone first.
     larp_hle::modules::lifecycle::wait_for_previous();
+    if execute && let Err(error) = larp_core::config::move_older_data() {
+        tracing::warn!("{error}");
+    }
     let cfg = larp_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let mut prepared = larp_loader::prepare(&original)?;
@@ -499,7 +502,7 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> {
     // never called.
     for (symbol, entry) in imports {
         image.hook_import(DLL, symbol, entry)?;
-        tracing::debug!("hook: {symbol} (LARP_UPSCALER)");
+        tracing::debug!("hook: {symbol} (FIREBALL_UPSCALER)");
     }
     let hooked = crate::hooks::upscaler_mode(image.base(), &mode);
     if hooked {
@@ -526,9 +529,9 @@ fn apply_denoiser_patches(hash: &str, base: usize, _rr_active: bool) {
     // 16-34% reflective-scene GPU regressions (PR #930 A/B). Explicit opt-in
     // remains available via `LARP_TITLE_DENOISERS=0` or `=reflections`.
     let (why, lists): (&str, &[&[larp_game::CodePatch]]) = if setting == "0" {
-        ("LARP_TITLE_DENOISERS=0", &[build.denoiser_filters, build.denoiser_histories])
+        ("FIREBALL_TITLE_DENOISERS=0", &[build.denoiser_filters, build.denoiser_histories])
     } else if setting.eq_ignore_ascii_case("reflections") {
-        ("LARP_TITLE_DENOISERS=reflections", &[build.denoiser_filters])
+        ("FIREBALL_TITLE_DENOISERS=reflections", &[build.denoiser_filters])
     } else {
         ("", &[])
     };

@@ -132,7 +132,7 @@ pub(super) fn on_hook(hook: Result<(), &'static str>) {
     if let Err(reason) = start_if_requested(requested, hook, arm) {
         tracing::warn!(
             reason,
-            "audio: mixer cadence unavailable (LARP_MIXER_CADENCE=1)"
+            "audio: mixer cadence unavailable (FIREBALL_MIXER_CADENCE=1)"
         );
     }
 }

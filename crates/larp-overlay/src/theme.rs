@@ -78,7 +78,7 @@ pub struct Theme {
 }
 
 /// The launcher's `--fb-red`, the same in every palette.
-pub const RED: Rgb = Rgb::hex(0xc8232b);
+pub const RED: Rgb = Rgb::hex(0xd8466f);
 
 impl Theme {
     /// The launcher's `--fb-card`: cards on a panel.
@@ -103,21 +103,21 @@ impl Theme {
     }
 
     pub const EMBER: Self = Self {
-        bg: Rgb::hex(0x121212),
-        panel: Rgb::hex(0x1a1a1a),
-        surface: Rgb::hex(0x242424),
-        hover: Rgb::hex(0x2f2f2f),
-        line: Rgb::hex(0x2c2c2c),
-        line_strong: Rgb::hex(0x4a4a4a),
-        fg: Rgb::hex(0xf6f3ee),
-        muted: Rgb::hex(0xb5aea6),
-        subtle: Rgb::hex(0x7f7871),
-        accent: Rgb::hex(0xf5a800),
-        on_accent: Rgb::hex(0x1a1000),
-        ok: Rgb::hex(0x4ade80),
-        warn: Rgb::hex(0xfbbf24),
+        bg: Rgb::hex(0x151231),
+        panel: Rgb::hex(0x1c183f),
+        surface: Rgb::hex(0x282252),
+        hover: Rgb::hex(0x342c66),
+        line: Rgb::hex(0x332b60),
+        line_strong: Rgb::hex(0x5f5296),
+        fg: Rgb::hex(0xfff3dc),
+        muted: Rgb::hex(0xc6bbd8),
+        subtle: Rgb::hex(0x978bbb),
+        accent: Rgb::hex(0xffc23c),
+        on_accent: Rgb::hex(0x1a1740),
+        ok: Rgb::hex(0x74dba0),
+        warn: Rgb::hex(0xffb35c),
         on_warn: Rgb::hex(0x1a1200),
-        danger: Rgb::hex(0xff6b6b),
+        danger: Rgb::hex(0xff8b8b),
     };
 
     const OBSIDIAN: Self = Self {

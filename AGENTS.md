@@ -1,4 +1,4 @@
-# Working on VODKA
+# Working on Fireball
 
 Make the problem reproducible and keep the change easy to review. For a local checkout, read `AGENTS.local.md` if present. Keep its contents private. Claude reads this same guide through CLAUDE.md.
 
@@ -13,7 +13,7 @@ Make the problem reproducible and keep the change easy to review. For a local ch
 ## Protect users and prove the change
 
 - Keep personal settings, game files, private reports, dumps, saves and caches out of commits and packages. Use isolated fixtures. Never replace a running installation or interrupt a player's session.
-- Check relevant paths in the launcher, command line, F10, configuration, localization and runtime. For graphics, compare online and offline preparation, driver behavior and fallbacks on NVIDIA RTX and AMD RX 6000+ with at least 8 GB VRAM. For input, verify both the displayed prompt and the emitted action.
+- Check relevant paths in the launcher, command line, F10, configuration, localization and runtime. For graphics, compare online and offline preparation, driver behavior and fallbacks on NVIDIA RTX and AMD RX 6000+ with at least 8 GB VRAM, and Low-end mode on older cards. For input, verify both the displayed prompt and the emitted action.
 - Run [focused checks](docs/development/testing.md). Report the observed result, untested hardware and any limitations. Keep regression tests for realistic or consequential failures. A build alone cannot establish gameplay behavior.
 - Pair performance measurements with separate [visual checks](docs/development/performance.md). Keep scored runs capture-free, inspect matched reference, unchanged control and candidate frames, and inspect separate motion clips. Missing rendering, mismatched scenes or unexplained regressions disqualify a win. Require both credible speed and visual evidence before changing defaults.
 - For [performance](docs/development/performance.md), compare like-for-like runs, include tails and document confounders. For shader or release work state [cache impact](docs/development/shader-cache.md). Use one normal warm-up for local playtests. Verify a separate warm restart for release.

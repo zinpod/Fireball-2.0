@@ -63,11 +63,11 @@ pub(crate) fn on() -> bool {
             return false;
         }
         if !crate::host::late() {
-            tracing::warn!("submit ahead (LARP_SUBMIT_AHEAD): requires late submission, and LARP_GPU_TIMING is set; off");
+            tracing::warn!("submit ahead (FIREBALL_SUBMIT_AHEAD): requires late submission, and FIREBALL_GPU_TIMING is set; off");
             return false;
         }
         tracing::info!(
-            "submit ahead (LARP_SUBMIT_AHEAD=1): title queue calls run in order on larp-submit-ahead; \
+            "submit ahead (FIREBALL_SUBMIT_AHEAD=1): title queue calls run in order on fireball-submit-ahead; \
              ExecuteCommandLists returns once host lists are detached"
         );
         true
@@ -156,10 +156,10 @@ fn add(i: usize, n: u64) {
 /// Spawns `larp-submit-ahead` once; returns false if spawning failed (calls run inline).
 fn started() -> bool {
     static STARTED: OnceLock<bool> = OnceLock::new();
-    *STARTED.get_or_init(|| match std::thread::Builder::new().name("larp-submit-ahead".into()).spawn(worker) {
+    *STARTED.get_or_init(|| match std::thread::Builder::new().name("fireball-submit-ahead".into()).spawn(worker) {
         Ok(_) => true,
         Err(e) => {
-            tracing::warn!(error = %e, "submit ahead (LARP_SUBMIT_AHEAD): failed to spawn worker thread; running inline");
+            tracing::warn!(error = %e, "submit ahead (FIREBALL_SUBMIT_AHEAD): failed to spawn worker thread; running inline");
             false
         }
     })
@@ -262,7 +262,7 @@ fn worker() {
         let began = Instant::now();
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(work))).is_err() {
             // Mirror the title-thread FFI boundary where unwinding is impossible.
-            tracing::error!("submit ahead (LARP_SUBMIT_AHEAD): a queued title call panicked on larp-submit-ahead; aborting");
+            tracing::error!("submit ahead (FIREBALL_SUBMIT_AHEAD): a queued title call panicked on fireball-submit-ahead; aborting");
             std::process::abort();
         }
         add(RUN_US, began.elapsed().as_micros() as u64);
@@ -288,10 +288,10 @@ pub(crate) fn line(frames: f64) {
     let (present, fence, release, other) =
         (drain(Drain::Present), drain(Drain::Fence), drain(Drain::Release), drain(Drain::Other));
     tracing::info!(
-        "submit ahead (LARP_SUBMIT_AHEAD), a frame over {frames:.0} frames: {:.1} title submissions ({:.1} lists) \
+        "submit ahead (FIREBALL_SUBMIT_AHEAD), a frame over {frames:.0} frames: {:.1} title submissions ({:.1} lists) \
          and {:.1} signals and waits behind them; on the title's threads {:.3} ms taking the lists, {:.3} ms waiting \
          at present ({:.1}), {:.3} at a fence ({:.1}), {:.3} at queue release ({:.1}), {:.3} elsewhere ({:.1}), \
-         {:.3} for room in a full line ({:.1}); on larp-submit-ahead {:.3} ms running them, begun {:.3} ms after \
+         {:.3} for room in a full line ({:.1}); on fireball-submit-ahead {:.3} ms running them, begun {:.3} ms after \
          enqueue on average and {:.3} at most, {} runs over 8 ms late; at most {} calls waiting",
         per(s[CALLS]),
         per(s[LISTS]),

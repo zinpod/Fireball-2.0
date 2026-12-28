@@ -152,8 +152,8 @@ fn check_dir(dir: &Path) -> Result<bool> {
 }
 
 fn runner(config: &Config) -> Result<&Path> {
-    let exe = &config.paths.larp_exe;
-    let dir = exe.parent().context("Choose the VODKA core in Settings → Folders first.")?;
+    let exe = &config.paths.core_exe;
+    let dir = exe.parent().context("Choose the Fireball core in Settings → Folders first.")?;
     ensure!(
         check_dir(dir)?
             && exe
@@ -214,7 +214,7 @@ pub fn validate_extra_dir(config: &Config, path: &Path) -> Result<PathBuf> {
     ensure!(check_dir(path)?, "Choose an existing mods folder");
     let resolved = path.canonicalize()?;
     let paths = &config.paths;
-    let runner_dir = paths.larp_exe.parent().filter(|p| p.is_absolute());
+    let runner_dir = paths.core_exe.parent().filter(|p| p.is_absolute());
     let is_default = runner_dir.is_some_and(|dir| {
         let default = dir.join("mods");
         check_dir(&default).is_ok_and(|exists| exists)
@@ -386,7 +386,7 @@ fn native_folders(
         Err(e) => warnings.push(format!("Extra mods folder: {e:#}")),
         Ok(None) => (),
     }
-    if !config.paths.larp_exe.as_os_str().is_empty() {
+    if !config.paths.core_exe.as_os_str().is_empty() {
         let default = runner(config).and_then(|dir| {
             let path = dir.join("mods");
             let exists = check_dir(&path)?;
@@ -867,13 +867,13 @@ mod tests {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().join("runner");
             let mut config = Config::default();
-            config.paths.larp_exe = root.join("fireball.exe");
+            config.paths.core_exe = root.join("fireball.exe");
             config.paths.mods_dir = temp.path().join("user mods");
             config.paths.game_dir = temp.path().join("game");
             for dir in [&root, &config.paths.mods_dir, &config.paths.game_dir] {
                 fs::create_dir(dir).unwrap();
             }
-            fs::write(&config.paths.larp_exe, []).unwrap();
+            fs::write(&config.paths.core_exe, []).unwrap();
             Self {
                 _temp: temp,
                 root,
@@ -897,12 +897,12 @@ mod tests {
     fn selecting_the_title_as_runner_cannot_create_its_mods_folder() -> Result<()> {
         let mut f = Fixture::new();
         let game = &f.config.paths.game_dir;
-        f.config.paths.larp_exe = game.join(crate::config::GAME_EXE);
-        fs::write(&f.config.paths.larp_exe, [])?;
+        f.config.paths.core_exe = game.join(crate::config::GAME_EXE);
+        fs::write(&f.config.paths.core_exe, [])?;
         assert!(open_target(&f.config, "default").is_err());
         assert!(!game.join("mods").exists());
-        f.config.paths.larp_exe = game.join("portable.exe");
-        fs::write(&f.config.paths.larp_exe, [])?;
+        f.config.paths.core_exe = game.join("portable.exe");
+        fs::write(&f.config.paths.core_exe, [])?;
         assert_eq!(open_target(&f.config, "default")?, game.join("mods"));
         Ok(())
     }

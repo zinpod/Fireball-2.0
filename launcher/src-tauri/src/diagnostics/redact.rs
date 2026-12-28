@@ -50,7 +50,7 @@ impl Redactor {
             (paths.mods_dir.clone(), "<MODS>"),
             (base.to_owned(), "<LAUNCHER>"),
         ];
-        if let Some(parent) = paths.larp_exe.parent() {
+        if let Some(parent) = paths.core_exe.parent() {
             roots.push((parent.to_owned(), "<RUNTIME>"));
         }
         let mut names: Vec<_> = ["USERNAME", "USER", "COMPUTERNAME", "HOSTNAME", "USERDOMAIN"]

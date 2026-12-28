@@ -59,7 +59,7 @@ pub(crate) struct Capabilities {
     messages: Vec<(&'static str, String)>,
 }
 pub(crate) fn capabilities(base: &Path, c: &Config) -> Capabilities {
-    let root = c.paths.larp_exe.parent().map(Path::to_owned);
+    let root = c.paths.core_exe.parent().map(Path::to_owned);
     let facts = Capabilities {
         update_mode: "automatic",
         archive: "Fireball-win64.zip",
@@ -69,14 +69,14 @@ pub(crate) fn capabilities(base: &Path, c: &Config) -> Capabilities {
         required_checks: vec!["cpu", "gamefiles", "shaders"],
         actions: vec!["play", "shaders", "profile", "update"],
         runtime_dir: root.clone(),
-        core: c.paths.larp_exe.clone(),
+        core: c.paths.core_exe.clone(),
         shader_dir: root.and_then(|r| crate::pcsetup::resolve_shader_replace_dir(c, &r)),
         data_dir: c.paths.data_dir.clone(),
         cache_dir: c.paths.cache_dir.clone(),
         logs: base.join("logs"),
         runner_choices: vec![],
         default_pins: Default::default(),
-        pickers: vec![("gameDir", "directory"), ("larpExe", "exe")],
+        pickers: vec![("gameDir", "directory"), ("coreExe", "exe")],
         prefixes: None,
         import_path: None,
         key_hints: vec![("search", "Ctrl+K")],

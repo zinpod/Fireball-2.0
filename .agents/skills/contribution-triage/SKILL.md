@@ -1,6 +1,6 @@
 ---
 name: contribution-triage
-description: "Assess VODKA PR eligibility or a backlog against CONTRIBUTING.md and prepare specific, evidence-based recommendations."
+description: "Assess Fireball PR eligibility or a backlog against CONTRIBUTING.md and prepare specific, evidence-based recommendations."
 ---
 
 # Triage contributions
@@ -11,4 +11,4 @@ Read [the policy](../../../CONTRIBUTING.md) and the template. Start read-only. T
 
 For each PR, distinguish eligible for technical review, missing evidence, duplicate, out of scope or incomplete. Name the rule, concrete gap and smallest remedy. Acknowledge useful partial work. Check the AI disclosure using the offline checker. Never infer a model from writing style or make a decision based on model preference.
 
-Shared paths, blobs, shader IDs or issues indicate possible overlap. Compare behavior against the same base before calling two patches equivalent. Retain mixed and generic fixes. Review only NVIDIA RTX and AMD RX 6000+ targets with at least 8 GB VRAM. No automated closure, labeling or approval is active here.
+Shared paths, blobs, shader IDs or issues indicate possible overlap. Compare behavior against the same base before calling two patches equivalent. Retain mixed and generic fixes. Review NVIDIA RTX and AMD RX 6000+ targets with at least 8 GB VRAM, and Low-end mode on older cards. No automated closure, labeling or approval is active here.

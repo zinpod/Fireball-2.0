@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.9.7 - Smoother frame generation, new launcher look, Low-end mode changes
+
+> **Before you update:** nobody has played this version yet. We're still looking for the cause of the crashes with frame generation on. If the game crashes, turn frame generation **Off** first. If 0.9.7 is worse for you, open **Other versions** in the launcher and go back to 0.9.6.
+
+**Frame generation**
+
+- **FSR frame generation shows its pictures more evenly.** This should help with the black flicker, but nobody has confirmed it in play yet.
+- **Restart the game once after you turn it on in F10.** The new way of showing pictures only starts with the game.
+- If it looks or runs worse for you, set the environment variable `FIREBALL_FG_PRESENT_QUEUE=0` before you start the launcher.
+- The launcher now tells you when frame generation is off or has stopped, and why.
+
+**GTX 16, RX 5000 and other cards in Low-end mode**
+
+- **Walls should stop flashing red** when a bright window or lamp comes into view indoors. Nobody has confirmed this in play yet. Walls right beside a bright light can look a little darker. To turn it off, set `FIREBALL_AMBIENT_SPOT=0`.
+
+**All cards**
+
+- A fix for the order in which pictures reach FSR, DLSS and XeSS. It could have caused wrong spots in the picture.
+
+**Launcher**
+
+- **A new look**, with new artwork, a new icon and matching colors in **F10**.
+- Old names are gone from menus, messages and logs. It all says Fireball now.
+- Settings you give as environment variables now start with `FIREBALL_`. The old `LARP_` names still work.
+
+**Saves**
+
+- **If you play from the launcher on Windows, nothing changes.** Your saves stay where they are.
+- If you start `fireball.exe` yourself, your saves are copied once to `%LOCALAPPDATA%\Fireball Data`, and your shaders are prepared again once. The old folder stays as it was. If you then go back to an older version, it opens the old folder, without your newer progress.
+
+**Known problems**
+
+- The game can still crash with frame generation on.
+- FSR frame generation stops until you restart the game after about 8 seconds below 20 fps, or below 40 fps when video memory is over its budget.
+- If something goes wrong, use **Save report** in the launcher and send us the file.
+
+**Your shader cache:** keep it. The first start may check it once.
+
 ## 0.9.6 - FSR in place of our own frame generation, crash guards, Low-end mode changes
 
 > **Before you update:** nobody has played this version yet, and we still don't know what causes the crashes some of you had in 0.9.5. If the game crashes, turn frame generation **Off** first. If 0.9.6 is worse for you, open **Other versions** in the launcher and go back to 0.9.5.

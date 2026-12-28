@@ -3,8 +3,8 @@ import { state } from './state'
 // The backend validates folders, but does not inspect a cache at startup.
 // Only a completed, non-legacy run for these inputs can establish readiness.
 function preparationPaths(): string {
-  const { gameDir, larpExe, dataDir, cacheDir, shaderReplace } = state.config.paths
-  return JSON.stringify([gameDir, larpExe, dataDir, cacheDir, shaderReplace])
+  const { gameDir, coreExe, dataDir, cacheDir, shaderReplace } = state.config.paths
+  return JSON.stringify([gameDir, coreExe, dataDir, cacheDir, shaderReplace])
 }
 
 function preparationInputs(): string {

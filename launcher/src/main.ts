@@ -1,3 +1,4 @@
+import './storage'
 import { editRunner, resolvePendingImport, runRunnerAction } from './runner-actions'
 import type { DiagnosticLogLine, DiagnosticStatus } from './api/diagnostics'
 import { listenForProcessStatus } from './api/launcherShell'
@@ -20,6 +21,7 @@ import { appendLogs, refreshLogs, setAutoScroll, showProcessResult } from './pag
 import { changeMods, refreshMods, setMod } from './pages/mods'
 import {
   ingestLogMetrics,
+  refreshSafeStart,
   resetLiveMetrics,
   updateFactsBar,
   updateQuickGraphics,
@@ -146,7 +148,7 @@ function wireEvents(): void {
         state.capturingBind = null
         if (state.fbAbout) {
           state.fbAbout = false
-          if (state.tab === 'Settings' && button.dataset.tab === 'Settings') renderPane()
+          if (state.tab === 'Logs' && button.dataset.tab === 'Logs') renderPane()
         }
         selectTab(button.dataset.tab, button.getAttribute('role') !== 'tab')
       } else if (button.dataset.onboard) {
@@ -452,6 +454,7 @@ function wireEvents(): void {
 
   window.addEventListener('focus', () => {
     if (state.tab === 'Mods') void refreshMods()
+    void refreshSafeStart()
     void refreshSettings()
   })
 
@@ -474,6 +477,7 @@ async function refreshSetup(): Promise<void> {
     if (state.saveSourcesNotice && state.saveSourcesNotice === state.notice) setNotice()
     renderPane()
   }
+  void refreshSafeStart()
   const checks = refreshPcChecks().then(() => {
     updateSystemBadge()
     if (state.firstRunPending) redraw()
@@ -503,6 +507,7 @@ function handleProcessStatus(payload: DiagnosticStatus): void {
     if (!hasSummary) showProcessResult(state.process)
     if (state.process.kind === 'play') {
       if (state.tab === 'Saves') void refreshSaveSources()
+      void refreshSafeStart()
       void refreshSettings()
       void refreshBindings()
     }
@@ -558,12 +563,13 @@ async function main(): Promise<void> {
   }
   const repair = state.boot.platform?.messages.find(([id]) => id === 'repairInstall' || id === 'repairPaths' || id === 'coreConflict')
   if (repair && !state.boot.notice) setNotice(repair[1], true)
+  if (!state.boot.notice && !repair && state.boot.folderNotes?.length) setNotice(state.boot.folderNotes.join('\n'), true)
   deliverStartupStatus(state.boot.startupStatus)
 
   void refreshReady()
   void refreshSettings()
   void refreshBindings()
-  if (state.config.paths.larpExe) {
+  if (state.config.paths.coreExe) {
     void refreshRuntimes(false)
   }
   drawUpdateUi()

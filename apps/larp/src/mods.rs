@@ -203,7 +203,7 @@ fn unlisted_resolution() -> Option<(u32, u32)> {
 /// `LARP_NO_MODS=1`.
 pub fn load_mods() {
     if std::env::var("LARP_NO_MODS").is_ok_and(|v| v.trim() == "1") {
-        tracing::info!("mods: off (LARP_NO_MODS=1)");
+        tracing::info!("mods: off (FIREBALL_NO_MODS=1)");
         return;
     }
     let folders: Vec<Vec<PathBuf>> = mod_dirs()

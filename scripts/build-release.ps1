@@ -17,7 +17,7 @@ of this script.
 .PARAMETER SkipInstaller
 Builds only portable packages and removes any previous installer from dist.
 .PARAMETER WithLinux
-Also package vodka-linux-x86_64.tar.gz for Wine or Proton using Python 3.10+ on PATH.
+Also package fireball-linux-x86_64.tar.gz for Wine or Proton using Python 3.10+ on PATH.
 Omitting this switch removes any previous Linux archive from dist.
 .PARAMETER LinuxLauncher
 Path to the native x86-64 Tauri launcher from a trusted Linux build of this commit.
@@ -33,7 +33,7 @@ about functions whose counts no longer match.
 .PARAMETER AllowDirty
 Packages a checkout with uncommitted changes, including untracked files (test builds only).
 .EXAMPLE
-.\scripts\build-release.ps1 -TargetDir F:\DevCaches\vodka-fat
+.\scripts\build-release.ps1 -TargetDir F:\DevCaches\fireball-fat
 #>
 [CmdletBinding()]
 param(
@@ -304,7 +304,7 @@ if ($SkipBuild) {
         CARGO_TARGET_DIR = $TargetDir
         CARGO_PROFILE_RELEASE_LTO = 'fat'
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
-        VODKA_BUILD_ID = $buildId
+        FIREBALL_BUILD_ID = $buildId
     } { cargo build --release --locked -p larp --target $targetTriple }
 
     # Embed the web UI built above.
@@ -312,7 +312,7 @@ if ($SkipBuild) {
         RUSTFLAGS = $null
         CARGO_ENCODED_RUSTFLAGS = $remap -join [char]0x1f
         CARGO_TARGET_DIR = $launcherTargetDir
-        VODKA_BUILD_ID = $buildId
+        FIREBALL_BUILD_ID = $buildId
     } { cargo build --release --locked }
 }
 
@@ -387,7 +387,7 @@ foreach ($source in $sources) {
 $package = 'Fireball-win64'
 $zipName = "$package.zip"
 $setupName = 'Fireball-Setup.exe'
-$linuxName = 'vodka-linux-x86_64.tar.gz'
+$linuxName = 'fireball-linux-x86_64.tar.gz'
 $dist = Join-Path $repo 'dist'
 $release = Join-Path $dist $package
 $stage = Join-Path $dist ('.release-' + [guid]::NewGuid().ToString('N') + '.part')
@@ -524,7 +524,7 @@ try {
 
     $setup = $null
     if ($makensis) {
-        $nsi = Join-Path $PSScriptRoot 'vodka-setup.nsi'
+        $nsi = Join-Path $PSScriptRoot 'fireball-setup.nsi'
         $icon = Join-Path $launcherDir 'src-tauri\icons\icon.ico'
         $setup = Join-Path $stage $setupName
         # Derive the uninstaller from the ZIP allowlist. User scripts and

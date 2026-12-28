@@ -31,6 +31,7 @@ use super::{
 use crate::native_actions::{PadLayout, StickContext, TriggerContext};
 use crate::settings::pointer;
 use crate::vehicle::{AutoCenterMode, Seat};
+use larp_core::config::{FOLDER, OLDER_FOLDER};
 
 /// F10 owns input, including the poll that consumes the closing press.
 pub(super) static MENU_OPEN: AtomicBool = AtomicBool::new(false);
@@ -1388,7 +1389,7 @@ struct LiveStore {
 }
 
 /// Resolves an existing `bindings.ini` (env override -> package root -> exe dir ->
-/// `%LOCALAPPDATA%\larp`), or picks where to auto-create one when none exists.
+/// [`FOLDER`] in `%LOCALAPPDATA%`), or picks where to auto-create one when none exists.
 fn resolve_bindings_path(
     env_path: Option<PathBuf>,
     exe_dir: Option<&Path>,
@@ -1412,7 +1413,8 @@ fn resolve_bindings_path(
         candidates.push(dir.join("bindings.ini"));
     }
     if let Some(lad) = local_app_data {
-        candidates.push(lad.join("larp").join("bindings.ini"));
+        candidates.push(lad.join(FOLDER).join("bindings.ini"));
+        candidates.push(lad.join(OLDER_FOLDER).join("bindings.ini"));
     }
     for cand in &candidates {
         if cand.is_file() {
@@ -1420,7 +1422,7 @@ fn resolve_bindings_path(
         }
     }
     // None exist yet: prefer package root if `fireball.exe` lives in `bin\` beside
-    // `options.ini` or `series-x.cmd`, else beside `fireball.exe`, else `%LOCALAPPDATA%\larp`.
+    // `options.ini` or `series-x.cmd`, else beside `fireball.exe`, else [`FOLDER`].
     if let Some(root) = parent_root
         && (root.join("options.ini").is_file() || root.join("series-x.cmd").is_file())
     {
@@ -1430,7 +1432,7 @@ fn resolve_bindings_path(
         return (dir.join("bindings.ini"), false);
     }
     if let Some(lad) = local_app_data {
-        return (lad.join("larp").join("bindings.ini"), false);
+        return (lad.join(FOLDER).join("bindings.ini"), false);
     }
     (PathBuf::from("bindings.ini"), false)
 }
@@ -1444,7 +1446,32 @@ fn fallback_base() -> Option<PathBuf> {
 fn configured_path() -> (PathBuf, bool) {
     let env_path = std::env::var_os("LARP_MNK_BINDINGS").map(PathBuf::from);
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
-    resolve_bindings_path(env_path, exe_dir.as_deref(), fallback_base().as_deref())
+    let base = fallback_base();
+    let (path, exists) = resolve_bindings_path(env_path, exe_dir.as_deref(), base.as_deref());
+    match base {
+        Some(base) if exists => (move_older_bindings(path, &base), true),
+        _ => (path, exists),
+    }
+}
+
+/// Copies bindings found in the older folder to [`FOLDER`] and uses them there. They stay
+/// where they are, and in use, when that fails.
+fn move_older_bindings(path: PathBuf, base: &Path) -> PathBuf {
+    if path != base.join(OLDER_FOLDER).join("bindings.ini") {
+        return path;
+    }
+    let new = base.join(FOLDER).join("bindings.ini");
+    let copied = std::fs::read_to_string(&path).and_then(|text| {
+        save_atomic(&new, &text)?;
+        Ok(std::fs::read_to_string(&new)? == text)
+    });
+    match copied {
+        Ok(true) => new,
+        _ => {
+            tracing::warn!(file = %path.display(), "mouse and keyboard: could not copy bindings.ini to its new folder; using it where it is");
+            path
+        }
+    }
 }
 
 fn controller_prompts(b: &Bindings) -> PromptMode {
@@ -1463,7 +1490,7 @@ fn store() -> Option<&'static LiveStore> {
                 .and_then(|v| flag(&v))
                 == Some(false)
             {
-                tracing::info!("mouse and keyboard: off (LARP_MNK=0)");
+                tracing::info!("mouse and keyboard: off (FIREBALL_MNK=0)");
                 return None;
             }
             let (mut path, exists) = configured_path();
@@ -1480,7 +1507,7 @@ fn store() -> Option<&'static LiveStore> {
                 // without a pre-copied bindings.ini.
                 if let Err(e) = save_atomic(&path, DEFAULT_BINDINGS_INI) {
                     if let Some(base) = fallback_base() {
-                        let fallback = base.join("larp").join("bindings.ini");
+                        let fallback = base.join(FOLDER).join("bindings.ini");
                         if save_atomic(&fallback, DEFAULT_BINDINGS_INI).is_ok() {
                             path = fallback;
                             tracing::info!(file = %path.display(), "mouse and keyboard: created default bindings.ini");
@@ -3173,7 +3200,7 @@ fn create_menu_child(hwnd: HWND) -> HWND {
             cbSize: size_of::<wm::WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(menu_proc),
             hInstance: GetModuleHandleW(std::ptr::null()),
-            lpszClassName: w!("VodkaSettingsInput"),
+            lpszClassName: w!("FireballSettingsInput"),
             ..Default::default()
         };
         static REGISTERED: OnceLock<bool> = OnceLock::new();
@@ -3620,7 +3647,7 @@ mod tests {
     #[test]
     fn watch_external_saves() {
         if std::env::var_os("VODKA_TEST_BINDINGS_CHILD").is_none() {
-            let path = std::env::temp_dir().join(format!("vodka-bindings-{}.ini", std::process::id()));
+            let path = std::env::temp_dir().join(format!("fireball-bindings-{}.ini", std::process::id()));
             // Older versions turned keyboard and mouse off over the second line.
             save_atomic(&path, "MoveUp = W\nA = F13\n").unwrap();
             let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -3794,7 +3821,7 @@ mod tests {
             return;
         }
 
-        let dir = std::env::temp_dir().join(format!("vodka-brackets-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fireball-brackets-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
@@ -5746,7 +5773,7 @@ mod tests {
         assert!(!disabled.enabled);
 
         // Fallback path resolution checks package root, exe dir, and auto-create target.
-        let tmp = std::env::temp_dir().join(format!("larp-mnk-resolve-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("fireball-mnk-resolve-{}", std::process::id()));
         let bin = tmp.join("bin");
         let lad = tmp.join("lad");
         let _ = std::fs::remove_dir_all(&tmp);
@@ -5769,6 +5796,16 @@ mod tests {
             resolve_bindings_path(None, Some(&bin), Some(&lad)),
             (tmp.join("bindings.ini"), true)
         );
+        // Bindings only in the older folder are copied to the new one, and stay.
+        let older = lad.join(OLDER_FOLDER).join("bindings.ini");
+        std::fs::create_dir_all(older.parent().unwrap()).unwrap();
+        std::fs::write(&older, "A = Shift\n").unwrap();
+        assert_eq!(resolve_bindings_path(None, None, Some(&lad)), (older.clone(), true));
+        let new = lad.join(FOLDER).join("bindings.ini");
+        assert_eq!(move_older_bindings(older.clone(), &lad), new);
+        assert_eq!(std::fs::read(&older).unwrap(), std::fs::read(&new).unwrap());
+        assert_eq!(resolve_bindings_path(None, None, Some(&lad)), (new.clone(), true));
+        assert_eq!(move_older_bindings(new.clone(), &lad), new);
         // Default bindings include IJKL right-stick minigame fallback without polluting R-stick prompts.
         assert_eq!(parsed.axes[6], vec![b'J']);
         assert_eq!(parsed.axes[7], vec![b'L']);

@@ -15,7 +15,7 @@ import { importSaveSource, refreshSaveSources } from './saves'
 import { saveDate, slotCount } from './saves/confirm'
 import './first-run.css'
 
-type SetupPath = 'gameDir' | 'larpExe'
+type SetupPath = 'gameDir' | 'coreExe'
 type Step = 'done' | 'now' | 'later'
 type PickPath = (key: SetupPath) => Promise<boolean | undefined>
 type Prepare = (kind: 'shaders') => Promise<void>
@@ -37,7 +37,7 @@ export function firstRunReady(): boolean {
 }
 
 export function firstRunSubtitle(): string {
-  return t('VODKA finds most things on its own.')
+  return t('Fireball finds most things on its own.')
 }
 
 export function firstRunPlayHint(): string {
@@ -77,7 +77,7 @@ function takeStepError(before: typeof state.notice): string | undefined {
 function setupBlocked(action: string): boolean {
   if (!state.firstRunPending || state.updateInstalling || state.setupBusy || finishing) return true
   if (action === 'finish' || action === 'skip') return false
-  if ((action === 'gameDir' || action === 'larpExe') && state.pathStates[action].detail === 'Checking…') return true
+  if ((action === 'gameDir' || action === 'coreExe') && state.pathStates[action].detail === 'Checking…') return true
   return isBusyProcess() || state.runtimeBusy || (action === 'prepare' && state.modsBusy)
 }
 
@@ -105,12 +105,12 @@ function pathStep(key: SetupPath, current: boolean): string {
   const fixed = !game && facts && !facts.pickers.some(([id]) => id === key)
   const file = game && facts?.pickers.some(([id, type]) => id === key && type === 'fileOrDirectory')
   const path = (game && state.config.linux?.gameFile) || state.config.paths[key]
-  const title = file ? t('Choose your game folder or file') : game ? t('Choose your game folder') : done ? t('VODKA core found') : t('VODKA core')
+  const title = file ? t('Choose your game folder or file') : game ? t('Choose your game folder') : done ? t('Fireball core found') : t('Fireball core')
   const error = pathError?.key === key ? pathError.message : check.state === 'error' ? check.detail : ''
   const detail = done
     ? `<small><bdi dir="ltr" class="save-path">${esc(path)}</bdi>${check.version ? ' · ' + tx('Version {0}', check.version) : ''}</small>`
     : checking ? `<small>${tx('Checking…')}</small>`
-    : error ? '' : `<small>${file ? tx('Choose the game executable or its folder') : game ? tx('Select the folder where the game is installed.') : tx('Choose the VODKA core from your installation.')}</small>`
+    : error ? '' : `<small>${file ? tx('Choose the game executable or its folder') : game ? tx('Select the folder where the game is installed.') : tx('Choose the Fireball core from your installation.')}</small>`
   if (fixed && !done) {
     return step(2, current ? 'now' : 'later', title, checking ? detail : errorLine(error || t('Check the bundled core and extract the complete archive.')),
       facts.runtimeDir && !checking ? `<button type="button" class="btn sm" data-runner-action="repair"${runnerBlocked() ? ' disabled' : ''}>${tx('Use bundled core')}</button>` : '')
@@ -137,7 +137,7 @@ function savesStep(): string {
   const title = t('Bring your saves')
   if (!state.ready) {
     const issue = pathIssue('dataDir')
-    const current = state.pathStates.gameDir.state === 'ok' && state.pathStates.larpExe.state === 'ok'
+    const current = state.pathStates.gameDir.state === 'ok' && state.pathStates.coreExe.state === 'ok'
     return step(3, current && issue ? 'now' : 'later', title, issue || `<small>${tx('Optional')}</small>`)
   }
   if (saves?.destination === dataDir) {
@@ -182,7 +182,7 @@ function shaderStep(): string {
   const current = state.ready && saves?.destination === state.config.paths.dataDir
   const issue = pathIssue('cacheDir')
   const needsCache = !!issue && state.pathStates.gameDir.state === 'ok' &&
-    state.pathStates.larpExe.state === 'ok' && state.pathStates.dataDir.state === 'ok'
+    state.pathStates.coreExe.state === 'ok' && state.pathStates.dataDir.state === 'ok'
   const process = state.process?.kind === 'shaders' ? state.process : undefined
   const prepared = shadersReady()
   let detail = `<small>${tx('Recommended to reduce stutter in new areas.')}</small>`
@@ -219,10 +219,10 @@ function pcNote(): string {
 }
 
 export function renderFirstRunSetup(): string {
-  return `<section class="onboarding-card guided-setup" aria-label="${tx('Set up VODKA')}">
+  return `<section class="onboarding-card guided-setup" aria-label="${tx('Set up Fireball')}">
     <ol class="setup-steps">
       ${pathStep('gameDir', true)}
-      ${pathStep('larpExe', state.pathStates.gameDir.state === 'ok')}
+      ${pathStep('coreExe', state.pathStates.gameDir.state === 'ok')}
       ${savesStep()}
       ${shaderStep()}
     </ol>
@@ -260,7 +260,7 @@ export function firstRunProcessChanged(): void {
 export async function runFirstRunAction(button: HTMLButtonElement, pick: PickPath, prepare: Prepare): Promise<void> {
   const action = button.dataset.onboard
   if (!action || state.tab !== 'Play' || setupBlocked(action)) return
-  if (action === 'gameDir' || action === 'larpExe') {
+  if (action === 'gameDir' || action === 'coreExe') {
     pathError = undefined
     state.setupBusy = 'setup-path'
     views.updateChrome()

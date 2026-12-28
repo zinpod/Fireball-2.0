@@ -43,7 +43,7 @@ pub(crate) fn load() {
         return;
     }
     let Some(folder) = installed() else {
-        tracing::warn!("PIX (LARP_PIX): no WinPixGpuCapturer.dll under %ProgramFiles%\\Microsoft PIX; not loaded");
+        tracing::warn!("PIX (FIREBALL_PIX): no WinPixGpuCapturer.dll under %ProgramFiles%\\Microsoft PIX; not loaded");
         return;
     };
     for name in ["WinPixGpuCapturer.dll", "WinPixTimingCapturer.dll"] {
@@ -53,12 +53,12 @@ pub(crate) fn load() {
         let module = unsafe { LoadLibraryW(wide.as_ptr()) };
         if module.is_null() {
             let error = std::io::Error::last_os_error();
-            tracing::warn!(path = %path.display(), %error, "PIX (LARP_PIX): a capture library did not load");
+            tracing::warn!(path = %path.display(), %error, "PIX (FIREBALL_PIX): a capture library did not load");
         } else {
             if name == "WinPixGpuCapturer.dll" {
                 CAPTURING.store(true, Ordering::Relaxed);
             }
-            tracing::debug!(path = %path.display(), "PIX (LARP_PIX): capture library loaded; PIX can attach to the process");
+            tracing::debug!(path = %path.display(), "PIX (FIREBALL_PIX): capture library loaded; PIX can attach to the process");
         }
     }
 }

@@ -341,7 +341,7 @@ fn parse_limit(value: &str) -> Limit {
         other => match other.parse::<u32>() {
             Ok(us @ 1_000..=200_000) => Limit::Fixed(us),
             _ => {
-                tracing::warn!(value, "Invalid LARP_SL_REFLEX_LIMIT, leaving the Streamline limit off");
+                tracing::warn!(value, "Invalid FIREBALL_SL_REFLEX_LIMIT, leaving the Streamline limit off");
                 Limit::Off
             }
         },
@@ -398,7 +398,7 @@ fn parse_sl_sleep(value: &str) -> SlSleep {
         "1" | "on" | "true" | "always" => SlSleep::Always,
         "0" | "off" | "false" => SlSleep::Off,
         _ => {
-            tracing::warn!(value, "Invalid LARP_SL_REFLEX_SLEEP, using auto");
+            tracing::warn!(value, "Invalid FIREBALL_SL_REFLEX_SLEEP, using auto");
             SlSleep::Auto
         }
     }
@@ -424,10 +424,10 @@ fn sl_sleep_policy() -> SlSleep {
         match policy {
             SlSleep::Auto => {}
             SlSleep::Always => {
-                tracing::info!("LARP_SL_REFLEX_SLEEP=1 forces slReflexSleep even while an unlocked DLSS Frame Generation stack is active");
+                tracing::info!("FIREBALL_SL_REFLEX_SLEEP=1 forces slReflexSleep even while an unlocked DLSS Frame Generation stack is active");
             }
             SlSleep::Off => {
-                tracing::info!("LARP_SL_REFLEX_SLEEP=0 disables slReflexSleep through Streamline, keeping frame markers");
+                tracing::info!("FIREBALL_SL_REFLEX_SLEEP=0 disables slReflexSleep through Streamline, keeping frame markers");
             }
         }
         policy
@@ -461,7 +461,7 @@ fn parse_cpu_sleep(value: &str) -> CpuSleep {
         "always" => CpuSleep::Always,
         "never" => CpuSleep::Never,
         _ => {
-            tracing::warn!(value, "Invalid LARP_REFLEX_CPU_SLEEP, using auto");
+            tracing::warn!(value, "Invalid FIREBALL_REFLEX_CPU_SLEEP, using auto");
             CpuSleep::Auto
         }
     }

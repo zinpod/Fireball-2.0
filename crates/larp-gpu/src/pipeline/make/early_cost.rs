@@ -129,7 +129,7 @@ fn run(pool: &File, start: &Start, shuffled: bool, early: bool) -> (u64, u64, u6
 #[test]
 #[ignore = "reads up to 4 GB from a 64 MB file of its own and prints what is held in RAM"]
 fn held_while_loading() {
-    let path = std::env::temp_dir().join(format!("larp-early-cost-{}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("fireball-early-cost-{}", std::process::id()));
     let mut random = Random(42);
     let bytes: Vec<u8> = (0..POOL / 8).flat_map(|_| (random.below(usize::MAX) as u64).to_le_bytes()).collect();
     std::fs::write(&path, bytes).unwrap();

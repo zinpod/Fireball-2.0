@@ -24,11 +24,11 @@ function presetOverrides(): [string, string][] {
     .flatMap(key => pins[key] ? [[key, pins[key]]] : [])
 }
 
-function upscalingPreset(nvidia: boolean, mode: string): GraphicsPreset {
+function upscalingPreset(nvidia: boolean, mode: string, frameGeneration = '2x'): GraphicsPreset {
   const provider = nvidia ? 'dlss' : 'fsr'
   const settings: Values = {
     // Without DLSS, Auto: AMD's generator, or our own where that is not installed.
-    upscaler: provider, upscaler_mode: mode, frame_generator: nvidia ? provider : 'default', frame_generation: '2x',
+    upscaler: provider, upscaler_mode: mode, frame_generator: nvidia ? provider : 'default', frame_generation: frameGeneration,
   }
   // Compute the writable subset once. Matching, preview and apply must agree.
   for (const [key] of presetOverrides()) delete settings[key]
@@ -36,10 +36,12 @@ function upscalingPreset(nvidia: boolean, mode: string): GraphicsPreset {
   return { launch: nvidia ? { useMfgUnlocker: true } : {}, settings }
 }
 
+// Fireball: the presets leave frame generation off. It costs real frames, and most known crashes
+// had it on, so it is turned on by itself in its own row.
 function graphicsPresets() {
   const nvidia = hasDlss()
   return profiles.map(profile => {
-    const { launch, settings } = upscalingPreset(nvidia, profile.mode)
+    const { launch, settings } = upscalingPreset(nvidia, profile.mode, 'off')
     launch.console = profile.console
     Object.assign(settings, {
       texture_detail: profile.texture, draw_scale: profile.draw, crowd_density: profile.density,
@@ -49,8 +51,8 @@ function graphicsPresets() {
     const description = [
       profile.console === 'series-s' ? 'Series S' : 'Series X',
       ...(presetOverrides().length
-        ? [upscalingPresetLabel(nvidia, profile.mode)]
-        : [nvidia ? t('{0} {1} + {0} FG 2×', 'DLSS', mode) : t('{0} {1} + FG 2×', 'FSR', mode), ...(nvidia ? [t('Reflex and MFG-Unlocker on')] : [])]),
+        ? [upscalingPresetLabel(nvidia, profile.mode, 'off')]
+        : [`${nvidia ? 'DLSS' : 'FSR'} ${mode}`, ...(nvidia ? [t('Reflex and MFG-Unlocker on')] : [])]),
       t('Textures {0}', formatChoiceLabel(profile.texture)),
       t('Draw distance {0}', profile.draw), t('Crowds and traffic {0}', profile.density),
       t('Motion blur and depth of field {0}', formatChoiceLabel(profile.blur)),
@@ -66,7 +68,7 @@ function graphicsSnapshot(): string {
     .map(key => key in state.config.launch ? state.config.launch[key as keyof LaunchOptions] : settingValue(key)))
 }
 
-const snapshotKey = 'vodka.graphicsPreset'
+const snapshotKey = 'fireball.graphicsPreset'
 let snapshot: string | null = null
 function matchesPreset({ launch, settings }: GraphicsPreset): boolean {
   if (state.hardwarePending) return false
@@ -100,10 +102,10 @@ function applyGraphicsPreset(id: string): void {
   views.refreshSettingsViewPreservingFocus()
 }
 
-function upscalingPresetLabel(nvidia: boolean, mode = 'quality'): string {
+function upscalingPresetLabel(nvidia: boolean, mode = 'quality', frameGeneration = '2x'): string {
   const overrides = presetOverrides()
   if (overrides.length) {
-    const { settings } = upscalingPreset(nvidia, mode)
+    const { settings } = upscalingPreset(nvidia, mode, frameGeneration)
     const applied = ['upscaler', 'upscaler_mode', 'frame_generator', 'frame_generation']
       .filter(key => key in settings)
       .map(key => t('{0}: {1}', t(state.definitions.get(key)?.label ?? key), formatChoiceLabel(settings[key])))

@@ -1,5 +1,5 @@
 /* ============================================================================
- * LARP Launcher — Minimal Monochrome Design System
+ * Fireball launcher — Minimal Monochrome Design System
  * Swiss editorial typography · 1px hairlines · tabular numerals · zero clutter
  * ============================================================================ */
 
@@ -2633,10 +2633,10 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 .update-banner-track.indeterminate .update-banner-fill {
   position: absolute;
   width: 35%;
-  animation: vodka-update-slide 1.2s ease-in-out infinite;
+  animation: update-slide 1.2s ease-in-out infinite;
 }
 
-@keyframes vodka-update-slide {
+@keyframes update-slide {
   0% { inset-inline-start: -35%; }
   100% { inset-inline-start: 100%; }
 }

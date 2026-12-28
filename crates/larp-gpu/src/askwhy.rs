@@ -161,7 +161,7 @@ mod on {
             let on = std::env::var_os("LARP_ASK_WHY").is_some_and(|v| v == "1");
             if on {
                 tracing::debug!(
-                    "why refreshes ask (LARP_ASK_WHY=1): every refresh of a host copy is classified by who asked \
+                    "why refreshes ask (FIREBALL_ASK_WHY=1): every refresh of a host copy is classified by who asked \
                      for it, its declared bytes and the title's events over the bytes it asks about (diagnostics)"
                 );
             }
@@ -725,7 +725,7 @@ mod on {
         let distinct: u64 = res.values().map(|r| r.copies).sum();
         let sum = |f: fn(&Row) -> u64| rows.values().map(f).sum::<u64>();
         tracing::debug!(
-            "  why refreshes ask (LARP_ASK_WHY), per frame: {:.0} refreshes (calls of Shadow::update and take_exact, \
+            "  why refreshes ask (FIREBALL_ASK_WHY), per frame: {:.0} refreshes (calls of Shadow::update and take_exact, \
              each the merged steps of one copy) of {:.0} distinct host copies ({:.1} a copy), {:.0} asked what was \
              written in {:.0} askings, {:.1} ms, about {:.1} MB; {:.0} repeat a (copy, range) refreshed earlier in the \
              frame, {:.0} of those asked, {:.0} of those found nothing written (asked for nothing); since the start \

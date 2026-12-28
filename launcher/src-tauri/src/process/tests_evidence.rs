@@ -6,7 +6,7 @@ const INIT: &str = "Error: VODKA could not initialize Direct3D 12 (0x80004005)."
 const BARRIERS: &str = "Error: VODKA requires Direct3D 12 enhanced barriers (0x887A0004).";
 const PIECES: &str = "Error: no table of the pieces' functions for this build (pieces): streamed buffers cannot be bound";
 const THROW: &str =
-    "larp: unhandled exception 0xe06d7363 at KERNELBASE.dll+0xc56ca (C++ .J = 0x887e0003 thrown)";
+    "fireball: unhandled exception 0xe06d7363 at KERNELBASE.dll+0xc56ca (C++ .J = 0x887e0003 thrown)";
 const XDXR: &str = "  title said: D3D12 XDXR Error:";
 const CPP: i32 = 0xE06D_7363_u32 as i32;
 
@@ -32,7 +32,7 @@ fn recovery(kind: Kind, code: i32, stderr: &[&str]) -> Option<StartupError> {
 const PACKS_FAILURE: &str = "2026-12-12T12:06:13.169408Z  WARN larp_hle::modules::dstorage: dstorage: request failed: zlib (invalid stored block lengths) options=0x1 archive=\"packs.rpf\" offset=4166680592 source_size=426 read=426 destination_size=672 intermediate_size=0 tag=0 name=\"\" hr=0x8007000d";
 const RETRY: &str = "WARN larp_hle::modules::dstorage::inflate_cache: dstorage: retried archive read with zlib-rs archive=\"packs.rpf\" offset=4166680592 requested=426 read=426 trailer_read=0 digest=abcd changed=false written=672 recovered=true";
 const BREAK: &str =
-    "larp: unhandled exception 0x80000003 at larp-image-b99f876b74d4a77f.dll+0x4da6315";
+    "fireball: unhandled exception 0x80000003 at fireball-image-b99f876b74d4a77f.dll+0x4da6315";
 const BREAK_EXIT: Option<i32> = Some(0x8000_0003_u32 as i32);
 
 #[test]
@@ -101,7 +101,7 @@ fn packs_hint_requires_terminal_file_failures_before_the_game_breakpoint() {
     // Ten failures in #927, each with its own retry on development builds.
     let mut lines = [&retry[..], PACKS_FAILURE, &retry, &other].repeat(5);
     lines.push(&first);
-    lines.extend(["  #0  larp-image-b99f876b74d4a77f.dll+0x4da6315"; 40]);
+    lines.extend(["  #0  fireball-image-b99f876b74d4a77f.dll+0x4da6315"; 40]);
     lines.extend([BREAK, "INFO title: BacktraceBreakpad"]);
     let d = diagnostics(&lines);
     assert_eq!(
@@ -115,7 +115,7 @@ fn packs_hint_requires_terminal_file_failures_before_the_game_breakpoint() {
         None
     );
     assert_eq!(d.archive_hint(Kind::Play, None), None);
-    assert_eq!(d.fault, [BREAK.trim_start_matches("larp: ")]);
+    assert_eq!(d.fault, [BREAK.trim_start_matches("fireball: ")]);
 
     let hint = |lines: &[&str]| diagnostics(lines).archive_hint(Kind::Play, BREAK_EXIT);
     let other_record = RETRY.replace("4166680592", "4166668784");
@@ -149,7 +149,7 @@ fn packs_hint_requires_terminal_file_failures_before_the_game_breakpoint() {
     }
     for fault in [
         unrelated,
-        BREAK.replace("larp-image-", "other-"),
+        BREAK.replace("fireball-image-", "other-"),
         BREAK.replace("0x80000003", "0xc0000005"),
     ] {
         assert_eq!(hint(&[PACKS_FAILURE, &other, &fault]), None, "{fault}");
@@ -430,7 +430,7 @@ fn sdk_recovery_correlates_the_current_host_failure_with_the_final_xdxr_throw() 
             XDXR,
         ],
         vec![HOST, "panicked at shader.rs:1", THROW, XDXR],
-        vec![HOST, THROW, XDXR, "larp: host GPU failure: device removed"],
+        vec![HOST, THROW, XDXR, "fireball: host GPU failure: device removed"],
         vec![HOST, THROW, XDXR, "title said: os error 1455"],
         vec![HOST, THROW, XDXR, "title said: bad_alloc"],
         vec![HOST, THROW, XDXR, "title said: 0x887a0005"],
@@ -439,7 +439,7 @@ fn sdk_recovery_correlates_the_current_host_failure_with_the_final_xdxr_throw() 
             HOST,
             THROW,
             XDXR,
-            "larp: unhandled exception 0xe06d7363 at other.dll+0x1",
+            "fireball: unhandled exception 0xe06d7363 at other.dll+0x1",
             XDXR,
         ],
     ] {
@@ -497,15 +497,15 @@ fn matching_crash_file_suppresses_plain_startup_recovery() {
 #[test]
 fn breakpoint_hints_require_the_actual_game_fault_site() {
     let diagnose = |tail: &str| diagnose_run(Kind::Play, Some(0x8000_0003_u32 as i32), None, tail);
-    let direct = "unhandled exception 0x80000003 at larp-image-test.dll+0x2219650";
+    let direct = "unhandled exception 0x80000003 at fireball-image-test.dll+0x2219650";
     // #485: +0x2219650 was frame 1. The breakpoint was at +0x22106e0.
-    let frame = "larp: unhandled exception 0x80000003 at larp-image-test.dll+0x22106e0\n\
-                 #1  larp-image-test.dll+0x2219650\n#2  larp-image-test.dll+0x2237178";
+    let frame = "fireball: unhandled exception 0x80000003 at fireball-image-test.dll+0x22106e0\n\
+                 #1  fireball-image-test.dll+0x2219650\n#2  fireball-image-test.dll+0x2237178";
     for tail in [
         frame.to_owned(),
         format!("{direct}\n{frame}"),
         format!("{direct}0"),
-        direct.replace("larp-image-test", "other"),
+        direct.replace("fireball-image-test", "other"),
         direct.replace("0x80000003", "0xc0000005"),
         direct.replace("unhandled exception", "first-chance exception"),
     ] {
@@ -515,7 +515,7 @@ fn breakpoint_hints_require_the_actual_game_fault_site() {
             "{message}"
         );
     }
-    for header in [direct.to_owned(), format!("larp: {direct}")] {
+    for header in [direct.to_owned(), format!("fireball: {direct}")] {
         assert!(diagnose(&header).contains("If you use Native/DLAA"));
     }
 }
@@ -523,13 +523,13 @@ fn breakpoint_hints_require_the_actual_game_fault_site() {
 #[test]
 fn crash_record_is_scoped_to_this_process_and_launch() {
     let log = format!(
-        "unix time 17, process 42\nlarp: panic on thread \"worker\": os error 1455\n\
-         unix time 19, process 42\nlarp: unhandled exception 0xc000001d at fireball.exe+0x28589f\n{}\
-         unix time 20, process 142\nlarp: host GPU failure: device removed\n",
+        "unix time 17, process 42\nfireball: panic on thread \"worker\": os error 1455\n\
+         unix time 19, process 42\nfireball: unhandled exception 0xc000001d at fireball.exe+0x28589f\n{}\
+         unix time 20, process 142\nfireball: host GPU failure: device removed\n",
         "  #1  other.dll+0x1\n".repeat(40)
     );
     let record = latest_crash_record(&log, 42, 18).unwrap();
-    assert!(record.starts_with("larp: unhandled exception"));
+    assert!(record.starts_with("fireball: unhandled exception"));
     assert!(!record.contains("1455") && !record.contains("device removed"));
     assert_eq!(latest_crash_record(&log, 42, 20), None);
     assert_eq!(latest_crash_record(&log, 2, 18), None);
@@ -538,14 +538,14 @@ fn crash_record_is_scoped_to_this_process_and_launch() {
 #[test]
 fn illegal_instruction_only_reports_a_matching_site() {
     let code = Some(0xC000_001D_u32 as i32);
-    let tail = "larp: unhandled exception 0xc000001d at fireball.exe+0x28589f (code 07 85 e9)";
+    let tail = "fireball: unhandled exception 0xc000001d at fireball.exe+0x28589f (code 07 85 e9)";
     let message = diagnose_run(Kind::Play, code, None, tail);
     assert!(message.contains("illegal instruction (0xC000001D) at fireball.exe+0x28589f"));
     assert!(!message.contains("07 85"));
     for invalid in [
         String::new(),
         tail.replace("28589f", "xyz"),
-        format!("{tail}\nlarp: unhandled exception 0xc0000005 at other.dll+0x1"),
+        format!("{tail}\nfireball: unhandled exception 0xc0000005 at other.dll+0x1"),
     ] {
         let text = diagnose_run(Kind::Shaders, code, None, &invalid);
         assert!(
@@ -554,9 +554,9 @@ fn illegal_instruction_only_reports_a_matching_site() {
     }
 }
 
-const GPU_HUNG: &str = "larp: host GPU failure: host GPU device removed after a submission of 2 lists; \
+const GPU_HUNG: &str = "fireball: host GPU failure: host GPU device removed after a submission of 2 lists; \
     no GPU diagnostics requested. Enable GPU crash details in Settings > Advanced to collect DRED data.; \
-    device removed: Fehler (0x887A0006); no debug layer messages (LARP_D3D12_DEBUG=1, \
+    device removed: Fehler (0x887A0006); no debug layer messages (FIREBALL_D3D12_DEBUG=1, \
     where the D3D12 has the layer; vkd3d-proton has none, and reports a fault in its own log \
     with VKD3D_CONFIG=fault and VKD3D_DEBUG=err)";
 const HUNG_NOTICE: &str = "GPU failure (0x887A0005). DXGI_ERROR_DEVICE_HUNG (0x887A0006).";
@@ -588,7 +588,7 @@ fn play_removal_preserves_only_the_terminal_device_reason() {
         ),
         GPU_HUNG.replace("Fehler", "X (0x887A0007)"),
         GPU_HUNG.replace("Fehler", "X 0X887A0007"),
-        "larp: host GPU failure: device removed".into(),
+        "fireball: host GPU failure: device removed".into(),
     ] {
         assert_eq!(removed(&[GPU_HUNG, &invalid]), generic, "{invalid}");
     }
@@ -655,13 +655,13 @@ fn play_removal_uses_only_a_fresh_matching_crash_record_without_a_stderr_fault()
     assert_eq!(diagnose(&current, &[GPU_HUNG]), (HUNG_NOTICE.into(), None));
     assert_eq!(diagnose(&current, &[GPU_HUNG, BREAK]), generic);
     assert_eq!(
-        diagnose(&current, &["larp: host GPU failure: unknown"]),
+        diagnose(&current, &["fireball: host GPU failure: unknown"]),
         generic
     );
     for later in [
         format!("{current}{BREAK}\n"),
         format!("{current}unix time 20, process 42\n{BREAK}\n  title said: {reset}\n"),
-        format!("{current}unix time 20, process 42\nlarp: panic on thread x\n{GPU_HUNG}\n"),
+        format!("{current}unix time 20, process 42\nfireball: panic on thread x\n{GPU_HUNG}\n"),
     ] {
         assert_eq!(diagnose(&later, &[]), generic);
     }
@@ -686,7 +686,7 @@ fn fast_fail_needs_evidence_before_identifying_a_cause() {
     let code = Some(0xC000_0409_u32 as i32);
     for exit in [code, Some(101)] {
         let text = diagnose_run(Kind::Play, exit, panic, "");
-        assert!(text.contains("internal VODKA error") && text.contains("mips.rs:42"));
+        assert!(text.contains("internal Fireball error") && text.contains("mips.rs:42"));
         let pagefile = diagnose_run(
             Kind::Play,
             exit,
@@ -700,9 +700,9 @@ fn fast_fail_needs_evidence_before_identifying_a_cause() {
             Kind::Play,
             exit,
             panic,
-            "larp: host GPU failure: device removed",
+            "fireball: host GPU failure: device removed",
         );
-        assert!(gpu.contains("GPU failure") && !gpu.contains("internal VODKA error"));
+        assert!(gpu.contains("GPU failure") && !gpu.contains("internal Fireball error"));
     }
     let fault = "unhandled exception 0xc0000409 at other.dll+0x1234";
     for text in [
@@ -711,13 +711,13 @@ fn fast_fail_needs_evidence_before_identifying_a_cause() {
         diagnose_run(Kind::Play, Some(0xC000_0005_u32 as i32), panic, ""),
     ] {
         assert!(
-            !text.contains("internal VODKA error") && !text.contains("VRAM"),
+            !text.contains("internal Fireball error") && !text.contains("VRAM"),
             "{text}"
         );
     }
 }
 
-const IMPORT_TRAP: &str = "larp: unimplemented import libHttpClient.GDK.dll!HCInitialize called";
+const IMPORT_TRAP: &str = "fireball: unimplemented import libHttpClient.GDK.dll!HCInitialize called";
 const FAST_FAIL: Option<i32> = Some(0xC000_0409_u32 as i32);
 
 #[test]
@@ -735,7 +735,7 @@ fn import_trap_requires_play_fast_fail_and_the_latest_fault() {
         assert!(diagnostics_for(kind, &[IMPORT_TRAP]).fault.is_empty());
         assert!(!diagnose_run(kind, FAST_FAIL, None, &tail).contains("HCInitialize"));
     }
-    let later = "larp: unhandled exception 0xc0000409 at other.dll+0x1234";
+    let later = "fireball: unhandled exception 0xc0000409 at other.dll+0x1234";
     let d = diagnostics(&[IMPORT_TRAP, later]);
     let message = diagnose_run(Kind::Play, FAST_FAIL, None, &d.fault.join("\n"));
     assert!(message.contains("This code alone"));
@@ -754,12 +754,12 @@ fn import_trap_ignores_stdout_warnings_and_quoted_or_malformed_lines() {
     assert!(d.fault.is_empty());
     for text in [
         "WARN larp_loader::thunks: unimplemented import: called, returning 0 dll=x.dll symbol=f",
-        "title said: larp: unimplemented import x.dll!f called",
+        "title said: fireball: unimplemented import x.dll!f called",
         "unimplemented import x.dll!f called",
-        "larp: unimplemented import x.dll! called",
-        "larp: unimplemented import !f called",
-        "larp: unimplemented import x.dll!f!g called",
-        "larp: unimplemented import x.dll!f extra called",
+        "fireball: unimplemented import x.dll! called",
+        "fireball: unimplemented import !f called",
+        "fireball: unimplemented import x.dll!f!g called",
+        "fireball: unimplemented import x.dll!f extra called",
     ] {
         assert!(diagnostics(&[text]).fault.is_empty(), "{text}");
         assert!(diagnose_run(Kind::Play, FAST_FAIL, None, text).contains("This code alone"));
@@ -771,13 +771,13 @@ fn import_trap_distinguishes_multiline_title_output_on_stderr_and_in_crash_log()
     let title = concat!(
         "  title said: loading\n",
         "  title said: unix time 19, process 42\n",
-        "  title said: larp: unimplemented import quoted.dll!f called\n",
+        "  title said: fireball: unimplemented import quoted.dll!f called\n",
         "  title said: \n",
         "  title said: next\n",
     );
     for (header, trapped) in [
         (
-            "larp: unhandled exception 0xc0000409 at other.dll+0x1234",
+            "fireball: unhandled exception 0xc0000409 at other.dll+0x1234",
             false,
         ),
         (IMPORT_TRAP, true),
@@ -812,7 +812,7 @@ fn import_trap_requires_the_current_childs_crash_header() {
         format!("{stale}unix time 19, process 42\n{IMPORT_TRAP}\n  title said: loading\n");
     assert!(diagnose(&current).contains("libHttpClient.GDK.dll!HCInitialize"));
     let later =
-        format!("{current}unix time 20, process 42\nlarp: panic on thread x\n{IMPORT_TRAP}\n");
+        format!("{current}unix time 20, process 42\nfireball: panic on thread x\n{IMPORT_TRAP}\n");
     assert!(diagnose(&later).contains("This code alone"));
 }
 
@@ -830,14 +830,14 @@ fn cpp_exceptions_show_what_was_thrown() {
 #[test]
 fn shader_prepare_identifies_only_the_faulting_amd_compiler() {
     let code = Some(0xC000_0005_u32 as i32);
-    let site = "larp: unhandled exception 0xc0000005 at amdxc64.dll+0xd5aab3 (read 0x0: nothing mapped there)";
+    let site = "fireball: unhandled exception 0xc0000005 at amdxc64.dll+0xd5aab3 (read 0x0: nothing mapped there)";
     let message = diagnose_run(Kind::Shaders, code, None, site);
     assert!(message.contains("AMD shader compiler"), "{message}");
     assert!(!message.contains("pagefile"));
     for unrelated in [
-        "larp: first-chance exception 0xc0000005 at amdxc64.dll+0xd5aab3",
-        "larp: unhandled exception 0xc0000005 at other.dll+0x18\n#1 amdxc64.dll+0xd5aab3",
-        "larp: unhandled exception 0xc000001d at amdxc64.dll+0xd5aab3",
+        "fireball: first-chance exception 0xc0000005 at amdxc64.dll+0xd5aab3",
+        "fireball: unhandled exception 0xc0000005 at other.dll+0x18\n#1 amdxc64.dll+0xd5aab3",
+        "fireball: unhandled exception 0xc000001d at amdxc64.dll+0xd5aab3",
     ] {
         assert!(!diagnose_run(Kind::Shaders, code, None, unrelated).contains("AMD"));
     }
@@ -857,7 +857,7 @@ fn panics_are_not_reported_as_vram_problems() {
         Some(101),
         "panicked at crates\\larp-shader\\src\\emit\\bitcode\\opt.rs:4211:27:",
     );
-    assert!(text.contains("internal VODKA error (0x00000065)"));
+    assert!(text.contains("internal Fireball error (0x00000065)"));
     assert!(text.contains("opt.rs:4211"));
     assert!(!text.contains("VRAM"));
 }
@@ -873,6 +873,19 @@ fn startup_errors_are_read_from_fireball_and_older_cores() {
     assert_eq!(d3d12_startup_error(&barriers), Some(StartupError::EnhancedBarriers));
     assert_eq!(d3d12_startup_error("Error: Someone could not initialize Direct3D 12 (0x80004005)."), None);
 }
+
+#[test]
+fn faults_and_imports_are_read_from_fireball_and_older_cores() {
+    use super::evidence::{archive_breakpoint, core_line, trapped_import};
+    for name in ["fireball", "larp"] {
+        assert!(archive_breakpoint(&BREAK.replace("fireball", name)));
+        assert_eq!(trapped_import(&IMPORT_TRAP.replace("fireball", name)), Some("libHttpClient.GDK.dll!HCInitialize"));
+        let d = diagnostics(&[&BREAK.replace("fireball", name)]);
+        assert_eq!(d.fault, [core_line(BREAK).unwrap().replace("fireball", name)]);
+    }
+    assert_eq!(core_line("title said: fireball: x"), None);
+}
+
 #[test]
 fn launcher_exit_record_reads_back_as_that_runs_crash_record() {
     let text = super::diagnose::exit_record(1_700_000_100, 4242, 0xC000_0409);

@@ -252,8 +252,8 @@ fn record_probe(frame: u64, slots: &[Slot], depth_resource: usize, depth_format:
             .map_or(0, |d| d.as_secs());
         let path = probe_dir().join(format!("rr-gbuffer-{secs}.txt"));
         match std::fs::write(&path, body) {
-            Ok(()) => tracing::info!(path = %path.display(), frames = format_args!("{start}..={end}"), "LARP_RR_PROBE: wrote G-buffer bindings"),
-            Err(e) => tracing::warn!(path = %path.display(), "LARP_RR_PROBE: write failed: {e}"),
+            Ok(()) => tracing::info!(path = %path.display(), frames = format_args!("{start}..={end}"), "FIREBALL_RR_PROBE: wrote G-buffer bindings"),
+            Err(e) => tracing::warn!(path = %path.display(), "FIREBALL_RR_PROBE: write failed: {e}"),
         }
     }
 }

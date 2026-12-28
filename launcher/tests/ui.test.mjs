@@ -18,9 +18,9 @@ const { navigationIndex, renderChoices, renderSwitch, esc } = await import('../s
 
 test('Play, shader preparation and driver profile require only their own validated paths', () => {
   const required = {
-    play: ['gameDir', 'larpExe', 'dataDir', 'cacheDir'],
-    shaders: ['gameDir', 'larpExe', 'cacheDir'],
-    profile: ['larpExe'],
+    play: ['gameDir', 'coreExe', 'dataDir', 'cacheDir'],
+    shaders: ['gameDir', 'coreExe', 'cacheDir'],
+    profile: ['coreExe'],
   }
   for (let mask = 0; mask < 16; mask++) {
     const states = Object.fromEntries(required.play.map((key, i) =>

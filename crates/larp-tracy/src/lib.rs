@@ -56,7 +56,7 @@ pub fn wait_for_profiler() {
             return;
         };
         let started = std::time::Instant::now();
-        eprintln!("tracy: waiting up to {seconds} s for a profiler on 127.0.0.1 (LARP_TRACY_WAIT)");
+        eprintln!("tracy: waiting up to {seconds} s for a profiler on 127.0.0.1 (FIREBALL_TRACY_WAIT)");
         while !connected() && started.elapsed().as_secs_f64() < seconds {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }

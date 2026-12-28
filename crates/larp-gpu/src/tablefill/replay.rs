@@ -36,7 +36,7 @@ impl Recorder {
             Err(std::env::VarError::NotPresent) => 0,
             value => {
                 let Some(n) = value.ok().and_then(|s| s.trim().parse::<u32>().ok()) else {
-                    tracing::warn!("invalid LARP_TABLE_REPLAY_AFTER");
+                    tracing::warn!("invalid FIREBALL_TABLE_REPLAY_AFTER");
                     return None;
                 };
                 n

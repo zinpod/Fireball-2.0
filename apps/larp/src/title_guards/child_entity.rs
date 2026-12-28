@@ -74,7 +74,7 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     let second = unsafe { larp_loader::call_stub(base + ASK, &ASK_OLD, &ASK_STUB) };
     match (first, second) {
         (Ok(()), Ok(())) => tracing::info!(
-            "child guard: a child entity with no vtable is skipped (LARP_CHILD_GUARD=0 turns it off)"
+            "child guard: a child entity with no vtable is skipped (FIREBALL_CHILD_GUARD=0 turns it off)"
         ),
         (a, b) => tracing::warn!(pass_on = ?a, ask = ?b, "child guard: not fully installed"),
     }

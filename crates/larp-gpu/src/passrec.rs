@@ -113,13 +113,13 @@ fn read_config() -> Option<Config> {
         let hash = hash.trim().trim_start_matches("0x").to_ascii_lowercase();
         let mode = mode.trim();
         if !matches!(hash.len(), 8 | 16) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) || !matches!(mode, "" | "c") {
-            tracing::warn!("LARP_RECORD: {entry:?} is not 8 or 16 hex digits with an optional :c; left out");
+            tracing::warn!("FIREBALL_RECORD: {entry:?} is not 8 or 16 hex digits with an optional :c; left out");
             continue;
         }
         watch.push(Watch { prefix: hash, textures: mode != "c" });
     }
     if watch.is_empty() {
-        tracing::warn!("LARP_RECORD: names no program, the pass recorder is off");
+        tracing::warn!("FIREBALL_RECORD: names no program, the pass recorder is off");
         return None;
     }
     let crop = std::env::var("LARP_RECORD_CROP").ok().and_then(|v| {
@@ -131,7 +131,7 @@ fn read_config() -> Option<Config> {
             && f[0] + f[2] <= 1.0 + 1e-6
             && f[1] + f[3] <= 1.0 + 1e-6;
         if !ok {
-            tracing::warn!("LARP_RECORD_CROP: {v:?} is not x,y,w,h in fractions of a texture, textures are copied whole");
+            tracing::warn!("FIREBALL_RECORD_CROP: {v:?} is not x,y,w,h in fractions of a texture, textures are copied whole");
         }
         ok.then(|| [f[0], f[1], f[2], f[3]])
     });
@@ -153,7 +153,7 @@ fn read_config() -> Option<Config> {
     let watched: Vec<String> =
         c.watch.iter().map(|w| format!("{}{}", w.prefix, if w.textures { "" } else { ":c" })).collect();
     tracing::debug!(
-        "pass recorder (LARP_RECORD): watching {}; the first {} executions of each a frame in full; {} frames kept, \
+        "pass recorder (FIREBALL_RECORD): watching {}; the first {} executions of each a frame in full; {} frames kept, \
          ring {} MiB, at most {} texture copies and {} constant ranges ({} bytes each) a frame; flash detector {}; \
          {} saves at most, {} frames apart; toggle pool {} MiB in chunks of {} MiB, backlog {} MiB, {} GiB a session; \
          crop {}, depth textures {}; F8 starts and stops continuous recording",
@@ -1195,7 +1195,7 @@ pub(crate) fn presented(frame: u64) {
         close_toggle_frames(frame);
         let written = SESSION_WRITTEN.load(Relaxed);
         if written > c.session_cap {
-            toggle_off(frame, "the session's bytes on disk reached LARP_RECORD_TOGGLE_GB");
+            toggle_off(frame, "the session's bytes on disk reached FIREBALL_RECORD_TOGGLE_GB");
         }
     }
 }

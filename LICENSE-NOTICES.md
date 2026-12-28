@@ -88,6 +88,11 @@ All of the sources below are GPL-3.0 or GPL-3.0-or-later.
   - **Darner** by trustno1-coder: a script's call on an object that is gone, and a list that is not there.
 - Geometry pieces (`crates/larp-gpu/src/pieces.rs`), by way of Suspect Classic: zeros in place of old upload memory where the system copy cannot be read is by skuzadev (`a9ddea7`), and the release of a piece whose first upload found no memory is by Ibn_batutta (`322b6ac`).
 
+## Fireball 0.9.7
+
+- **AMD FidelityFX SDK** 1.1.4 (MIT, Copyright (C) 2024 Advanced Micro Devices, Inc.), `FrameInterpolationSwapchainDX12.cpp`: when frame generation's pictures are shown and the present queue of their own (`crates/larp-gpu/src/dlssfg.rs` and `host.rs`) follow its rules, written anew.
+- **deVIant 2** (DanShag/deVIant-2, `7cd5ef8`, GPL-3.0-or-later): queued barriers are recorded before FSR and DLSS record theirs, and an FSR dispatch with sizes or numbers the runtime cannot use is left out.
+
 ## Mesh records (RX 5000 and other cards without mesh shaders)
 
 Fireball 0.9.1 runs the game's mesh programs as a compute pass and a draw ("mesh records") on cards without mesh shaders. The design and the first implementation are from **gabztoo**'s **LumeGX-RDNA1** (GPL-3.0-or-later), https://github.com/gabztoo/LumeGX-RDNA1 (from `6a6555b`), adapted to Fireball's layer in `larp-shader` (`emit/mesh_records.rs`) and `larp-gpu` (`meshrecords.rs`).
@@ -98,8 +103,26 @@ Fireball 0.9.1 runs the game's mesh programs as a compute pass and a draw ("mesh
 - The camera controls, mirrored margins and field experiment adapt [tomk134's fw4 patch](https://github.com/tomk134/vodka-fw/tree/02792df2492a711c77b4903384f251dcb30741f6) for VODKA's presentation path.
 - The stick velocity predictor, the mouse slow-pan smoother, warp timing normalization, the slow-turn fade, the eased calibrator weight and the enabled-mode defaults are adapted from [tomk134/vodka-fw Build 21](https://github.com/tomk134/vodka-fw/blob/0ede3b2/patches/vodka-v0.7.3-framewarp.patch) (commit `0ede3b2`) by tomk134 (`tomgks#1371` on Fluxer). Both tomk134 sources are GPL-3.0-or-later, the same license as VODKA.
 
+## Keyboard and mouse
+
+The keyboard and mouse code builds on `CNF-Mouse-Keyboard`, `Night6767/NativeKeyboardandMouse`, `Darner` and `larpcity/larp`, all GPL-3.0-or-later. For `CNF-Mouse-Keyboard` and `Night6767/NativeKeyboardandMouse`, the copyright holders and license details aren't recorded in this repository beyond that line.
+
+## GPU replay
+
+This is an independent Fireball implementation. These GPL-3.0-or-later projects informed the design.
+
+- [ReVIctory replay by zeex64 / ReTerryDavis](https://github.com/ReTerryDavis/ReVIctory/tree/dd307da3d8d33d38b29e1eb2dabd3cb9c9ac0967/crates/victory-replay) separates recording and playback but depends on its own GPU layer.
+- [Butucas replay limitations](https://github.com/lennix1337/butucas-build/blob/29349428c0fa7f8e8f7c11423dffe19785514125/docs/replay.md) and [reversed-order experiments](https://github.com/lennix1337/butucas-build/blob/29349428c0fa7f8e8f7c11423dffe19785514125/docs/tried.md) by lennix1337 and contributors informed the completeness and ordering checks.
+- [Miranda replay](https://github.com/OBERON-gg/miranda/blob/79e932e8203fe5749ac111aa81e30272458adcf0/docs/replay.md) and [rrxlb's variant selection fix](https://github.com/OBERON-gg/miranda/commit/1fc61231b1064111da76a773553a42a2dcdef1b0) illustrate why restoration and exact shader identity matter.
+- [VIda's card timing notes](https://github.com/Zelbrad/VIda/blob/719e670df21cc4a29544fee8b77c6f51dfb9c558/docs/card-time.md) motivate the identical-code control and memory screening.
+
+## Agent skills
+
+The ten general workflows in `.agents/skills` are adapted from [tstack](https://github.com/t3dotgg/tstack/tree/1b7c50ecfdd85154180fa0282a75a7f635ea451e) under its [MIT notice](.agents/skills/TSTACK-LICENSE.txt).
+
 ## Linux support
 
+- Linux launcher backend: integration baseline 919fd69. Reviewed [dim-ghub's #1820](https://github.com/skuza-oss/vodka/pull/1820) at ec85a6cb56581c7d5021e5c4dcccc56f24df0ed5.
 - Thanks to [HadesX23](https://github.com/skuza-oss/vodka/pull/1103) for the GE-Proton selection improvements and [XiRIseven](https://github.com/skuza-oss/vodka/pull/204) for the Proton launch flow, compiler source, Opus cross-build fixes and NVIDIA testing, [LarpCity](https://github.com/larpcity/larp) for the original Linux scripts, portastorta for independent build testing and theolindqvistcode for the Wine GPU and shader investigations ([#745](https://github.com/skuza-oss/vodka/pull/745), [#746](https://github.com/skuza-oss/vodka/pull/746)).
 
 ## Upstream changelog

@@ -149,6 +149,10 @@ pub fn version() -> Option<String> {
 struct Runtime {
     /// One caller at a time (`crate::ffx::Api`).
     context: Mutex<Upscaler>,
+    /// The sizes the context was made for: a dispatch past them is not
+    /// passed to the runtime ([`valid_dispatch`]).
+    max_render: [u32; 2],
+    max_upscale: [u32; 2],
 }
 
 // Only a successful dispatch can consume a pending reset. Keep it per
@@ -308,7 +312,12 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = running;
     less_ghosting(api, &mut context);
     let upscaler = Upscaler { handle: context, gap: false };
-    (Context { runtime: Some(Arc::new(Runtime { context: Mutex::new(upscaler) })) }, ffx::OK)
+    let runtime = Runtime {
+        context: Mutex::new(upscaler),
+        max_render: title.max_render,
+        max_upscale: title.max_upscale,
+    };
+    (Context { runtime: Some(Arc::new(runtime)) }, ffx::OK)
 }
 
 /// `ffxConfigureDescUpscaleKeyValue`: a float key's value by `ptr`.
@@ -374,6 +383,26 @@ pub(crate) fn query(ctx: &Context, desc: *mut u8) -> Option<u32> {
     Some(unsafe { (api.query)(&mut context.handle, copy.as_mut_ptr().cast()) })
 }
 
+/// Whether a dispatch may be passed to the runtime: sizes not zero and
+/// within the context's (a limit of zero is not checked: the title gave
+/// none), an output size of zero (the runtime's own) allowed, and the
+/// jitter and motion vector scale finite. The runtime does not check them.
+fn valid_dispatch(
+    render: [u32; 2],
+    upscale: [u32; 2],
+    max_render: [u32; 2],
+    max_upscale: [u32; 2],
+    jitter: [f32; 2],
+    scale: [f32; 2],
+) -> bool {
+    let fits = |size: [u32; 2], limit: [u32; 2]| {
+        !size.contains(&0) && size.into_iter().zip(limit).all(|(n, max)| max == 0 || n <= max)
+    };
+    fits(render, max_render)
+        && (upscale == [0, 0] || fits(upscale, max_upscale))
+        && jitter.into_iter().chain(scale).all(f32::is_finite)
+}
+
 fn once_failed(what: &str, result: u32) {
     FAILED.fetch_add(1, Relaxed);
     static SAID: AtomicBool = AtomicBool::new(false);
@@ -393,6 +422,7 @@ fn with_dispatch_resources<T, R>(
     resolve: impl FnMut(usize) -> Option<T>,
     tracked: impl Fn(usize) -> bool,
     mut transition: impl FnMut(usize, u32, u32),
+    flush: impl FnOnce(),
     record: impl FnOnce([Option<T>; 7], [u32; 7]) -> R,
 ) -> R {
     let host: [_; 7] = std::array::from_fn(resolve);
@@ -404,6 +434,10 @@ fn with_dispatch_resources<T, R>(
             stated[i] = need;
         }
     }
+    // `transition` may only queue its barrier on the list, behind the title's
+    // own queued ones. The runtime records on the native list and sees none
+    // of them until they are flushed.
+    flush();
     let result = record(host, stated);
     // Restore exactly the layouts we changed, even for a skipped or failed dispatch.
     for i in (0..7).rev() {
@@ -449,6 +483,32 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             crate::dlssfg::missed_upscale(Some(title_list));
             return;
         };
+        if !valid_dispatch(
+            title.render,
+            title.upscale,
+            runtime.max_render,
+            runtime.max_upscale,
+            title.jitter,
+            title.vectors_scale,
+        ) {
+            runtime.missed();
+            SKIPPED.fetch_add(1, Relaxed);
+            crate::dlssfg::missed_upscale(Some(title_list));
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                tracing::warn!(
+                    render = ?title.render,
+                    upscale = ?title.upscale,
+                    max_render = ?runtime.max_render,
+                    max_upscale = ?runtime.max_upscale,
+                    jitter = ?title.jitter,
+                    vectors_scale = ?title.vectors_scale,
+                    "FSR: a dispatch of no size, past the context's sizes or with a non-finite jitter or motion \
+                     vector scale recorded nothing; the output keeps what it had (said once; counted)"
+                );
+            }
+            return;
+        }
         let named = title.resources.map(|r| r.resource as This);
         let result = with_dispatch_resources(
             title.resources.map(|r| r.state),
@@ -458,6 +518,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             },
             |i| !named[i].is_null() && crate::resource::host_side(named[i]).is_some(),
             |i, from, to| crate::barriers::title_transition(list, named[i] as usize, u32::MAX, from, to),
+            || list.flush_pending_barriers(),
             |host, stated| {
                 let missing: Vec<usize> = REQUIRED.into_iter().chain([OUTPUT]).filter(|&i| host[i].is_none()).collect();
                 if missing.is_empty() {
@@ -602,6 +663,7 @@ mod dispatch_tests {
     #[test]
     fn both_mask_alias_copies_precede_transitions_and_failure_restores_in_reverse() {
         let events = RefCell::new(Vec::new());
+        let flushed = std::cell::Cell::new(0);
         let result = with_dispatch_resources(
             [UAV, READ, READ, READ, UAV, UAV, READ],
             |i| {
@@ -613,10 +675,13 @@ mod dispatch_tests {
             },
             |_| true,
             |i, from, to| events.borrow_mut().push((i, from, to)),
+            || flushed.set(events.borrow().len()),
             |host, stated| {
                 assert_eq!(host, std::array::from_fn(Some));
                 assert_eq!(stated, [READ, READ, READ, READ, READ, READ, UAV]);
                 assert_eq!(events.borrow().len(), 4);
+                // Every transition is on the native list before the runtime records.
+                assert_eq!(flushed.get(), 4);
                 ffx::ERROR
             },
         );
@@ -638,6 +703,22 @@ mod dispatch_tests {
     }
 
     #[test]
+    fn an_invalid_dispatch_never_reaches_the_runtime() {
+        let (render, output) = ([960, 540], [1920, 1080]);
+        let check = |r, o, j, v| valid_dispatch(r, o, [1280, 720], output, j, v);
+        assert!(check(render, output, [0.0; 2], [960.0, 540.0]));
+        assert!(check(render, [0, 0], [0.0; 2], [1.0; 2]));
+        assert!(!check([0, 540], output, [0.0; 2], [1.0; 2]));
+        assert!(!check([1281, 720], output, [0.0; 2], [1.0; 2]));
+        assert!(!check(render, [1920, 1081], [0.0; 2], [1.0; 2]));
+        assert!(!check(render, [0, 1080], [0.0; 2], [1.0; 2]));
+        assert!(!check(render, output, [f32::NAN, 0.0], [1.0; 2]));
+        assert!(!check(render, output, [0.0; 2], [1.0, f32::INFINITY]));
+        assert!(valid_dispatch([3840, 2160], [7680, 4320], [0; 2], [0; 2], [0.0; 2], [1.0; 2]));
+        assert!(!valid_dispatch([0, 2160], [7680, 4320], [0; 2], [0; 2], [0.0; 2], [1.0; 2]));
+    }
+
+    #[test]
     fn unresolved_optional_inputs_and_untracked_resources_are_never_moved() {
         let mut moved = Vec::new();
         let result = with_dispatch_resources(
@@ -645,6 +726,7 @@ mod dispatch_tests {
             |i| (!matches!(i, 3 | 5)).then_some(i),
             |i| i != 4,
             |i, _, _| moved.push(i),
+            || {},
             |host, stated| {
                 assert_eq!(&host[3..6], &[None, Some(4), None]);
                 assert_eq!(&stated[3..6], &[UAV; 3]);

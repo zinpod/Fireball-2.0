@@ -56,7 +56,7 @@ fn config() -> Option<Config> {
         let c = parse(&text);
         match c {
             Some(c) => tracing::info!(low = c.low, high = c.high, min = c.min, max = c.max, "dynamic object detail distance: on"),
-            None => tracing::warn!(value = %text, "LARP_DYN_LOD: expected low,high,min,max (e.g. 15,19,0.5,0.75); off"),
+            None => tracing::warn!(value = %text, "FIREBALL_DYN_LOD: expected low,high,min,max (e.g. 15,19,0.5,0.75); off"),
         }
         c
     })

@@ -31,6 +31,7 @@ pub(crate) use environment::dry_check;
 pub(crate) use environment::is_managed_larp_env;
 use environment::*;
 mod evidence;
+pub(crate) use evidence::core_line;
 use evidence::*;
 mod output;
 pub(crate) use output::Output;

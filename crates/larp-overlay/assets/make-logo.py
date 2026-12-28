@@ -1,20 +1,24 @@
-"""Rebuild src/logo.rs from the launcher's badge (`brandLogo` in launcher/src/controls.ts)."""
+"""Rebuild src/widgets/logo.rs from the launcher's mark (launcher/src/art/logo.svg). Needs shapely."""
 
 import math
 import re
 from pathlib import Path
 
+from shapely.geometry import Point, Polygon
+from shapely.ops import unary_union
+
 HERE = Path(__file__).resolve().parent
-SOURCE = HERE.parents[2] / "launcher/src/controls.ts"
-COLOURS = {"#F5A800": "Gold", "#C8232B": "Red"}
+SOURCE = HERE.parents[2] / "launcher/src/art/logo.svg"
+# Quarter units keep the shape well under a pixel at the largest size it is drawn.
+UNITS = 4
 
 
-def arc(start, rx, large, sweep, end):
+def arc(start, radius, large, sweep, end):
     # A circle's arc (rx == ry), from the SVG notes on elliptical arcs.
     (x1, y1), (x2, y2) = start, end
     dx, dy = (x1 - x2) / 2, (y1 - y2) / 2
     span = dx * dx + dy * dy
-    radius = max(rx, math.sqrt(span))
+    radius = max(radius, math.sqrt(span))
     k = math.sqrt(max(0.0, (radius * radius - span) / span)) * (-1 if large == sweep else 1)
     cx, cy = k * dy + (x1 + x2) / 2, -k * dx + (y1 + y2) / 2
     a = math.atan2(y1 - cy, x1 - cx)
@@ -24,91 +28,74 @@ def arc(start, rx, large, sweep, end):
     return lambda t: (cx + radius * math.cos(a + turn * t), cy + radius * math.sin(a + turn * t))
 
 
-def contours(d, dy):
-    tokens = re.findall(r"[A-Za-z]|-?\d+(?:\.\d+)?", d)
-    out, at, i, command = [], (0.0, 0.0), 0, ""
+def polygon(d, steps=12):
+    """One closed path of absolute M, Q, C, A and Z commands."""
+    points = []
+    for command, rest in re.findall(r"([MQCAZ])([^MQCAZ]*)", d):
+        v = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", rest)]
+        size = {"M": 2, "Q": 4, "C": 6, "A": 7, "Z": 1}[command]
+        for i in range(0, len(v), size):
+            part = v[i:i + size]
+            if command == "M":
+                points.append((part[0], part[1]))
+                continue
+            if command == "A":
+                r, _, _, large, sweep, x, y = part
+                curve = arc(points[-1], r, large != 0, sweep != 0, (x, y))
+            else:
+                control = [points[-1], *zip(part[::2], part[1::2])]
+                n = len(control) - 1
 
-    def take(n):
-        nonlocal i
-        values = [float(v) for v in tokens[i:i + n]]
-        i += n
-        return values
+                def curve(t, control=control, n=n):
+                    return tuple(sum(math.comb(n, j) * (1 - t) ** (n - j) * t ** j * p[axis]
+                                     for j, p in enumerate(control)) for axis in (0, 1))
+            points += [curve(k / steps) for k in range(1, steps + 1)]
+    return Polygon(points).buffer(0)
 
-    def curve(f, steps):
-        out[-1] += [f(k / steps) for k in range(1, steps + 1)]
-        return out[-1][-1]
 
-    while i < len(tokens):
-        if tokens[i].isalpha():
-            command = tokens[i]
-            i += 1
-        if command == "Z":
-            continue
-        if command == "M":
-            at = tuple(take(2))
-            out.append([at])
-            command = "L"
-        elif command in "HVL":
-            v = take(2 if command == "L" else 1)
-            at = tuple(v) if command == "L" else (v[0], at[1]) if command == "H" else (at[0], v[0])
-            out[-1].append(at)
-        elif command in "QC":
-            v = take(4 if command == "Q" else 6)
-            points = [at, *zip(v[::2], v[1::2])]
-            n = len(points) - 1
-            big = max(math.dist(points[0], points[-1]), math.dist(points[0], points[1])) > 30
-            at = curve(lambda t: tuple(
-                sum(math.comb(n, j) * (1 - t) ** (n - j) * t ** j * p[axis] for j, p in enumerate(points))
-                for axis in (0, 1)), 12 if big else 3)
-        elif command == "A":
-            r, _, _, large, sweep, x, y = take(7)
-            at = curve(arc(at, r, large != 0, sweep != 0, (x, y)), 12)
-        else:
-            raise ValueError(command)
-    # Quarter units keep the shape well under a pixel at the largest size it is drawn.
-    return [[(round(x * 4), round((y + dy) * 4)) for x, y in c] for c in out]
+def rings(shape):
+    # A quarter of a unit is not visible, and it halves the points.
+    shape = shape.simplify(0.25)
+    for part in getattr(shape, "geoms", [shape]):
+        for ring in (part.exterior, *part.interiors):
+            yield [(round(x * UNITS), round(y * UNITS)) for x, y in ring.coords[:-1]]
+
+
+def constant(name, note, shape):
+    lines = [f"/// {note}", "#[rustfmt::skip]", f"pub(super) const {name}: &[&[(i16, i16)]] = &["]
+    for ring in rings(shape):
+        row = "    &["
+        for x, y in ring:
+            item = f"({x}, {y}), "
+            if len(row) + len(item) > 116:
+                lines.append(row.rstrip())
+                row = "      "
+            row += item
+        lines.append(row.rstrip(", ") + "],")
+    return [*lines, "];", ""]
 
 
 def main():
-    svg = re.search(r"brandLogo: `(.*?)`", SOURCE.read_text(encoding="utf-8"), re.S).group(1)
-    # Only the first word belongs in the game: the second one is "LAUNCHER".
-    shapes, dy, words = [], 0.0, 0
-    for tag in re.findall(r"<[^>]+>", svg):
-        field = dict(re.findall(r'([\w-]+)="([^"]*)"', tag))
-        if tag.startswith("<g"):
-            dy = float(re.search(r"translate\(0,(-?\d+)\)", tag).group(1))
-        elif tag.startswith("</g"):
-            dy = 0.0
-        elif tag.startswith("<path"):
-            word = dy == 0.0
-            words += word
-            if not word or words == 1:
-                shapes.append(("Word" if word else COLOURS[field["fill"]], contours(field["d"], dy)))
-        elif tag.startswith("<circle"):
-            cx, cy, r = (float(field[k]) for k in ("cx", "cy", "r"))
-            shapes.append((COLOURS[field["fill"]], (cx, cy + dy, r)))
-    lines = ["//! Fireball's badge, made by assets/make-logo.py from the launcher's. Do not edit.", "",
-             "use super::{Ink, Part};", "",
-             "/// In paint order, in quarters of a 512-unit square.", "#[rustfmt::skip]",
-             "pub(super) const PARTS: &[Part] = &["]
-    for colour, shape in shapes:
-        if isinstance(shape, tuple):
-            x, y, r = (round(v * 4) for v in shape)
-            lines.append(f"    Part::Disc(Ink::{colour}, ({x}, {y}), {r}),")
-            continue
-        lines.append("    Part::Word(&[" if colour == "Word" else f"    Part::Shape(Ink::{colour}, &[")
-        for contour in shape:
-            row = "        &["
-            for point in contour:
-                item = f"({point[0]}, {point[1]}), "
-                if len(row) + len(item) > 116:
-                    lines.append(row.rstrip())
-                    row = "          "
-                row += item
-            lines.append(row.rstrip(", ") + "],")
-        lines.append("    ]),")
-    lines += ["];", ""]
-    (HERE.parent / "src/widgets/logo.rs").write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    svg = re.sub(r"<metadata>.*?</metadata>", "", SOURCE.read_text(encoding="utf-8"), flags=re.S)
+    mask, body = re.search(r"<mask.*?</mask>", svg, re.S).group(0), svg.split("</defs>")[1]
+    edge, fill = body.split('<g fill="url(#fl)">')
+    cuts = unary_union([polygon(d) for d in re.findall(r' d="([^"]+)"', mask)])
+    flames, crescent = fill.split("</g><circle")
+    circle = re.search(r'<circle cx="(\d+)" cy="(\d+)" r="(\d+)"', edge)
+    x, y, r = map(float, circle.groups())
+    ball = Point(x, y).buffer(r, quad_segs=16)
+    stroke = float(re.search(r'stroke-width="(\d+)"', edge).group(1))
+    outline = unary_union([ball, *map(polygon, re.findall(r' d="([^"]+)"', edge))]).buffer(stroke / 2, quad_segs=6)
+    fire = unary_union([*map(polygon, re.findall(r' d="([^"]+)"', flames))]).difference(cuts).union(ball)
+    moon = polygon(re.search(r' d="([^"]+)"', crescent).group(1))
+    left, top, right, bottom = (round(v * UNITS) for v in outline.bounds)
+    lines = ["//! Fireball's mark, made by assets/make-logo.py from the launcher's. Do not edit.", "",
+             "/// What the mark fills, in the units below: left, top, right, bottom.",
+             f"pub(super) const BOUNDS: [f32; 4] = [{left}.0, {top}.0, {right}.0, {bottom}.0];", "",
+             *constant("OUTLINE", "The dark edge behind everything.", outline),
+             *constant("FIRE", "The flames and the ball, shaded from left to right.", fire),
+             *constant("CRESCENT", "The shade on the ball.", moon)]
+    (HERE.parent / "src/widgets/logo.rs").write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

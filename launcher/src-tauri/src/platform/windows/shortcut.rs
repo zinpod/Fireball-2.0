@@ -33,6 +33,7 @@ use anyhow::{Context, Result, ensure};
 
 // Fireball: its own shortcut names, so it never replaces an upstream VODKA shortcut.
 pub(crate) const NAME: &str = "Fireball.lnk";
+pub(crate) const OLDER: Option<&str> = None;
 pub(crate) const ALTERNATE: Option<&str> = Some("Fireball (quick play).lnk");
 const PLAY: &str = "Play Fireball";
 

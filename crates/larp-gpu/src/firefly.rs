@@ -83,7 +83,7 @@ pub(crate) fn most() -> f32 {
             .unwrap_or(if larp_shader::soft_rt_miss() { 2.0 } else { 0.0 });
         let v = if v.is_finite() && v > 0.0 { v.max(1.0) } else { 0.0 };
         if v > 0.0 {
-            tracing::info!(most = v, "FSR's input: lone bright pixels held to a multiple of their neighbours (LARP_FIREFLY)");
+            tracing::info!(most = v, "FSR's input: lone bright pixels held to a multiple of their neighbours (FIREBALL_FIREFLY)");
         }
         v
     })

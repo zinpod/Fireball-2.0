@@ -59,14 +59,14 @@ fn asked(value: Option<&str>) -> bool {
 fn arm(asked: bool, hash: &str, base: usize) {
     if !asked {
         BASE.store(0, Ordering::Relaxed);
-        tracing::info!("scripts: calls on a missing object are not answered (LARP_SCRIPT_NULL=1 turns it on)");
+        tracing::info!("scripts: calls on a missing object are not answered (FIREBALL_SCRIPT_NULL=1 turns it on)");
         return;
     }
     let known = hash == TITLE_HASH;
     let on = known && base != 0 && has(base, CALL) && has(base, AFTER_CALL) && has(base, LIST) && has(base, AFTER_LIST);
     BASE.store(if on { base } else { 0 }, Ordering::Relaxed);
     if on {
-        tracing::info!("scripts: calls on a missing object are answered (LARP_SCRIPT_NULL=1)");
+        tracing::info!("scripts: calls on a missing object are answered (FIREBALL_SCRIPT_NULL=1)");
     } else if known {
         tracing::warn!("scripts: not the code expected, calls on a missing object are not answered");
     }

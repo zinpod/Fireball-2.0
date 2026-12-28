@@ -1,5 +1,5 @@
 /* ============================================================================
- * VODKA launcher shell: Downhill Revived's layout on VODKA's ember palette.
+ * Fireball launcher shell: Downhill Revived's layout on Fireball's ember palette.
  *
  * Loaded after style.css and layered over it. Every colour below comes from
  * the 14 theme tokens (theme.css / Palette Studio), so all presets, light ones
@@ -1930,11 +1930,6 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
   box-shadow: 0 6px 22px rgb(0 0 0 / 24%);
 }
 
-#launch-menu {
-  inset-inline-end: 18px;
-  bottom: calc(var(--footer-height) - 6px);
-}
-
 #update-menu {
   inset-inline-start: 12px;
   bottom: calc(var(--footer-height) + 70px);
@@ -2008,7 +2003,6 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
   padding: 0;
 }
 
-#launch-more svg { transform: rotate(180deg); }
 #launch-more:not(.primary) { border-inline-start-color: var(--line); }
 .shader-progress { flex: 1; min-width: 0; max-width: 420px; }
 .shader-progress > div:first-child {

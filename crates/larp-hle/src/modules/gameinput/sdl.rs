@@ -190,7 +190,7 @@ impl Api {
         let module = unsafe { LoadLibraryW(wide.as_ptr()) };
         if module.is_null() {
             return Err(format!(
-                "SDL3.dll not loaded from {} ({}; LARP_SDL_PATH names its folder)",
+                "SDL3.dll not loaded from {} ({}; FIREBALL_SDL_PATH names its folder)",
                 path.display(),
                 std::io::Error::last_os_error()
             ));
@@ -352,7 +352,7 @@ fn sdl() -> Result<(Api, String), String> {
             for (name, value) in PS_TO_HID_HINTS {
                 (api.set_hint)(name.as_ptr(), value.as_ptr());
             }
-            tracing::info!("host pads: PlayStation pads left to the HID reader (adaptive triggers, light bar, rumble). LARP_DS_SDL=1 selects SDL in Auto or Both mode only");
+            tracing::info!("host pads: PlayStation pads left to the HID reader (adaptive triggers, light bar, rumble). FIREBALL_DS_SDL=1 selects SDL in Auto or Both mode only");
         }
         if !(api.init)(SDL_INIT_GAMEPAD) {
             let why = api.error();

@@ -92,7 +92,7 @@ class Local(Offline):
         game = self.root / "game"
         game.mkdir()
         (game / GAME).write_bytes(b"inert")
-        self.paths = dict(larpExe=str(self.old / "fireball.exe"), gameDir=str(game),
+        self.paths = dict(coreExe=str(self.old / "fireball.exe"), gameDir=str(game),
                           cacheDir=str(self.root / "cache"), dataDir=str(self.root / "data"), shaderReplace="")
         self.config = self.base / CONFIG
         self.original = b"\xef\xbb\xbf" + proof.canonical(dict(paths=self.paths, extra=[2**60 + 1, "\u03bb"])) + b"\r\n"
@@ -123,7 +123,7 @@ class Local(Offline):
         paths = proof.read(base / CONFIG)["paths"]
         game = Path(paths["gameDir"])
         def cmd(argv):
-            return dict(program=paths["larpExe"], cwd=str(stage), args=argv, env=dict(
+            return dict(program=paths["coreExe"], cwd=str(stage), args=argv, env=dict(
                 LARP_GAME_DIR=str(game), LARP_CACHE_DIR=paths["cacheDir"], LARP_DATA_DIR=paths["dataDir"],
                 LARP_SHADER_REPLACE=paths["shaderReplace"]))
         return proof.canonical(self.plan or dict(adapter="RTX 4080",
@@ -188,7 +188,7 @@ class Local(Offline):
         i = self.steps.index("poll")
         self.assertEqual(self.steps[i:i+4], ["poll", "close", "exit", "localWarm-exit"])
         self.assertEqual(self.calls, ["prepare", "localWarm"])
-        new = Path(proof.read(self.config)["paths"]["larpExe"])
+        new = Path(proof.read(self.config)["paths"]["coreExe"])
         self.assertEqual(new.parent.parent, self.old.parent)
         self.assertEqual((new.parent / "bindings.ini").read_text(), "custom")
         self.assertEqual(proof.read(self.config)["extra"], proof.read(receipt.parent / BACKUP)["extra"])

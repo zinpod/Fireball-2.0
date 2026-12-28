@@ -3332,7 +3332,7 @@ pub(crate) mod ways {
     pub(crate) fn report(frames: f64) {
         static SEEN: Mutex<[u64; N]> = Mutex::new([0; N]);
         tracing::info!(
-            "placed buffer views at the title's making (LARP_CARD_TIMES), per frame over {frames:.0} frames: {}",
+            "placed buffer views at the title's making (FIREBALL_CARD_TIMES), per frame over {frames:.0} frames: {}",
             text(&SEEN, frames)
         );
     }

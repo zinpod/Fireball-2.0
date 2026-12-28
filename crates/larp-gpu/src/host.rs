@@ -224,6 +224,8 @@ pub(crate) struct Host {
     pub(crate) device: ID3D12Device,
     /// The host queues, by `crate::queues::GRAPHICS` and `COMPUTE`.
     pub(crate) queues: [ID3D12CommandQueue; 2],
+    /// The swap chain's own queue, where it was made on one.
+    present_queue: OnceLock<PresentQueue>,
     /// Each queue's fence, signalled behind what goes to it.
     fences: [ID3D12Fence; 2],
     /// The last value signalled on each queue's fence, behind the
@@ -2397,7 +2399,7 @@ fn report_failure(host: Option<&Host>, mut text: String, removed: bool) -> ! {
         match host.log_messages() {
             Some(first) => text.push_str(&format!("; debug layer: {first}")),
             None if host.messages.is_none() => text.push_str(
-                "; no debug layer messages (LARP_D3D12_DEBUG=1, where the D3D12 has the layer; \
+                "; no debug layer messages (FIREBALL_D3D12_DEBUG=1, where the D3D12 has the layer; \
                  vkd3d-proton has none, and reports a fault in its own log with VKD3D_CONFIG=fault and \
                  VKD3D_DEBUG=err)",
             ),
@@ -2530,7 +2532,7 @@ fn parse_bg_mode(value: &str) -> Option<D3D12_BACKGROUND_PROCESSING_MODE> {
         "no-work" => Some(D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK),
         "no-profiling" => Some(D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_PROFILING_BY_SYSTEM),
         _ => {
-            tracing::warn!(value, "Invalid LARP_D3D12_BG_MODE, keeping the D3D12 default");
+            tracing::warn!(value, "Invalid FIREBALL_D3D12_BG_MODE, keeping the D3D12 default");
             None
         }
     }
@@ -2560,7 +2562,7 @@ fn discard_measurements(host: &Host, every: std::time::Duration) {
             return;
         }
     };
-    let made = crate::pipeline::worker_builder().name("larp-remeasure".into()).spawn(move || {
+    let made = crate::pipeline::worker_builder().name("fireball-remeasure".into()).spawn(move || {
         let (mut calls, mut wanted, mut slowest) = (0u64, 0u64, std::time::Duration::ZERO);
         loop {
             let mut more = windows::core::BOOL(0);
@@ -3115,7 +3117,7 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             let mut layer: Option<ID3D12Debug> = None;
             match D3D12GetDebugInterface(&mut layer) {
                 Ok(()) => layer.iter().for_each(|l| l.EnableDebugLayer()),
-                Err(e) => tracing::warn!(error = %e, "D3D12 debug layer: not available (LARP_D3D12_DEBUG)"),
+                Err(e) => tracing::warn!(error = %e, "D3D12 debug layer: not available (FIREBALL_D3D12_DEBUG)"),
             }
             // GPU-based validation (`LARP_D3D12_GBV`): out-of-range
             // descriptor heap indices and the like become messages naming
@@ -3132,7 +3134,7 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
                         D3D12_GPU_BASED_VALIDATION_FLAGS_DISABLE_STATE_TRACKING,
                     );
                 }
-                tracing::debug!("D3D12 debug layer: GPU-based validation on (LARP_D3D12_GBV)");
+                tracing::debug!("D3D12 debug layer: GPU-based validation on (FIREBALL_D3D12_GBV)");
             }
         }
         // Device-removed data (the command that faulted, the faulting
@@ -3145,17 +3147,17 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
                     dred.SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
                     dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
                     tracing::info!(
-                        "device-removed data (DRED) on (LARP_D3D12_DRED): auto-breadcrumbs and page faults \
+                        "device-removed data (DRED) on (FIREBALL_D3D12_DRED): auto-breadcrumbs and page faults \
                          are recorded for a GPU crash's report, at a little GPU and CPU time"
                     );
                 }
                 Ok(None) => tracing::warn!(
-                    "device-removed data (DRED): this D3D12 gave no settings (LARP_D3D12_DRED); a GPU crash's \
+                    "device-removed data (DRED): this D3D12 gave no settings (FIREBALL_D3D12_DRED); a GPU crash's \
                      report will have no breadcrumbs or faulting address"
                 ),
                 Err(e) => tracing::warn!(
                     error = %e,
-                    "device-removed data (DRED): not available from this D3D12 (LARP_D3D12_DRED); a GPU \
+                    "device-removed data (DRED): not available from this D3D12 (FIREBALL_D3D12_DRED); a GPU \
                      crash's report will have no breadcrumbs or faulting address"
                 ),
             }
@@ -3255,14 +3257,14 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         if let Some(programs) = larp_shader::emit::kills_go_on_elsewhere() {
             tracing::warn!(
                 programs,
-                "LARP_KILLS_GO_ON: not applied: it is for AMD cards, and this host is not one"
+                "FIREBALL_KILLS_GO_ON: not applied: it is for AMD cards, and this host is not one"
             );
         }
         let unread = larp_shader::emit::kills_go_on_unread();
         if !unread.is_empty() {
             tracing::warn!(
                 ?unread,
-                "LARP_KILLS_GO_ON: entries that are no 16-digit shader hash (nor all, nor 0); the value is read as unset unless all is in it"
+                "FIREBALL_KILLS_GO_ON: entries that are no 16-digit shader hash (nor all, nor 0); the value is read as unset unless all is in it"
             );
         }
         tracing::info!("host device: D3D12 device made");
@@ -3273,6 +3275,7 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         Ok(Host {
             device,
             queues: [queue, compute],
+            present_queue: OnceLock::new(),
             fences: [fence, compute_fence],
             submitted: Mutex::new([0; 2]),
             signalled: [const { std::sync::atomic::AtomicU64::new(0) }; 2],
@@ -4171,13 +4174,13 @@ mod closing {
         CLOSER.get_or_init(|| {
             // Opt-in until matched route benchmarks and the visual gate confirm it.
             let on = std::env::var("LARP_ASYNC_CLOSE").is_ok_and(|v| v.trim() == "1");
-            tracing::info!(on, "perf: async command-list close worker (LARP_ASYNC_CLOSE)");
+            tracing::info!(on, "perf: async command-list close worker (FIREBALL_ASYNC_CLOSE)");
             if !on {
                 return None;
             }
             let closer = Arc::new(Closer::new());
             let worker = closer.clone();
-            std::thread::Builder::new().name("larp-close".into()).spawn(move || worker.worker(native)).ok()?;
+            std::thread::Builder::new().name("fireball-close".into()).spawn(move || worker.worker(native)).ok()?;
             Some(closer)
         }).as_deref()
     }
@@ -4543,7 +4546,7 @@ pub(crate) fn compile(
         D3DCompile(
             source.as_ptr().cast(),
             source.len(),
-            windows::core::s!("larp"),
+            windows::core::s!("fireball"),
             None,
             None,
             entry,
@@ -5529,7 +5532,7 @@ fn trim_idle_bind_spares() {
 fn bind_trim_worker(mut trim: impl FnMut(TrimPressure) + Send + 'static) -> Option<std::sync::mpsc::SyncSender<TrimPressure>> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new()
-        .name("larp-bind-trim".into())
+        .name("fireball-bind-trim".into())
         .spawn(move || {
             while let Ok(pressure) = rx.recv() {
                 trim(pressure);
@@ -6347,13 +6350,13 @@ mod scatter_range_tests {
     }
 
     #[test]
-    #[ignore = "run alone on a hardware adapter with LARP_D3D12_DEBUG=1 and heap scatter enabled"]
+    #[ignore = "run alone on a hardware adapter with FIREBALL_D3D12_DEBUG=1 and heap scatter enabled"]
     fn scatter_mixed_writes_reach_raw_and_element_alias_in_both_send_modes() {
         const LINE: u64 = 1 << 16;
         const BYTES: u64 = 1_000 * 12 + 36;
         let host = host().expect("D3D12 host");
         let messages = host.messages.as_ref().expect("enable the D3D12 debug layer");
-        assert!(heap_scatter_on(), "set LARP_HEAP_SCATTER=1");
+        assert!(heap_scatter_on(), "set FIREBALL_HEAP_SCATTER=1");
         let mut submitted = host.submitted.lock().unwrap();
         assert_eq!(submissions(), (0, 0), "run this test alone");
         // As in Shadow::on_element, place a second buffer one 64 KiB line
@@ -9545,16 +9548,16 @@ fn late_helper() {
 fn late_threads() {
     static HELPER: std::sync::Once = std::sync::Once::new();
     HELPER.call_once(|| {
-        if let Err(e) = std::thread::Builder::new().name("larp-late-wait".into()).spawn(late_helper) {
+        if let Err(e) = std::thread::Builder::new().name("fireball-late-wait".into()).spawn(late_helper) {
             tracing::warn!(error = %e, "submissions: no thread to look at what queues hold once flights land");
         }
         // Without it landed lists would never come back for reuse.
-        if let Err(e) = std::thread::Builder::new().name("larp-land".into()).spawn(lander) {
+        if let Err(e) = std::thread::Builder::new().name("fireball-land".into()).spawn(lander) {
             fail(format_args!("no thread to reset the lists of landed submissions: {e}"));
         }
         tracing::debug!("submissions: sent to the card without a wait for each, landed by a thread of their own");
         // Without it nothing would ever land.
-        if let Err(e) = std::thread::Builder::new().name("larp-relay".into()).spawn(relay_worker) {
+        if let Err(e) = std::thread::Builder::new().name("fireball-relay".into()).spawn(relay_worker) {
             fail(format_args!("no thread to land submissions sent ahead: {e}"));
         }
     });
@@ -10424,7 +10427,7 @@ impl Host {
                 tracing::info!(
                     supported = mesh,
                     "host device: mesh shaders: mesh programs run as records, a compute pass and a draw of \
-                     the layer's (LARP_MESH_SHADERS=0 asks for it on any card)"
+                     the layer's (FIREBALL_MESH_SHADERS=0 asks for it on any card)"
                 );
                 return false;
             }
@@ -10491,7 +10494,7 @@ impl Host {
                 tracing::info!(
                     supported,
                     "host device: barycentrics: pixel shaders read them, and inputs at one vertex, from a geometry \
-                     stage of the layer's (LARP_BARYCENTRICS=0 asks for it on any card)"
+                     stage of the layer's (FIREBALL_BARYCENTRICS=0 asks for it on any card)"
                 );
             } else if supported {
                 tracing::info!(supported, "host device: barycentrics");
@@ -10701,11 +10704,11 @@ impl Host {
         });
         WATCH.call_once(|| {
             for queue in [crate::queues::GRAPHICS, crate::queues::COMPUTE] {
-                let name = format!("larp-card-clock-{}", crate::queues::name(queue));
+                let name = format!("fireball-card-clock-{}", crate::queues::name(queue));
                 if let Err(e) = std::thread::Builder::new().name(name).spawn(move || card_clock_watch(clock, queue)) {
                     tracing::warn!(error = %e, "card's clock: no thread; its idle times stay 0");
                 }
-                let name = format!("larp-card-clock-{}-held", crate::queues::name(queue));
+                let name = format!("fireball-card-clock-{}-held", crate::queues::name(queue));
                 if let Err(e) = std::thread::Builder::new().name(name).spawn(move || card_clock_held(clock, queue)) {
                     tracing::warn!(error = %e, "card's clock: no thread; its held times stay 0");
                 }
@@ -18309,6 +18312,10 @@ const BUFFERS: u32 = 2;
 fn buffers() -> u32 {
     if !crate::xefg::on() && crate::streamline::active() {
         crate::streamline::buffers()
+    } else if own_present_queue() {
+        // One on the screen, one on its way there and one to draw into: with two, a picture held
+        // to the screen's refresh would hold up the next.
+        BUFFERS + 1
     } else {
         BUFFERS
     }
@@ -18321,12 +18328,6 @@ fn buffers() -> u32 {
 /// (G-SYNC, FreeSync); one that does not is held to the fixed refresh, in a
 /// window as on the whole screen. Set where the swap chain is made.
 static TEARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// For tests that present to a swap chain of their own.
-#[cfg(test)]
-pub(crate) fn set_tearing(on: bool) {
-    TEARING.store(on, Ordering::Relaxed);
-}
 
 /// The swap chain's flags, at its making and at every resize (which must
 /// name them again).
@@ -18370,7 +18371,29 @@ pub(crate) fn present_params() -> (u32, DXGI_PRESENT) {
         }
         return (1, DXGI_PRESENT(0));
     }
+    if crate::dlssfg::fixed_refresh() {
+        return (0, DXGI_PRESENT(0));
+    }
     (0, present_flags())
+}
+
+/// The refresh rate Windows has set for the screen a swap chain's window is on.
+pub(crate) fn screen_hz(swap_chain: &IDXGISwapChain3) -> Option<u32> {
+    use windows::Win32::Graphics::Gdi::{
+        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
+        MonitorFromWindow,
+    };
+    let mut monitor = MONITORINFOEXW::default();
+    monitor.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+    // SAFETY: plain queries into structures of the sizes they name.
+    let asked = unsafe {
+        let hwnd = swap_chain.GetHwnd().ok()?;
+        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), std::ptr::from_mut(&mut monitor).cast()).as_bool()
+            && EnumDisplaySettingsW(PCWSTR(monitor.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode).as_bool()
+    };
+    // 0 and 1 stand for the hardware's default.
+    (asked && mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency)
 }
 
 /// Zero leaves the existing present flight queue unbounded.
@@ -18378,7 +18401,7 @@ fn parse_present_max_inflight(value: &str) -> usize {
     match value.trim().parse::<usize>() {
         Ok(limit @ 0..=8) => limit,
         _ => {
-            tracing::warn!(value, "LARP_PRESENT_MAX_INFLIGHT expects 0 (disabled) or 1 through 8, disabling the limit");
+            tracing::warn!(value, "FIREBALL_PRESENT_MAX_INFLIGHT expects 0 (disabled) or 1 through 8, disabling the limit");
             0
         }
     }
@@ -19122,7 +19145,7 @@ impl Meter {
         *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some((hwnd.0 as usize, text));
         SETTER.call_once(|| {
             let _ = std::thread::Builder::new()
-                .name("larp-caption".into())
+                .name("fireball-caption".into())
                 .spawn(|| {
                     loop {
                         let next = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -19225,6 +19248,7 @@ impl Host {
             settle_now(WHY_SYNC);
             crate::dlssfg::before_resize();
             crate::framewarp::before_resize();
+            self.settle_screen_queue();
             // Advance the target-view epoch strictly before `ResizeBuffers`
             // releases the old back buffers (`self.presenter` is locked), and
             // after frame generation's pacer has let go of them: until then it
@@ -19298,6 +19322,7 @@ impl Host {
             let Ok(back) = p.swap_chain.GetBuffer::<ID3D12Resource>(index) else {
                 return None;
             };
+            let back = self.drawn_into(back)?;
             // Sent ahead ([`late`]) unless the frame is to be
             // read back at once (a saved or listed frame): then a list of
             // its own, one whose last flight has finished or a new one.
@@ -19422,6 +19447,7 @@ impl Host {
             }
             crate::cardzones::layer_close(list);
             copy.close();
+            self.before_drawing_the_picture();
             let flown = match slot {
                 Some(i) => {
                     let flown = self.execute_own(copy);
@@ -19458,8 +19484,12 @@ impl Host {
                 let (sync_interval, flags) = present_params();
                 let reflex_frame = crate::reflex::presenting_frame();
                 let present_t0 = std::time::Instant::now();
+                if !self.put_the_picture_up(&p.swap_chain) {
+                    return None;
+                }
                 crate::reflex::present_call_begin(reflex_frame);
                 let hr = p.swap_chain.Present(sync_interval, flags);
+                self.presented_on_screen();
                 crate::reflex::present_call_end(reflex_frame);
                 presented(hr);
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
@@ -19509,6 +19539,7 @@ impl Host {
                     factory = proxy;
                 }
             }
+            let queue = self.make_present_queue();
             // Presents that the screen's refresh does not hold, where the
             // system has them ([`TEARING`]).
             let mut tearing = windows::core::BOOL(0);
@@ -19564,7 +19595,7 @@ impl Host {
                 intel
             } else {
                 factory
-                    .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
+                    .CreateSwapChainForHwnd(queue, hwnd, &desc, None, None)?
                     .cast::<IDXGISwapChain3>()?
             };
             crate::hdr::apply_swap_chain(&swap_chain, format);
@@ -19666,7 +19697,7 @@ fn title_window() -> Option<HWND> {
                 return true.into();
             }
             let found = &mut *(found.0 as *mut Found);
-            let hooked = !GetPropW(hwnd, w!("larp.wndproc")).0.is_null();
+            let hooked = !GetPropW(hwnd, w!("fireball.wndproc")).0.is_null();
             if !IsWindowVisible(hwnd).as_bool() {
                 found.title_hidden |= hooked;
                 return true.into();
@@ -19937,6 +19968,254 @@ fn record_present(result: windows::core::HRESULT, count: impl FnOnce()) {
             "swap chain: Present did not plainly succeed (said once per result)"
         );
     }
+}
+
+/// A queue of its own for the swap chain, ahead of the title's work on the card. A present goes to
+/// the screen when its queue gets to it. On the graphics queue that is behind whatever the title has
+/// sent by then, up to a whole frame on a busy card, and frame generation's pictures lose the times
+/// they were given. AMD's own frame generation swap chain has such a queue for the same reason
+/// (`FrameInterpolationSwapchainDX12.cpp`).
+pub(crate) struct PresentQueue {
+    queue: ID3D12CommandQueue,
+    /// Signalled on the graphics queue behind a picture drawn there, which the present waits for.
+    drawn: ID3D12Fence,
+    /// Signalled behind each present.
+    shown: ID3D12Fence,
+    plain: Mutex<PlainPresents>,
+}
+
+/// For the title's own presents: only the swap chain's queue may write its buffers, so a picture the
+/// graphics queue draws goes into a texture of ours, and is copied from there.
+#[derive(Default)]
+struct PlainPresents {
+    /// The last values of `drawn` and `shown`.
+    drawn: u64,
+    shown: u64,
+    picture: Option<ID3D12Resource>,
+    /// The copies' lists, and the value of `shown` each is done by.
+    lists: Vec<(ID3D12CommandAllocator, ID3D12GraphicsCommandList, u64)>,
+}
+
+impl PresentQueue {
+    fn new(device: &ID3D12Device) -> windows::core::Result<Self> {
+        let desc = D3D12_COMMAND_QUEUE_DESC {
+            Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
+            Priority: D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
+            ..Default::default()
+        };
+        // SAFETY: plain object creation.
+        unsafe {
+            Ok(Self {
+                queue: device.CreateCommandQueue(&desc)?,
+                drawn: device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?,
+                shown: device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?,
+                plain: Mutex::default(),
+            })
+        }
+    }
+
+    fn plain(&self) -> std::sync::MutexGuard<'_, PlainPresents> {
+        self.plain.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Host {
+    /// The queue frame generation's pictures go to the screen on.
+    fn screen_queue(&self) -> &ID3D12CommandQueue {
+        self.present_queue.get().map_or(&self.queues[crate::queues::GRAPHICS], |own| &own.queue)
+    }
+
+    /// Runs `list`, a closed list of frame generation's that puts a picture into the swap chain's
+    /// buffer, behind `made` passing `made_at` on the graphics queue, and signals `fence` with
+    /// `value` behind it.
+    pub(crate) fn run_on_screen(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        made: &ID3D12Fence,
+        made_at: u64,
+        fence: &ID3D12Fence,
+        value: u64,
+    ) -> windows::core::Result<()> {
+        let queue = self.screen_queue();
+        // SAFETY: a closed list, a queue of ours and the caller's fences.
+        unsafe {
+            if self.present_queue.get().is_some() && made.GetCompletedValue() < made_at {
+                queue.Wait(made, made_at)?;
+            }
+            crate::residency::execute(queue, &[Some(list.cast()?)]);
+            queue.Signal(fence, value)
+        }
+    }
+
+    /// What goes to the graphics queue from here on waits for `fence`, which [`Host::run_on_screen`]
+    /// has already sent with `value`.
+    pub(crate) fn graphics_behind_screen(&self, fence: &ID3D12Fence, value: u64) {
+        if self.present_queue.get().is_none() {
+            return;
+        }
+        // SAFETY: a queue of ours and the caller's fence.
+        if let Err(error) = unsafe { self.queues[crate::queues::GRAPHICS].Wait(fence, value) } {
+            fail_hr(error.code(), format_args!("the graphics queue could not wait for a picture ({error})"));
+        }
+    }
+
+    /// Behind each present on [`Host::screen_queue`].
+    pub(crate) fn presented_on_screen(&self) {
+        let Some(own) = self.present_queue.get() else { return };
+        let mut plain = own.plain();
+        plain.shown += 1;
+        // SAFETY: a queue and a fence of ours.
+        if let Err(error) = unsafe { own.queue.Signal(&own.shown, plain.shown) } {
+            fail_hr(error.code(), format_args!("a present could not be tracked ({error})"));
+        }
+    }
+
+    /// What the title's own present draws its picture into: `back`, the swap chain's buffer, or where
+    /// that is another queue's, a texture like it, in the same state between lists.
+    fn drawn_into(&self, back: ID3D12Resource) -> Option<ID3D12Resource> {
+        let Some(own) = self.present_queue.get() else { return Some(back) };
+        let mut plain = own.plain();
+        if plain.picture.is_none() {
+            // SAFETY: a live buffer.
+            let of = unsafe { back.GetDesc() };
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: of.Width,
+                Height: of.Height,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: of.Format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                ..Default::default()
+            };
+            plain.picture = crate::dlssfg::texture(&desc, D3D12_RESOURCE_STATE_PRESENT);
+        }
+        plain.picture.clone()
+    }
+
+    /// Before the title's own present draws its picture on the graphics queue: behind the presents
+    /// so far, whose lists read the texture it draws into and may have filled the overlay's.
+    fn before_drawing_the_picture(&self) {
+        let Some(own) = self.present_queue.get() else { return };
+        let shown = own.plain().shown;
+        // SAFETY: a fence of ours.
+        if unsafe { own.shown.GetCompletedValue() } < shown {
+            self.graphics_behind_screen(&own.shown, shown);
+        }
+    }
+
+    /// Before the title's own present, with its picture drawn on the graphics queue: puts it into the
+    /// swap chain's buffer. False if there was no list for it.
+    fn put_the_picture_up(&self, swap_chain: &IDXGISwapChain3) -> bool {
+        let Some(own) = self.present_queue.get() else { return true };
+        let mut plain = own.plain();
+        let Some(picture) = plain.picture.clone() else { return false };
+        // SAFETY: plain object creation, a list whose last run has finished, our swap chain's current
+        // buffer and a texture of ours, both in the state they rest in.
+        let recorded = unsafe {
+            (|| -> windows::core::Result<usize> {
+                let back: ID3D12Resource = swap_chain.GetBuffer(swap_chain.GetCurrentBackBufferIndex())?;
+                let done = own.shown.GetCompletedValue();
+                let index = match plain.lists.iter().position(|(_, _, by)| *by <= done) {
+                    Some(index) => index,
+                    None => {
+                        let allocator: ID3D12CommandAllocator =
+                            self.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+                        let list: ID3D12GraphicsCommandList =
+                            self.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+                        list.Close()?;
+                        plain.lists.push((allocator, list, 0));
+                        plain.lists.len() - 1
+                    }
+                };
+                let (allocator, list, _) = &plain.lists[index];
+                allocator.Reset()?;
+                list.Reset(allocator, None)?;
+                list.ResourceBarrier(&[
+                    transition(&picture, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                    transition(&back, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST),
+                ]);
+                list.CopyResource(&back, &picture);
+                list.ResourceBarrier(&[
+                    transition(&picture, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT),
+                    transition(&back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT),
+                ]);
+                list.Close()?;
+                Ok(index)
+            })()
+        };
+        let index = match recorded {
+            Ok(index) => index,
+            Err(error) => {
+                tracing::warn!(%error, "swap chain: a picture was not put up");
+                return false;
+            }
+        };
+        plain.drawn += 1;
+        // The present that follows signals this ([`Host::presented_on_screen`]).
+        plain.lists[index].2 = plain.shown + 1;
+        // SAFETY: a closed list, queues and a fence of ours.
+        let sent = unsafe {
+            (|| -> windows::core::Result<()> {
+                self.queues[crate::queues::GRAPHICS].Signal(&own.drawn, plain.drawn)?;
+                own.queue.Wait(&own.drawn, plain.drawn)?;
+                crate::residency::execute(&own.queue, &[Some(plain.lists[index].1.cast()?)]);
+                Ok(())
+            })()
+        };
+        if let Err(error) = sent {
+            fail_hr(error.code(), format_args!("a present could not wait for its picture ({error})"));
+        }
+        true
+    }
+
+    /// Before the swap chain's buffers are let go: until every present has left the queue.
+    fn settle_screen_queue(&self) {
+        let Some(own) = self.present_queue.get() else { return };
+        let mut plain = own.plain();
+        let shown = plain.shown;
+        let start = std::time::Instant::now();
+        // SAFETY: as above.
+        while unsafe { own.shown.GetCompletedValue() } < shown {
+            if start.elapsed() > std::time::Duration::from_secs(2) {
+                fail(format_args!("the presents before a resize did not finish in 2 s"));
+            }
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        // The next picture may have another size.
+        plain.picture = None;
+    }
+
+    /// `LARP_FG_PRESENT_QUEUE=0`: the swap chain is made on the graphics queue, always. Otherwise it
+    /// gets its own where this run starts with FSR frame generation. Intel's and Streamline's swap
+    /// chains are made on the queue they are told of, and do this by themselves.
+    fn make_present_queue(&self) -> &ID3D12CommandQueue {
+        static ON: OnceLock<bool> = OnceLock::new();
+        if self.present_queue.get().is_none()
+            && !crate::xefg::on()
+            && !crate::streamline::active()
+            && crate::dlssfg::fsr_wanted()
+            && crate::perf_flags::env_bool(&ON, "LARP_FG_PRESENT_QUEUE", "show frame generation's pictures on a queue of their own")
+        {
+            match PresentQueue::new(&self.device) {
+                Ok(own) => {
+                    let _ = self.present_queue.set(own);
+                    OWN_PRESENT_QUEUE.store(true, Ordering::Relaxed);
+                    tracing::info!("swap chain: presents have a queue of their own, for FSR frame generation");
+                }
+                Err(error) => tracing::warn!(%error, "swap chain: no queue of its own, presents go behind the title's work"),
+            }
+        }
+        self.screen_queue()
+    }
+}
+
+/// Whether [`Host::present_queue`] is there.
+static OWN_PRESENT_QUEUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn own_present_queue() -> bool {
+    OWN_PRESENT_QUEUE.load(Ordering::Relaxed)
 }
 
 #[test]
@@ -21086,7 +21365,7 @@ pub fn window_input(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lp
 fn window(width: u32, height: u32) -> windows::core::Result<HWND> {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::Builder::new()
-        .name("larp-window".into())
+        .name("fireball-window".into())
         .spawn(move || {
             let made = make_window(width, height);
             let ok = made.is_ok();
@@ -21422,7 +21701,7 @@ fn ensure_backdrop() -> Option<HWND> {
         return Some(HWND(existing as *mut std::ffi::c_void));
     }
     use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
-    const CLASS: PCWSTR = w!("larp-backdrop");
+    const CLASS: PCWSTR = w!("fireball-backdrop");
     // SAFETY: creates a plain black non-activating popup window on the window's thread.
     unsafe {
         let instance = GetModuleHandleW(None).ok()?;
@@ -21710,7 +21989,7 @@ fn fit_borderless(hwnd: HWND) -> Option<Fit> {
 }
 
 fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
-    const CLASS: PCWSTR = w!("larp");
+    const CLASS: PCWSTR = w!("fireball");
     // SAFETY: registers our class once and creates a window of it.
     unsafe {
         let instance = GetModuleHandleW(None)?;

@@ -137,7 +137,7 @@ fn rcas_tile_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = rcas_tile_flag_on(std::env::var_os("LARP_SHARPEN_RCAS_TILE").as_deref());
-        tracing::info!(on, "perf: groupshared 10x10-tile linear HDR RCAS (LARP_SHARPEN_RCAS_TILE)");
+        tracing::info!(on, "perf: groupshared 10x10-tile linear HDR RCAS (FIREBALL_SHARPEN_RCAS_TILE)");
         on
     })
 }

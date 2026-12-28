@@ -1,6 +1,6 @@
 ---
-name: vodka-playtest
-description: "Install or prepare a VODKA build for human testing, verify offline pipeline preparation and one local warm-up, and protect player data."
+name: fireball-playtest
+description: "Install or prepare a Fireball build for human testing, verify offline pipeline preparation and one local warm-up, and protect player data."
 ---
 
 # Deliver a warm build

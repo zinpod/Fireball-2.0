@@ -370,7 +370,7 @@ pub(super) fn report(when: &str) {
     });
     tracing::info!(
         when,
-        mode = if enabled() { "new" } else { "old (LARP_DRAWN_RETRY=0)" },
+        mode = if enabled() { "new" } else { "old (FIREBALL_DRAWN_RETRY=0)" },
         kept = super::KEPT_PRELOADED.load(Ordering::Relaxed),
         kept_low_ram = KEPT_LOW.load(Ordering::Relaxed),
         budget_used_mb = BUDGET_USED.load(Ordering::Relaxed) >> 20,
@@ -400,12 +400,12 @@ pub(super) fn report_phases() {
         }
     }
     tracing::info!(
-        mode = if enabled() { "new" } else { "old (LARP_DRAWN_RETRY=0)" },
+        mode = if enabled() { "new" } else { "old (FIREBALL_DRAWN_RETRY=0)" },
         drawn, holding_draws = holding, of_those_kept = kept, estimated_mb = takes >> 20, "pipelines: drawn earlier, the set");
     report("render phases");
     static WORLD: std::sync::Once = std::sync::Once::new();
     WORLD.call_once(|| {
-        let _ = std::thread::Builder::new().name("larp-drawn-report".into()).spawn(|| {
+        let _ = std::thread::Builder::new().name("fireball-drawn-report".into()).spawn(|| {
             while crate::world_drawn_for().is_none_or(|d| d < Duration::from_secs(60)) {
                 std::thread::sleep(Duration::from_secs(5));
             }

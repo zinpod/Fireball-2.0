@@ -32,7 +32,7 @@ pub(crate) fn host_facts(
     mut f: super::Capabilities,
 ) -> super::Capabilities {
     f.update_mode = "manual";
-    f.archive = "vodka-linux-x86_64.tar.gz";
+    f.archive = "fireball-linux-x86_64.tar.gz";
     f.profile = false;
     f.agility = false;
     f.actions = vec![
@@ -68,7 +68,7 @@ pub(crate) fn host_facts(
     }
     match Install::resolve(&env, &c.paths.shader_replace) {
         Ok(i) => {
-            if let Err(error) = i.validate(&c.paths.larp_exe) {
+            if let Err(error) = i.validate(&c.paths.core_exe) {
                 f.messages.push(("coreConflict", error.to_string()));
             }
             f.runtime_dir = i.core.parent().map(Path::to_owned);

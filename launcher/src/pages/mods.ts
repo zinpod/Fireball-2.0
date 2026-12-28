@@ -13,11 +13,11 @@ function modsLocked(): boolean {
 
 async function refreshMods(): Promise<void> {
   const id = ++state.modsRequest
-  const root = state.config.paths.larpExe
+  const root = state.config.paths.coreExe
   const extra = state.config.paths.modsDir
   try {
     const next = await invoke<ModList>('list_mods', { config: state.config })
-    if (id !== state.modsRequest || root !== state.config.paths.larpExe || extra !== state.config.paths.modsDir) return
+    if (id !== state.modsRequest || root !== state.config.paths.coreExe || extra !== state.config.paths.modsDir) return
     state.mods = next
     if (state.tab === 'Mods') views.renderPane()
   } catch (error) {

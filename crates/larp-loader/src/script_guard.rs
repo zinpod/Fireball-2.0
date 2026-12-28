@@ -84,7 +84,7 @@ const GIVEN_UP: usize = 3;
 /// running title code, with the original title hash and mapped base.
 pub fn script_guard_unless_off(hash: &str, base: usize) {
     if !crate::crash::default_on(std::env::var("LARP_SCRIPT_GUARD").ok().as_deref()) {
-        tracing::info!("script guard off (LARP_SCRIPT_GUARD)");
+        tracing::info!("script guard off (FIREBALL_SCRIPT_GUARD)");
         return;
     }
     if !enable(hash, base) {
@@ -93,8 +93,8 @@ pub fn script_guard_unless_off(hash: &str, base: usize) {
         }
         return;
     }
-    tracing::info!("script guard on: two known null reads of the title are answered (LARP_SCRIPT_GUARD=0 turns it off)");
-    let teller = std::thread::Builder::new().name("larp-script-guard".into()).stack_size(256 << 10).spawn(|| {
+    tracing::info!("script guard on: two known null reads of the title are answered (FIREBALL_SCRIPT_GUARD=0 turns it off)");
+    let teller = std::thread::Builder::new().name("fireball-script-guard".into()).stack_size(256 << 10).spawn(|| {
         loop {
             std::thread::sleep(Duration::from_secs(1));
             if let Some(said) = notice() {

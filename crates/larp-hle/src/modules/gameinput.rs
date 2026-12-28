@@ -453,7 +453,7 @@ fn alert_key_waits_for_the_settings_menu() {
     // its own.
     const CHILD: &str = "LARP_TEST_ALERT_KEY_MENU";
     if std::env::var(CHILD).is_err() {
-        let path = std::env::temp_dir().join(format!("larp-alert-bindings-{}.ini", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fireball-alert-bindings-{}.ini", std::process::id()));
         std::fs::File::create_new(&path).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
@@ -472,7 +472,7 @@ fn alert_key_waits_for_the_settings_menu() {
         return;
     }
     // `always`: every press the advisor hears hides or shows its bar.
-    let path = std::env::temp_dir().join(format!("larp-alert-key-{}.ini", std::process::id()));
+    let path = std::env::temp_dir().join(format!("fireball-alert-key-{}.ini", std::process::id()));
     std::fs::write(&path, "[picture]\nperf_alerts = always\n").unwrap();
     crate::settings::load(path.clone());
     assert_eq!(advisor::mode(), advisor::Mode::Always);
@@ -2137,7 +2137,7 @@ fn host() -> Box<dyn Source> {
     let asked = asked.as_deref().map(|value| value.to_string_lossy());
     if !sdl_allowed(asked.as_deref()) {
         tracing::info!(
-            "host pads: from XInput; LARP_SDL={} skips SDL3.dll (unset LARP_SDL to use SDL again)",
+            "host pads: from XInput; FIREBALL_SDL={} skips SDL3.dll (unset FIREBALL_SDL to use SDL again)",
             asked.as_deref().unwrap_or_default().trim()
         );
         return Box::new(host::Host::default());

@@ -208,7 +208,7 @@ const PACKAGES: &[Package] = &[
             pin: Some("032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860"),
         },
         members: &[
-            // Use a private name so Windows only loads the DLL when VODKA requests it.
+            // Use a private name so Windows only loads the DLL when Fireball requests it.
             Member::new(
                 "dlssg_sm86.dll",
                 "version.dll",
@@ -666,10 +666,10 @@ fn component_dir(root: &Path, id: Option<&str>) -> Result<PathBuf> {
 }
 
 #[tauri::command]
-pub(crate) fn open_runtime_folder(larp_exe: PathBuf, id: Option<String>) -> crate::Reply<()> {
+pub(crate) fn open_runtime_folder(core_exe: PathBuf, id: Option<String>) -> crate::Reply<()> {
     crate::reply((|| {
-        crate::platform::validate_runtime(&larp_exe)?;
-        let root = crate::process::runtime_dir(&larp_exe)?;
+        crate::platform::validate_runtime(&core_exe)?;
+        let root = crate::process::runtime_dir(&core_exe)?;
         ensure!(root.is_absolute(), "Select an absolute installation path");
         crate::platform::open(component_dir(&root, id.as_deref())?.as_os_str())
     })())
@@ -772,7 +772,7 @@ pub fn install(app: &AppHandle, root: &Path, id: Option<&str>) -> Result<()> {
         .https_only(true)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(900))
-        .user_agent("LARP Launcher/0.1")
+        .user_agent("Fireball Launcher")
         .build()?;
     if let Some(id) = id {
         let package = lookup(id)?;

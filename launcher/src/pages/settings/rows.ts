@@ -1,3 +1,4 @@
+import { frameGenNote } from '../../frame-gen'
 import { renderPins } from '../../runner-settings'
 import {
   advancedEngineFields, advancedGroup, advancedGroups, advancedOverrideFields,
@@ -98,7 +99,7 @@ function gameRows(): string {
     <div class="flat-rows">
       <div class="setting-row" data-row-key="version">
         <div class="setting-info">
-          <span class="setting-label">${tx('VODKA version')}</span>
+          <span class="setting-label">${tx('Fireball version')}</span>
         </div>
         <div class="setting-control-cell">
           ${state.boot?.platform?.updateMode === 'manual'
@@ -149,6 +150,12 @@ function folderRows(): string {
     </div>`
 }
 
+/** Fireball: the frame generation row shows what is asked for; this says when it is not active. */
+function renderFrameGenNote(): string {
+  const note = frameGenNote()
+  return note && `<p class="fb-off-now" role="note">${esc(note)}</p>`
+}
+
 function fields(keys: string[]): string {
   return `<div class="flat-rows">${keys.map(renderFieldByKey).join('')}</div>`
 }
@@ -160,7 +167,7 @@ function group(label: string, contents: string): string {
 export function renderSection(section: Section, filtering: boolean): string {
   switch (section.id) {
     case 'upscaling':
-      return (filtering ? '' : renderUpscalingPreset() + renderDlssRuntimeCallouts()) + fields(section.keys)
+      return (filtering ? '' : renderFrameGenNote() + renderUpscalingPreset() + renderDlssRuntimeCallouts()) + fields(section.keys)
     case 'keybinds':
       return renderKeybindsTab()
     case 'game':

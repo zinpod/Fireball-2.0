@@ -12,7 +12,7 @@
 //! running, with the driver's setting changed for the whole machine.
 //!
 //! The folder then holds, for a fault:
-//! - `larp-<pid>-<date>_<time>.nv-gpudmp`: the dump, as Nsight Graphics
+//! - `fireball-<pid>-<date>_<time>.nv-gpudmp`: the dump, as Nsight Graphics
 //!   opens it;
 //! - the same name with `.json`: the dump decoded by the library, without
 //!   the shaders' lines (that needs each shader's code by the driver's hash
@@ -117,7 +117,7 @@ fn folder() -> Option<&'static PathBuf> {
         .get_or_init(|| {
             let folder = std::env::var_os("LARP_AFTERMATH").filter(|v| !v.is_empty())?;
             if crate::host::on_wine() {
-                tracing::warn!("Aftermath (LARP_AFTERMATH): not under Wine; off");
+                tracing::warn!("Aftermath (FIREBALL_AFTERMATH): not under Wine; off");
                 return None;
             }
             Some(PathBuf::from(folder))
@@ -175,7 +175,7 @@ pub(crate) fn enable() {
         tracing::warn!(
             path = %path.display(),
             %error,
-            "Aftermath: the library did not load (LARP_AFTERMATH_PATH names its folder, else it lies beside the program); off"
+            "Aftermath: the library did not load (FIREBALL_AFTERMATH_PATH names its folder, else it lies beside the program); off"
         );
         return;
     }
@@ -353,7 +353,7 @@ unsafe extern "C" fn on_dump(dump: *const c_void, size: u32, _user: *mut c_void)
     }
     // SAFETY: the library's data, valid for this call.
     let bytes = unsafe { std::slice::from_raw_parts(dump.cast::<u8>(), size as usize) };
-    let path = lib.folder.join(format!("larp-{}-{}.nv-gpudmp", std::process::id(), stamp()));
+    let path = lib.folder.join(format!("fireball-{}-{}.nv-gpudmp", std::process::id(), stamp()));
     match std::fs::write(&path, bytes) {
         Ok(()) => tracing::error!(path = %path.display(), bytes = size, "Aftermath: the card driver's dump of a fault"),
         Err(error) => tracing::error!(path = %path.display(), %error, "Aftermath: the dump could not be written"),
@@ -404,5 +404,5 @@ unsafe extern "C" fn on_debug_info(data: *const c_void, size: u32, _user: *mut c
 unsafe extern "C" fn on_description(add: AddDescription, _user: *mut c_void) {
     // SAFETY: the library's function, called on this thread before the
     // callback returns, as it asks.
-    unsafe { add(KEY_APPLICATION, c"larp".as_ptr()) };
+    unsafe { add(KEY_APPLICATION, c"Fireball".as_ptr()) };
 }

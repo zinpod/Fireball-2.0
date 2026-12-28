@@ -30,7 +30,7 @@ fn centred(c: &mut Canvas, rect: Rect, s: &str, style: TextStyle, colour: Rgb) {
 }
 
 /// Fireball: the page beside the rail, raised from it like the launcher's,
-/// with ember light in its far corner.
+/// with pink light in its far corner.
 fn page(c: &mut Canvas, t: &Theme) {
     // Past the panel's edge, so only the corner by the rail shows its curve.
     let page = Rect::new(PAGE_RECT.x, PAGE_RECT.y, PAGE_RECT.width + CORNER, PAGE_RECT.height + CORNER);
@@ -49,10 +49,8 @@ fn tab_icon(name: &str) -> Icon {
     }
 }
 
-/// Fireball: the rail, as in the launcher: the badge and name, then the tabs.
+/// Fireball: the rail, as in the launcher: the mark and name, then the tabs.
 fn rail(c: &mut Canvas, t: &Theme, view: &SettingsView) {
-    let middle = LOGO.center();
-    c.glow(RAIL, 0.0, middle, Size::new(72.0, 72.0), RED, 0.34);
     widgets::logo(c, Point::new(LOGO.x, LOGO.y), LOGO.width);
     centred(c, NAME, "FIREBALL", BRAND, t.fg);
     for (i, rect) in tabs(view) {

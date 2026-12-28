@@ -157,7 +157,7 @@ fn owned_ids() -> &'static [String] {
             .map(|s| s.trim().to_ascii_uppercase())
             .filter(|s| !s.is_empty())
             .collect();
-        tracing::info!(owned = ?ids, "store: add-ons the user owns (LARP_OWNED)");
+        tracing::info!(owned = ?ids, "store: add-ons the user owns (FIREBALL_OWNED)");
         ids
     })
 }

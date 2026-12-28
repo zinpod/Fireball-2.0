@@ -1078,7 +1078,7 @@ fn send(job: Job) -> bool {
         let mut writers = Vec::with_capacity(count);
         for i in 0..count {
             let (sender, jobs) = channel();
-            let worker = std::thread::Builder::new().name(format!("larp-pipeline-blobs-{i}")).spawn(move || {
+            let worker = std::thread::Builder::new().name(format!("fireball-pipeline-blobs-{i}")).spawn(move || {
                 // At the compiling workers' priority while the title is held
                 // for its pipelines, so the queue they fill is written as
                 // fast; below the title's threads in play
@@ -1459,7 +1459,7 @@ mod tests {
 
     #[test]
     fn scan_uses_metadata_and_load_validates_payload() -> std::io::Result<()> {
-        let root = std::env::temp_dir().join(format!("larp-blob-scan-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("fireball-blob-scan-{}", std::process::id()));
         std::fs::create_dir(&root)?;
         let name = "01000000000000000000000000000000";
         let key = parse_hex(name).unwrap();
@@ -1500,7 +1500,7 @@ mod tests {
 
     #[test]
     fn flush_waits_for_writes_on_every_shard() -> std::io::Result<()> {
-        let root = std::env::temp_dir().join(format!("larp-blob-writers-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("fireball-blob-writers-{}", std::process::id()));
         std::fs::create_dir(&root)?;
         use_pipeline_cache(root.clone());
         let dir = entries().expect("pipeline cache has an entries directory");

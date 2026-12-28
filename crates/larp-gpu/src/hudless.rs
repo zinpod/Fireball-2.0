@@ -52,7 +52,7 @@ pub(crate) fn wanted() -> bool {
         OFF.store(off, Ordering::Relaxed);
         CHECKED.store(true, Ordering::Relaxed);
         if off {
-            tracing::info!("hudless: LARP_FG_HUDLESS=0, interface capture off");
+            tracing::info!("hudless: FIREBALL_FG_HUDLESS=0, interface capture off");
         }
     }
     !OFF.load(Ordering::Relaxed) && crate::dlssfg::generated_each() != 0 && !crate::xefg::presents()

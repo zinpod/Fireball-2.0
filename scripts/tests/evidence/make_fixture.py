@@ -20,7 +20,7 @@ import review
 cmp = importlib.import_module("compare-virage-runs")
 HZ = 1_000_000
 REV = "a" * 40
-os.environ["VODKA_EVIDENCE_FIXTURE"] = "1"
+os.environ["FIREBALL_EVIDENCE_FIXTURE"] = "1"
 
 
 def scratch():

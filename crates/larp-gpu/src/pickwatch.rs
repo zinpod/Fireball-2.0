@@ -79,12 +79,12 @@ pub(crate) fn wanted() -> Option<&'static Watch> {
                     program = %w.hash,
                     user = w.user,
                     offsets = ?w.offsets,
-                    "picks watch (LARP_WATCH_PICKS): the slots this program's draws pick by index, and what each \
+                    "picks watch (FIREBALL_WATCH_PICKS): the slots this program's draws pick by index, and what each \
                      holds at the draw's recording, are logged when they change"
                 ),
                 None => tracing::warn!(
                     text,
-                    "LARP_WATCH_PICKS: is <hash>:u<n>:s<slot>+<dword>:<offset>[,<offset>...][:s<slot>+<dword>@<byte>] \
+                    "FIREBALL_WATCH_PICKS: is <hash>:u<n>:s<slot>+<dword>:<offset>[,<offset>...][:s<slot>+<dword>@<byte>] \
                      (numbers decimal): not watched"
                 ),
             }

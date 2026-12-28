@@ -104,7 +104,7 @@ pub fn install(blake3_hex: &str, base: usize) {
         Ok(()) => {
             tracing::info!("model check: title+{CHECK:#x} answers \"not loaded\" for the handle of no model ({SWITCH}=0: as the title has it)");
             // (Without the thread the guard works all the same, unsaid.)
-            let _ = std::thread::Builder::new().name("larp-model-check".into()).stack_size(256 << 10).spawn(|| {
+            let _ = std::thread::Builder::new().name("fireball-model-check".into()).stack_size(256 << 10).spawn(|| {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(5));
                     say();

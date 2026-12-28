@@ -24,6 +24,7 @@ fn value_on(name: &str, value: Option<&OsStr>) -> bool {
         Said::Unset | Said::Off => false,
         Said::On => true,
         Said::Unknown(value) => {
+            let name = crate::setting_names::shown(name);
             tracing::warn!("{name}: {value:?} is not a switch word, read as on; use 1 or 0");
             true
         }
@@ -50,6 +51,7 @@ pub fn word_in<'a>(name: &str, value: Option<&OsStr>, words: &[&'a str]) -> Opti
     let found = words.iter().copied().find(|w| w.eq_ignore_ascii_case(said));
     if found.is_none() {
         let list = words.join(", ");
+        let name = crate::setting_names::shown(name);
         tracing::warn!("{name}: {raw:?} is none of {list}; ignored");
     }
     found

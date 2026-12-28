@@ -151,7 +151,7 @@ fn use_libopus() -> bool {
             Ok("pure") | Ok("opus-pure") | Ok("0")
         );
         if on {
-            tracing::info!("audio decoder: Opus packets decoded with libopus 1.5.2 (set LARP_OPUS=pure for opus-pure)");
+            tracing::info!("audio decoder: Opus packets decoded with libopus 1.5.2 (set FIREBALL_OPUS=pure for opus-pure)");
         }
         on
     })
@@ -266,7 +266,7 @@ pub(crate) fn asynchronous() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = !cfg!(test) && std::env::var("LARP_AUDIO_ASYNC").map_or(true, |v| v.trim() != "0");
-        tracing::info!(on, "audio: Opus decode and DSP convolution on dedicated threads (LARP_AUDIO_ASYNC)");
+        tracing::info!(on, "audio: Opus decode and DSP convolution on dedicated threads (FIREBALL_AUDIO_ASYNC)");
         on
     })
 }

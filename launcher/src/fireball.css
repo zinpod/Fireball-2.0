@@ -1,9 +1,10 @@
 /* ============================================================================
  * Fireball launcher look. Loaded last, over style.css and shell.css.
  *
- *   - sidebar: logo badge, Home / Mods / Files / Settings, GitHub
- *   - charcoal page, ember red (#C8232B) for highlights and glow,
- *     gold (theme --accent, #F5A800 in the default theme) for the main action
+ *   - the poster look of the GitHub page: flat bands of sunset, cream lettering
+ *     with a dark edge, one yellow for the main action, no glow
+ *   - pictures in ./art were drawn for Fireball: sunset at home, the pier while
+ *     playing, a storm after a crash
  *   - Barlow Condensed for headings and tabs, Inter for text
  *     (both SIL OFL, shipped in ./fonts with their licence files)
  * Colours still come from the theme tokens, so the other palettes keep working.
@@ -83,12 +84,12 @@
 :root {
   --font-sans: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-display: "Barlow Condensed", Inter, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-  --fb-red: #c8232b;
-  --fb-red-hi: #e0343c;
-  --fb-glow: color-mix(in srgb, var(--fb-red) 55%, transparent);
-  --r: 10px;
-  --r-in: 7px;
-  --radius-md: 14px;
+  --fb-red: #d8466f;
+  --fb-ink: #0d0b24;
+  --fb-cream: #ffeccb;
+  --r: 7px;
+  --r-in: 5px;
+  --radius-md: 8px;
   --footer-height: 76px;
   --page: var(--bg);
   --raise: var(--surface);
@@ -204,25 +205,17 @@ summary:focus-visible,
 
 .fb-brand.wordmark {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 0 0 22px;
+  gap: 9px;
+  padding: 0 6px 20px;
 }
 
-.fb-brand-logo {
+.fb-mark {
   display: block;
-  width: 88px;
-  height: 88px;
-  filter: drop-shadow(0 0 18px color-mix(in srgb, var(--fb-red) 40%, transparent));
-}
-
-.fb-brand-logo svg,
-.fb-hero-badge svg,
-.fb-about-logo svg {
-  display: block;
-  width: 100%;
-  height: 100%;
+  flex: none;
+  width: 52px;
+  height: 43px;
+  background: url(./art/logo.svg) center / contain no-repeat;
 }
 
 .fb-brand .wordmark-name {
@@ -230,9 +223,9 @@ summary:focus-visible,
   font-style: normal;
   font-weight: 800;
   font-stretch: normal;
-  font-size: 24px;
+  font-size: 31px;
   line-height: 1;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   color: var(--fg);
 }
@@ -240,7 +233,7 @@ summary:focus-visible,
 .fb-sidebar .rail-nav {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 3px;
   flex: none;
 }
 
@@ -249,18 +242,18 @@ summary:focus-visible,
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 46px;
-  min-height: 46px;
-  padding: 0 14px;
-  border: 1px solid transparent;
+  height: 42px;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 0;
   border-radius: var(--r);
   background: transparent;
   color: var(--fg-muted);
   font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  text-transform: none;
 }
 
 /* Longer names in other languages fit in full. */
@@ -283,21 +276,12 @@ html:not([lang="en"]) .fb-sidebar .nav-item {
 }
 
 .fb-sidebar .nav-item[aria-selected="true"] {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--fb-red) 30%, var(--surface)), var(--surface));
-  border-color: color-mix(in srgb, var(--fb-red) 55%, transparent);
-  color: var(--accent);
+  background: var(--surface);
+  color: var(--fg);
 }
 
-.fb-sidebar .nav-item[aria-selected="true"]::before {
-  content: "";
-  display: block;
-  position: absolute;
-  inset-inline-start: -1px;
-  inset-block: 9px;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--accent);
-  box-shadow: 0 0 10px var(--fb-glow);
+.fb-sidebar .nav-item[aria-selected="true"] > svg {
+  color: var(--accent);
 }
 
 .fb-sidebar .nav-item:focus-visible {
@@ -323,46 +307,43 @@ html:not([lang="en"]) .fb-sidebar .nav-item {
 
 .fb-sidebar-foot {
   display: grid;
-  gap: 8px;
+  gap: 2px;
   margin-top: auto;
-  padding-top: 16px;
+  padding-top: 14px;
 }
 
-.fb-github {
+.fb-link {
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 10px;
   width: 100%;
-  height: 42px;
-  border: 1px solid var(--fb-card-line);
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 0;
   border-radius: var(--r);
-  background: var(--fb-card);
-  color: var(--fg);
-  font-weight: 650;
-  font-size: 13px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: start;
   cursor: pointer;
 }
 
-.fb-github svg {
-  width: 17px;
-  height: 17px;
+.fb-link svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 
-.fb-github:hover {
-  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-  color: var(--accent);
+.fb-link:hover {
+  background: var(--surface);
+  color: var(--fg);
 }
 
 .fb-shell .workspace {
   --content-inset: 30px;
   --content-max-width: 1100px;
-  border-radius: var(--radius-md) 0 0 0;
-  border-top: 1px solid var(--fb-card-line);
-  border-inline-start: 1px solid var(--fb-card-line);
-  background:
-    radial-gradient(900px 420px at 100% -10%, color-mix(in srgb, var(--fb-red) 8%, transparent), transparent 70%),
-    var(--bg-elevated);
+  background: var(--bg-elevated);
 }
 
 .fb-shell .canvas-inner {
@@ -424,17 +405,10 @@ html:not([lang="en"]) .fb-sidebar .nav-item {
   display: none;
 }
 
-/* settings sub-tabs */
+/* Help: the log, or versions and links */
 .fb-subnav {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 14px;
-  padding: 5px;
-  width: fit-content;
-  border: 1px solid var(--fb-card-line);
-  border-radius: calc(var(--r) + 3px);
-  background: var(--bg);
+  gap: 18px;
 }
 
 .fb-subnav[hidden] {
@@ -443,27 +417,23 @@ html:not([lang="en"]) .fb-sidebar .nav-item {
 
 .fb-subnav button {
   height: 34px;
-  padding: 0 16px;
+  padding: 0 2px;
   border: 0;
-  border-radius: var(--r-in);
+  border-bottom: 3px solid transparent;
   background: transparent;
   color: var(--fg-muted);
-  font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 14px;
+  font-weight: 650;
   cursor: pointer;
 }
 
 .fb-subnav button:hover {
   color: var(--fg);
-  background: var(--surface);
 }
 
 .fb-subnav button[aria-current="true"] {
-  background: var(--accent);
-  color: var(--accent-fg);
+  border-bottom-color: var(--accent);
+  color: var(--fg);
 }
 
 /* The views sit beside the title while there is room, then under it. */
@@ -488,10 +458,6 @@ html:not([lang="en"]) .fb-sidebar .nav-item {
   margin-top: 0;
 }
 
-.page-head > .fb-subnav {
-  margin-top: 0;
-}
-
 /* Mods: rows stay at the top instead of spreading over the page */
 .mods-page {
   align-content: start;
@@ -501,16 +467,11 @@ html:not([lang="en"]) .fb-sidebar .nav-item {
   padding: 16px 18px;
 }
 
-/* About has no settings profile */
-.app-frame:has(.fb-about) #settings-profile-bar {
-  display: none;
-}
-
 .card-title {
-  font-size: 15px;
+  font-size: 19px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  text-transform: none;
 }
 
 :root[lang="ru"] .card-title,
@@ -522,11 +483,11 @@ html[dir="rtl"] .card-title,
 
 .page-title {
   font-family: var(--font-display);
-  font-size: 34px;
+  font-size: 36px;
   font-weight: 800;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
   line-height: 1.02;
-  text-transform: uppercase;
+  text-transform: none;
 }
 
 :root[lang="ru"] .page-title,
@@ -543,10 +504,11 @@ html[dir="rtl"] .page-title,
 
 .section-title {
   font-family: var(--font-display);
-  font-size: 15px;
+  font-size: 19px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.01em;
   color: var(--fg);
+  text-transform: none;
 }
 
 :root[lang="ru"] .section-title,
@@ -560,7 +522,7 @@ html[dir="rtl"] .section-title {
 }
 
 /* ---------------------------------------------------------------------------
- * Buttons: gold primary with an ember glow
+ * Buttons
  * ------------------------------------------------------------------------ */
 
 .btn {
@@ -574,7 +536,6 @@ html[dir="rtl"] .section-title {
 
 .btn.primary:hover:not(:disabled) {
   background: var(--accent-hi);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fb-red) 60%, transparent), 0 6px 24px var(--fb-glow);
 }
 
 .link-btn {
@@ -596,11 +557,10 @@ html[dir="rtl"] .section-title {
   font-family: var(--font-display);
   font-size: 22px;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  background: linear-gradient(180deg, var(--accent-hi), var(--accent));
-  box-shadow: 0 4px 18px color-mix(in srgb, var(--accent) 22%, transparent);
-  transition: box-shadow 0.2s var(--ease), transform 0.2s var(--ease), background 0.2s var(--ease);
+  background: var(--accent);
+  transition: background 0.2s var(--ease);
 }
 
 html[dir="rtl"] .launch-group .btn-launch {
@@ -621,9 +581,7 @@ html[dir="rtl"] .launch-group .btn-launch,
 }
 
 .btn.primary.btn-launch:hover:not(:disabled) {
-  background: linear-gradient(180deg, #ffd04d, var(--accent));
-  box-shadow: 0 0 0 2px var(--fb-red), 0 0 28px 4px var(--fb-glow);
-  transform: translateY(-1px);
+  background: var(--accent-hi);
 }
 
 .launch-group #launch-more {
@@ -663,7 +621,6 @@ html[dir="rtl"] .launch-group #launch-more {
  * ------------------------------------------------------------------------ */
 
 .quick-card,
-.fb-card,
 .settings-group,
 .console-shell,
 .card {
@@ -676,10 +633,6 @@ html[dir="rtl"] .launch-group #launch-more {
   padding: 14px 18px 6px;
 }
 
-.fb-card {
-  padding: 16px 18px;
-}
-
 .quick-card .quick-item:last-child {
   border-bottom: 0;
 }
@@ -689,7 +642,7 @@ html[dir="rtl"] .launch-group #launch-more {
 }
 
 /* ---------------------------------------------------------------------------
- * Home: banner with status and PLAY, then logs and computer cards
+ * Home: picture with the state and PLAY, graphics, help
  * ------------------------------------------------------------------------ */
 
 .canvas.is-play .page-head {
@@ -701,144 +654,146 @@ html[dir="rtl"] .launch-group #launch-more {
   margin: 0;
 }
 
-.fb-home {
-  gap: 16px;
+.canvas.is-play .canvas-inner {
+  padding-top: 0;
 }
 
+.fb-home {
+  gap: 18px;
+}
+
+/* The picture runs to the edges of the page. It keeps its own colors in every theme. */
 .fb-hero {
-  position: relative;
-  overflow: hidden;
-  min-height: 210px;
+  --accent: #ffc23c;
+  --accent-hi: #ffd06a;
+  --accent-fg: #1a1740;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  border: 1px solid var(--fb-card-line);
-  border-radius: calc(var(--radius-md) + 4px);
-  background:
-    radial-gradient(60% 90% at 78% 40%, color-mix(in srgb, var(--accent) 38%, transparent), transparent 70%),
-    radial-gradient(70% 110% at 20% 30%, color-mix(in srgb, var(--fb-red) 70%, transparent), transparent 72%),
-    linear-gradient(135deg, #3a0a0d, #160606 60%, #120e06);
+  align-items: flex-start;
+  min-height: 252px;
+  margin-inline: calc(-1 * var(--content-inset));
+  padding: 24px var(--content-inset) 22px;
+  background: #33205e url(./art/home.webp) 64% 100% / cover no-repeat;
 }
 
-/* The banner stays dark in a light theme, so it takes Ember's colors there. */
-:root:is([data-theme="paper"], [data-theme="chalk"]) .fb-hero {
-  --accent: #f5a800;
-  --accent-hi: #ffbe33;
-  --accent-fg: #1a0e00;
-  --ok: #3ddc84;
-  --warn: #ffb020;
+.fb-hero[data-scene="playing"] {
+  background-image: url(./art/night.webp);
+  background-position: 84% 100%;
 }
 
-.fb-hero-art {
-  position: absolute;
-  inset: 0;
-  background-position: center;
-  background-size: cover;
-}
-
-/* Fireball artwork when there is no game image: ember streaks. */
-.fb-hero:not(.has-art) .fb-hero-art {
-  background:
-    repeating-linear-gradient(115deg, transparent 0 22px, color-mix(in srgb, var(--accent) 5%, transparent) 22px 24px);
-}
-
-.fb-hero-art::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(0deg, rgba(10, 8, 8, 0.92) 0%, rgba(10, 8, 8, 0.55) 45%, rgba(10, 8, 8, 0.05) 100%);
-}
-
-.fb-hero-body {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 22px 24px 18px;
-}
-
-.fb-hero-badge {
-  flex: none;
-  width: 92px;
-  height: 92px;
-  filter: drop-shadow(0 0 22px var(--fb-glow));
-}
-
-.fb-hero-copy {
-  flex: 1;
-  min-width: 0;
-}
-
-.fb-hero-title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 44px;
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: 0.08em;
-  color: #fff;
-  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.6);
+.fb-hero[data-scene="crashed"] {
+  background-image: url(./art/storm.webp);
+  background-position: 80% 100%;
 }
 
 .fb-hero-status {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin: 8px 0 0;
-  font-size: 14px;
-  font-weight: 650;
-  color: #f2ece6;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 46px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+  color: var(--fb-cream);
+  text-shadow: 2px 2px 0 var(--fb-ink), 3px 3px 0 var(--fb-ink);
 }
 
-.fb-hero-status .dot.ok { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
-.fb-hero-status .dot.ok + span { color: var(--ok); }
+:root[lang="ru"] .fb-hero-status,
+html[dir="rtl"] .fb-hero-status,
+:root:is([lang="zh-CN"], [lang="zh-TW"], [lang="ja"], [lang="ko"]) .fb-hero-status {
+  font-size: 34px;
+}
+
+.fb-hero-run {
+  max-width: 100%;
+  margin: 8px 0 14px;
+  padding: 3px 9px;
+  border-radius: var(--r-in);
+  background: var(--fb-ink);
+  color: var(--fb-cream);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.fb-hero-run:empty {
+  display: none;
+}
 
 .fb-hero-actions {
-  flex: none;
+  margin-top: auto;
 }
 
-/* the footer, moved into the banner */
+/* the footer, moved into the picture */
 .fb-hero-actions .actionbar {
   height: auto;
   padding: 0;
   border: 0;
   background: transparent;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: 10px 16px;
 }
 
 .fb-hero-actions .foot-status {
   display: none;
 }
 
+.fb-hero-actions :is(.shader-progress, #play-after-label) {
+  padding: 8px 12px;
+  border-radius: var(--r-in);
+  background: var(--fb-ink);
+  color: var(--fb-cream);
+}
+
 .fb-hero-actions .shader-progress {
   min-width: 220px;
-  color: #f2ece6;
+}
+
+.fb-hero-actions .shader-progress #shader-eta {
+  color: var(--fb-cream);
+}
+
+.fb-hero-actions .launch-group {
+  border-radius: var(--r);
+  box-shadow: 0 0 0 3px var(--fb-ink);
 }
 
 .fb-hero-actions .launch-group .btn-launch {
-  height: 62px;
-  min-width: 250px;
+  height: 58px;
+  min-width: 210px;
   font-size: 30px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45), 0 0 24px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 .fb-hero-actions .launch-group #launch-more {
-  height: 62px;
-  width: 46px;
+  height: 58px;
+  width: 44px;
+}
+
+.fb-hero-actions .btn.primary.btn-launch.is-running {
+  background: var(--fb-cream);
+  color: var(--fb-ink);
+  box-shadow: none;
+}
+
+.launch-group:has(#launch-more[hidden]) .btn-launch.btn-launch {
+  border-radius: var(--r-in);
 }
 
 .fb-hero-facts {
-  position: relative;
-  padding: 0 24px 18px;
+  margin-top: -6px;
+}
+
+.fb-hero-facts:not(:has(.facts-bar:not([hidden]))) {
+  display: none;
 }
 
 .fb-hero-facts .facts-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 4px 18px;
   margin: 0;
+  padding: 0;
 }
 
 .fb-hero-facts .facts-bar[hidden] {
@@ -846,169 +801,161 @@ html[dir="rtl"] .launch-group #launch-more {
 }
 
 .fb-hero-facts .fact-item {
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #f2ece6;
-  font-size: 12.5px;
+  padding: 4px 2px;
+  font-size: 13px;
   font-weight: 600;
 }
 
-.fb-hero-facts .fact-item.clickable:hover {
-  background: rgba(0, 0, 0, 0.65);
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  color: #fff;
+.fb-quick-card .section-head {
+  flex-wrap: wrap;
 }
 
-.fb-card > summary {
+.fb-quick-profile {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-inline-start: auto;
+}
+
+.fb-quick-profile .select-wrap {
+  width: 170px;
+}
+
+.fb-quick-foot {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  cursor: pointer;
-  list-style: none;
+  gap: 6px 16px;
+  padding-top: 10px;
 }
 
-.fb-card > summary::-webkit-details-marker {
-  display: none;
+.fb-quick-foot p {
+  margin: 0;
 }
 
-.fb-card > summary::after {
-  content: "";
-  width: 9px;
-  height: 9px;
-  border-inline-end: 2px solid var(--fg-muted);
-  border-bottom: 2px solid var(--fg-muted);
-  transform: rotate(45deg);
-  margin-inline-end: 4px;
+/* Asked for, but not active now. */
+.quick-item.is-off-now .quick-hint,
+.fb-off-now {
+  color: var(--warn);
 }
 
-.fb-card[open] > summary::after {
-  transform: rotate(-135deg);
+.quick-item.is-off-now .seg-btn[aria-checked="true"]:not([data-seg-value="off"]) {
+  background: transparent;
+  color: var(--fg);
+  box-shadow: inset 0 0 0 2px var(--warn);
 }
 
-.fb-summary-hint {
-  margin-inline-start: auto;
-  font-size: 12px;
-  color: var(--fg-subtle);
+.fb-off-now {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.fb-card[open] .fb-summary-hint {
-  display: none;
+.fb-trouble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--line);
 }
 
-.fb-home-log {
-  margin: 12px 0 0;
-  height: 210px;
-  overflow: auto;
-  padding: 10px 12px;
-  border-radius: var(--r-in);
-  background: var(--bg);
-  border: 1px solid var(--fb-card-line);
-  color: var(--fg-muted);
-  font: 500 11.5px/1.5 var(--font-mono, Consolas, monospace);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.fb-trouble :is(h2, p) {
+  margin: 0;
 }
 
-.fb-card-actions {
+.fb-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 12px;
 }
 
-.fb-specs {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
-  gap: 12px 18px;
-  margin: 10px 0 0;
+.card-head + .fb-actions {
+  margin-top: 14px;
 }
 
-.fb-spec {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  font-size: 13px;
+/* Buttons on the crash card stand out from its tint. */
+#crash-card .btn:not(.primary) {
+  background: var(--surface-hover);
 }
 
-/* the card's name is the longest */
-.fb-spec:first-child {
-  grid-column: span 2;
+/* A choice group keeps its choices on one line where the row has the room. */
+.settings-group .setting-control-cell.wide:has(.segmented) {
+  width: max-content;
+  max-width: min(100%, 440px);
 }
 
-.fb-spec dt {
-  color: var(--fg-muted);
-  font-size: 12px;
-}
-
-.fb-spec dd {
-  margin: 0;
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-
-.fb-quick-card {
-  padding-bottom: 12px;
-}
-
-.fb-quick-card .quick-copy .link-btn {
-  align-self: flex-start;
-  min-height: 0;
-  padding: 0;
-  font-size: 12.5px;
-}
-
-.fb-quick-note {
-  margin: 10px 0 0;
-}
-
-/* Files */
-.fb-files-saves {
-  margin: 10px 0 -4px;
+.settings-group .setting-row:has(.segmented):not(:has(.setting-desc)) {
+  grid-template-columns: minmax(96px, 1fr) auto;
 }
 
 /* About */
 .fb-about {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  display: grid;
+  align-content: start;
+  gap: 32px;
+  padding-top: 12px;
 }
 
-.fb-about-card {
+.fb-about-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 22px;
-  padding: 22px 24px;
-  background:
-    radial-gradient(60% 120% at 0% 50%, color-mix(in srgb, var(--fb-red) 25%, transparent), transparent 70%),
-    var(--fb-card);
+  gap: 12px 18px;
 }
 
-.fb-about-logo {
-  flex: none;
-  width: 96px;
-  height: 96px;
+.fb-about-head .fb-mark {
+  width: 104px;
+  height: 86px;
+}
+
+.fb-about-head .fb-actions {
+  margin-inline-start: auto;
+}
+
+.fb-about-head p {
+  margin: 2px 0 0;
 }
 
 .fb-about-title {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: 36px;
+  font-family: "Barlow Condensed", "Segoe UI", sans-serif;
+  font-size: 42px;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+
+#crash-card p {
+  margin: 0 0 12px;
+  font-size: 13.5px;
 }
 
 @media (max-width: 900px) {
-  .shell.fb-shell {
-    grid-template-columns: 184px minmax(0, 1fr);
+  .fb-version .rail-update-btn {
+    gap: 6px;
+    padding: 0 8px;
   }
 
-  .fb-brand-logo {
-    width: 80px;
-    height: 80px;
+  .fb-version .rail-update-btn,
+  .fb-version .rail-update-ver {
+    font-size: 11px;
+  }
+
+  .shell.fb-shell {
+    grid-template-columns: 178px minmax(0, 1fr);
+  }
+
+  .fb-brand .wordmark-name {
+    font-size: 26px;
+  }
+
+  .fb-brand .fb-mark {
+    width: 44px;
+    height: 36px;
   }
 
   html .fb-sidebar .nav-item {
@@ -1022,27 +969,6 @@ html[dir="rtl"] .launch-group #launch-more {
     gap: 8px;
     font-size: 13px;
     letter-spacing: 0;
-  }
-
-  /* The banner keeps its name clear of the Play button. */
-  .fb-hero-body {
-    gap: 14px;
-    padding-inline: 18px;
-  }
-
-  .fb-hero-badge {
-    width: 72px;
-    height: 72px;
-  }
-
-  .fb-hero-title {
-    font-size: 34px;
-  }
-
-  .fb-hero-actions .launch-group .btn-launch {
-    min-width: 170px;
-    padding-inline: 16px;
-    font-size: 26px;
   }
 }
 
@@ -1078,10 +1004,9 @@ html[dir="rtl"] .launch-group #launch-more {
 }
 
 .settings-sections {
-  padding: 6px;
-  background: var(--fb-card);
-  border: 1px solid var(--fb-card-line);
-  border-radius: var(--radius-md);
+  padding: 0;
+  background: transparent;
+  border: 0;
 }
 
 .settings-sections button {
@@ -1111,17 +1036,7 @@ html[dir="rtl"] .launch-group #launch-more {
 
 .settings-sections button[aria-selected="true"] {
   color: var(--fg);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--fb-red) 30%, var(--surface)), var(--surface));
-}
-
-.settings-sections button[aria-selected="true"]::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block: 7px;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--accent);
+  background: var(--surface);
 }
 
 .settings-sections button:is(#category-keybinds, #category-game, #category-advanced) {
@@ -1182,12 +1097,7 @@ html[dir="rtl"] .settings-group h2,
  * ------------------------------------------------------------------------ */
 
 .canvas.is-console .log-header-actions {
-  margin-top: 12px;
-  padding: 8px;
   gap: 8px;
-  border: 1px solid var(--fb-card-line);
-  border-radius: var(--r);
-  background: var(--fb-card);
 }
 
 .console-shell {
@@ -1202,15 +1112,17 @@ html[dir="rtl"] .settings-group h2,
   border: 1px solid var(--fb-card-line);
   border-radius: var(--r);
   background: var(--bg-elevated);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5), 0 0 0 1px color-mix(in srgb, var(--fb-red) 18%, transparent);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
 }
 
 .switch input:checked + .switch-track {
   background: var(--accent);
 }
 
+/* Yellow belongs to Play. A picked choice is cream with dark letters, readable in every theme. */
 .seg-btn[aria-checked="true"] {
-  box-shadow: inset 0 -2px 0 var(--fb-red);
+  background: var(--fg);
+  color: var(--bg);
 }
 
 /* ---------------------------------------------------------------------------
@@ -1218,23 +1130,26 @@ html[dir="rtl"] .settings-group h2,
  * ------------------------------------------------------------------------ */
 
 @media (max-height: 640px) {
-  .fb-brand-logo {
-    width: 70px;
-    height: 70px;
-  }
-
   .fb-brand.wordmark {
     padding-bottom: 12px;
   }
 
   .fb-hero {
-    min-height: 230px;
+    min-height: 214px;
+    padding-block: 18px 16px;
+  }
+
+  .fb-sidebar .nav-item {
+    height: 38px;
+    min-height: 38px;
   }
 }
+
 @media (forced-colors: active) {
-  .fb-sidebar .nav-item[aria-selected="true"]::before,
-  .settings-sections button[aria-selected="true"]::before {
-    background: Highlight;
+  .fb-sidebar .nav-item[aria-selected="true"],
+  .settings-sections button[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 

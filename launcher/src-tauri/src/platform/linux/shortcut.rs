@@ -9,11 +9,28 @@ use {
 };
 
 #[cfg(target_os = "linux")]
-pub(crate) const NAME: &str = "VODKA.desktop";
+pub(crate) const NAME: &str = "Fireball.desktop";
+/// The name launchers up to 0.9.6 gave it.
+#[cfg(target_os = "linux")]
+pub(crate) const OLDER: Option<&str> = Some("VODKA.desktop");
 #[cfg(target_os = "linux")]
 pub(crate) const ALTERNATE: Option<&str> = None;
 
 fn desktop_entry(exe: &Path) -> Result<String> {
+    entry_for(exe, "Fireball", "X-Fireball-QuickPlay")
+}
+
+/// The text this launcher writes at `path`: the older name has the older text.
+#[cfg(target_os = "linux")]
+fn expected(path: &Path, exe: &Path) -> Result<String> {
+    if path.file_name() == OLDER.map(std::ffi::OsStr::new) {
+        entry_for(exe, "VODKA", "X-VODKA-QuickPlay")
+    } else {
+        desktop_entry(exe)
+    }
+}
+
+fn entry_for(exe: &Path, title: &str, key: &str) -> Result<String> {
     let target = exe.to_str().context("The launcher path must be UTF-8.")?;
     // GLib probes the executable before expanding even an escaped %% field.
     ensure!(
@@ -43,13 +60,13 @@ fn desktop_entry(exe: &Path) -> Result<String> {
     }
     let dir = dir.replace('\\', r"\\").replace(' ', r"\s");
     Ok(format!(
-        "[Desktop Entry]\nType=Application\nName=VODKA\nExec=\"{quoted}\" {ARG}\nPath={dir}\nTerminal=false\nX-VODKA-QuickPlay=true\n"
+        "[Desktop Entry]\nType=Application\nName={title}\nExec=\"{quoted}\" {ARG}\nPath={dir}\nTerminal=false\n{key}=true\n"
     ))
 }
 
 #[cfg(target_os = "linux")]
 pub(crate) fn inspect(path: &Path, exe: &Path) -> Result<Option<Entry>> {
-    let expected = desktop_entry(exe)?;
+    let expected = expected(path, exe)?;
     Ok((fs::metadata(path)?.len() == expected.len() as u64
         && fs::read(path)? == expected.as_bytes())
     .then_some(Entry::QuickPlay))
@@ -57,7 +74,7 @@ pub(crate) fn inspect(path: &Path, exe: &Path) -> Result<Option<Entry>> {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn write(path: &Path, exe: &Path, _: Entry) -> Result<()> {
-    fs::write(path, desktop_entry(exe)?)?;
+    fs::write(path, expected(path, exe)?)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
     Ok(())
 }
@@ -76,20 +93,21 @@ pub(crate) fn remove(
     // shared desktop namespace and operate relative to a private directory
     // handle. Neither move may clobber another writer's file.
     let parent = path.parent().context("Missing desktop folder")?;
+    let name = path.file_name().context("Missing shortcut name")?;
     let desktop = File::open(parent)?;
     let dir = tempfile::Builder::new()
-        .prefix(".vodka-")
+        .prefix(".fireball-")
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(parent)?;
     let private = File::open(dir.path())?;
-    renameat_with(&desktop, NAME, &private, NAME, RenameFlags::NOREPLACE)
+    renameat_with(&desktop, name, &private, name, RenameFlags::NOREPLACE)
         .context("Cannot safely move the shortcut for verification. The desktop folder must support no-overwrite renames.")?;
     // No recursive cleanup after the move, even if recovery fails.
     let dir = dir.keep();
     let result = (|| -> Result<()> {
         let file = openat(
             &private,
-            NAME,
+            name,
             OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
             Mode::empty(),
         )?;
@@ -99,7 +117,7 @@ pub(crate) fn remove(
             &pinned == original && meta.is_file(),
             "The desktop shortcut changed."
         );
-        let expected = desktop_entry(exe)?;
+        let expected = expected(path, exe)?;
         let mut data = Vec::new();
         pinned
             .as_file()
@@ -107,20 +125,20 @@ pub(crate) fn remove(
             .read_to_end(&mut data)?;
         ensure!(data == expected.as_bytes(), "The desktop shortcut changed.");
         before_delete();
-        let current = statat(&private, NAME, AtFlags::SYMLINK_NOFOLLOW)?;
+        let current = statat(&private, name, AtFlags::SYMLINK_NOFOLLOW)?;
         ensure!(
             current.st_dev == meta.dev() && current.st_ino == meta.ino(),
             "The desktop shortcut changed."
         );
-        unlinkat(&private, NAME, AtFlags::empty())?;
+        unlinkat(&private, name, AtFlags::empty())?;
         Ok(())
     })();
     if result.is_err() {
-        renameat_with(&private, NAME, &desktop, NAME, RenameFlags::NOREPLACE).with_context(
+        renameat_with(&private, name, &desktop, name, RenameFlags::NOREPLACE).with_context(
             || {
                 format!(
                     "The desktop changed. The displaced file was kept at {}.",
-                    dir.join(NAME).display()
+                    dir.join(name).display()
                 )
             },
         )?;
@@ -164,8 +182,8 @@ mod tests {
 
     #[test]
     fn escapes_desktop_fields_without_a_shell() {
-        let entry = desktop_entry(Path::new("/Games 100/$HOME/\"VODKA\"")).unwrap();
-        assert!(entry.contains("Exec=\"/Games 100/\\\\$HOME/\\\\\"VODKA\\\\\"\" --play\n"));
+        let entry = desktop_entry(Path::new("/Games 100/$HOME/\"Games\"")).unwrap();
+        assert!(entry.contains("Exec=\"/Games 100/\\\\$HOME/\\\\\"Games\\\\\"\" --play\n"));
         assert!(entry.contains("Path=/Games\\s100/$HOME\n"));
         assert!(
             desktop_entry(Path::new("/Games 100%/launcher"))

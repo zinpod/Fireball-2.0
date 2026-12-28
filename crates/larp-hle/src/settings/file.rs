@@ -177,7 +177,7 @@ pub(super) fn default_text() -> String {
             out.push_str(&format!("; {}. {}\n", s.label, s.about));
             let mut tail = format!("Values: {}. {}", values(s), when(s.when));
             if let Some(var) = s.env {
-                tail.push_str(&format!(" {var} wins over it."));
+                tail.push_str(&format!(" {} wins over it.", larp_core::setting_names::shown(var)));
             }
             out.push_str(&format!("; {tail}\n"));
             out.push_str(&format!("{} = default\n", s.key));

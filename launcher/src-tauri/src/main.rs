@@ -17,6 +17,11 @@ mod profiles;
 mod quick_play;
 mod runtimes;
 mod save_import;
+#[path = "../../../crates/larp-core/src/folders.rs"]
+#[cfg_attr(windows, allow(dead_code))]
+mod folders;
+#[path = "../../../crates/larp-core/src/setting_names.rs"]
+mod setting_names;
 mod settings;
 mod shortcut;
 mod updater;
@@ -40,6 +45,8 @@ use tauri::{AppHandle, Manager, State, WindowEvent, async_runtime};
 #[derive(Clone)]
 struct Launcher {
     base: PathBuf,
+    /// Older folders that could not be moved, for the player.
+    folder_notes: Arc<Vec<String>>,
     operations: Arc<Mutex<()>>,
     pc_checks: Arc<Mutex<()>>,
     settings_io: Arc<Mutex<bool>>,
@@ -51,6 +58,7 @@ impl Launcher {
     fn new(base: PathBuf) -> Self {
         Self {
             base,
+            folder_notes: Arc::default(),
             operations: Arc::default(),
             pc_checks: Arc::default(),
             settings_io: Arc::default(),
@@ -78,6 +86,7 @@ struct Bootstrap {
     default_launch: LaunchOptions,
     single_key_actions: &'static [&'static str],
     definitions: Vec<settings::Definition>,
+    folder_notes: Vec<String>,
     notice: Option<String>,
     startup_status: Option<serde_json::Value>,
 }
@@ -121,6 +130,7 @@ fn load_when_available(state: &Launcher, waiting: impl FnOnce()) -> Reply<Bootst
         default_launch: LaunchOptions::default(),
         single_key_actions: bindings::SINGLE_KEY_ACTIONS,
         definitions: settings::definitions(),
+        folder_notes: state.folder_notes.to_vec(),
         notice,
         startup_status: state.session.lock().unwrap().take_status(),
     })
@@ -163,7 +173,7 @@ fn freeze_for_update<T>(state: &Launcher, update: impl FnOnce() -> Result<T>) ->
     let (_operation, mut frozen) =
         begin_operation(state, "Another installation or update is already in progress")
             .map_err(anyhow::Error::msg)?;
-    ensure!(!state.runner.busy(), "Stop VODKA before installing an update");
+    ensure!(!state.runner.busy(), "Stop Fireball before installing an update");
     // A PC probe may be waiting on the NVIDIA driver. Never freeze editing
     // behind it. New probes must pass the settings gate after taking this lock.
     let checks = state.pc_checks.try_lock()
@@ -420,9 +430,9 @@ fn stop_process(state: State<'_, Launcher>) -> Reply<()> {
 }
 
 #[tauri::command]
-async fn runtime_status(larp_exe: PathBuf) -> Reply<Vec<runtimes::Status>> {
+async fn runtime_status(core_exe: PathBuf) -> Reply<Vec<runtimes::Status>> {
     async_runtime::spawn_blocking(move || {
-        let root = platform::validate_runtime(&larp_exe).and_then(|_| process::runtime_dir(&larp_exe)).ok();
+        let root = platform::validate_runtime(&core_exe).and_then(|_| process::runtime_dir(&core_exe)).ok();
         runtimes::list(root.as_deref())
     })
     .await
@@ -439,7 +449,7 @@ fn runtime_operation(
     drop(settings);
     ensure!(
         !state.runner.busy(),
-        "Stop the current LARP operation before installing runtimes"
+        "Stop the current Fireball operation before installing runtimes"
     );
     let root = process::runtime_dir(exe)?;
     let _installation = instance::lock_install(&root)?;
@@ -451,13 +461,13 @@ fn runtime_operation(
 async fn install_runtimes(
     app: AppHandle,
     state: State<'_, Launcher>,
-    larp_exe: PathBuf,
+    core_exe: PathBuf,
     id: Option<String>,
 ) -> Reply<Vec<runtimes::Status>> {
     let state = state.inner().clone();
     async_runtime::spawn_blocking(move || {
-        reply(runtime_operation(&state, &larp_exe, |root| {
-            platform::validate_runtime(&larp_exe)?;
+        reply(runtime_operation(&state, &core_exe, |root| {
+            platform::validate_runtime(&core_exe)?;
             runtimes::install(&app, root, id.as_deref())
         }))
     })
@@ -469,14 +479,14 @@ async fn install_runtimes(
 async fn import_runtime(
     app: AppHandle,
     state: State<'_, Launcher>,
-    larp_exe: PathBuf,
+    core_exe: PathBuf,
     id: String,
     files: Vec<PathBuf>,
 ) -> Reply<Vec<runtimes::Status>> {
     let state = state.inner().clone();
     async_runtime::spawn_blocking(move || {
-        reply(runtime_operation(&state, &larp_exe, |root| {
-            platform::validate_runtime(&larp_exe)?;
+        reply(runtime_operation(&state, &core_exe, |root| {
+            platform::validate_runtime(&core_exe)?;
             runtimes::import(&app, root, &id, &files)
         }))
     })
@@ -504,14 +514,14 @@ async fn previous_releases() -> Reply<Vec<updater::UpdateInfo>> {
 async fn install_update(
     app: AppHandle,
     state: State<'_, Launcher>,
-    larp_exe: PathBuf,
+    core_exe: PathBuf,
     version: Option<String>,
 ) -> Reply<updater::UpdateInfo> {
     platform::authorize_update()?;
     let state = state.inner().clone();
     async_runtime::spawn_blocking(move || {
         reply(freeze_for_update(&state, || {
-            updater::install_and_restart(&app, &state.base, &larp_exe, version.as_deref())
+            updater::install_and_restart(&app, &state.base, &core_exe, version.as_deref())
         }))
     })
     .await
@@ -528,14 +538,13 @@ const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("github", "https://github.com/zinpod/Fireball-2.0"),
     // Fireball: the official Discord support server.
     ("discord", "https://discord.gg/KvUDjP8DKW"),
-    ("larpcity-releases", "https://github.com/larpcity/larp/releases"),
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
 ];
 
 /// The folder `fireball.exe` runs from (its runtimes, the MFG ini), or the
 /// launcher's own folder when fireball.exe is not chosen yet.
 fn runtime_root(state: &Launcher, config: &Config) -> PathBuf {
-    process::runtime_dir(&config.paths.larp_exe).unwrap_or_else(|_| state.base.clone())
+    process::runtime_dir(&config.paths.core_exe).unwrap_or_else(|_| state.base.clone())
 }
 
 // The NVIDIA check runs the nvprofile command, which can save driver settings.
@@ -764,8 +773,9 @@ fn startup_failure(app: &AppHandle, error: anyhow::Error) {
 }
 
 fn setup_launcher(app: &AppHandle) -> Result<()> {
+    let folder_notes = platform::move_older_folders();
     let base = platform::base_dir(&shortcut::launcher_path(app)?, || Ok(app.path().app_config_dir()?))?;
-    app.manage(Launcher::new(base));
+    app.manage(Launcher { folder_notes: folder_notes.into(), ..Launcher::new(base) });
     instance::enter(app)?;
     if platform::UPDATES { updater::cleanup_old_launcher(); }
     let play = std::env::args_os().nth(1).is_some_and(|arg| arg == quick_play::ARG);
@@ -776,6 +786,8 @@ fn main() {
     // Before any DLL load: never pick up game mod proxies beside the launcher.
     #[cfg(windows)]
     platform::dll_search::restrict();
+    // SAFETY: still the only thread.
+    unsafe { setting_names::adopt() };
     #[cfg(windows)]
     if std::env::args_os().nth(1).as_deref() == Some("--playtest-plan".as_ref()) {
         if let Err(error) = process::export_playtest_plan() {
@@ -838,7 +850,7 @@ fn main() {
             stop_process,
             diagnostics::build_diagnostics,
             diagnostics::save_report,
-            fireball_ui::game_banner,
+            fireball_ui::safe_start_pending,
             fireball_ui::open_install_folder,
             runtime_status,
             runtimes::open_runtime_folder,
@@ -872,7 +884,7 @@ fn main() {
             save_import::commands::open_saves_folder,
         ])
         .run(tauri::generate_context!())
-        .expect("LARP Launcher failed to start");
+        .expect("Fireball Launcher failed to start");
 }
 
 // Preserve existing installations without selecting a developer-specific drive

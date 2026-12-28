@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repack a staged VODKA Windows portable release for x86-64 Linux."""
+"""Repack a staged Fireball Windows portable release for x86-64 Linux."""
 
 import argparse
 import gzip
@@ -47,7 +47,7 @@ SOURCE = re.compile(rb"VODKA-SOURCE:([^;\x00]{1,128});")
 
 def check_identity(blob: bytes, build_id: str) -> None:
     if set(BUILD.findall(blob)) != {build_id.encode("ascii")}:
-        raise ValueError("Missing or mismatched VODKA build ID")
+        raise ValueError("Missing or mismatched Fireball build ID")
 
 
 def native_digest(blob: bytes, sha256: str, commit: str, version: str, build_id: str) -> None:
@@ -86,13 +86,13 @@ def payload(root: Path) -> dict[str, Path]:
 def write_archive(archive: tarfile.TarFile, files: dict[str, Path]) -> None:
     # TarInfo defaults to uid/gid and mtime zero. Synthesize modes even on
     # Windows, where extracting the portable ZIP loses Unix execute bits.
-    for folder in sorted({f"vodka/{name}".rsplit("/", 1)[0] for name in files}):
+    for folder in sorted({f"fireball/{name}".rsplit("/", 1)[0] for name in files}):
         item = tarfile.TarInfo(folder)
         item.type = tarfile.DIRTYPE
         item.mode = 0o755
         archive.addfile(item)
     for name, path in files.items():
-        item = tarfile.TarInfo(f"vodka/{name}")
+        item = tarfile.TarInfo(f"fireball/{name}")
         if name.endswith(".sh"):
             script = path.read_bytes().replace(b"\r\n", b"\n")
             item.size = len(script)
@@ -128,7 +128,7 @@ def package(root: Path, output: Path, native: Path, sha256: str,
         # Verify the bytes that will ship, including a change during staging.
         with tarfile.open(temp, mode="r:gz") as archive:
             for name in ("fireball.exe", LAUNCHER):
-                item = archive.getmember(f"vodka/{name}")
+                item = archive.getmember(f"fireball/{name}")
                 if not item.isfile() or item.mode != (0o755 if name == LAUNCHER else 0o644):
                     raise ValueError(f"Invalid archived mode for {name}")
                 blob = archive.extractfile(item).read()

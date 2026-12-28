@@ -498,7 +498,7 @@ fn unreached(address: u64, what: &str) -> ! {
     tracing::error!("mips: the title's branch at {address:#x} was reached ({what}), which is not transcribed; stopping");
     // Fireball: `abort` runs no handler and drops queued log lines. Say why in crashes.log first.
     larp_loader::log_crash(&format!(
-        "larp: mips: the title's branch at {address:#x} was reached ({what}); stopping"
+        "fireball: mips: the title's branch at {address:#x} was reached ({what}); stopping"
     ));
     std::process::abort()
 }

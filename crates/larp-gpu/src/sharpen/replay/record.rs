@@ -72,7 +72,7 @@ fn request() -> Option<&'static Request> {
                 value => match value.ok().and_then(|v| v.trim().parse::<u32>().ok()) {
                     Some(n) => u64::from(n),
                     None => {
-                        tracing::warn!("LARP_REPLAY_AFTER must be an unsigned dispatch count");
+                        tracing::warn!("FIREBALL_REPLAY_AFTER must be an unsigned dispatch count");
                         return None;
                     }
                 },

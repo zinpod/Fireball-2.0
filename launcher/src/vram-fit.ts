@@ -1,4 +1,4 @@
-import { evaluateConfigFit, fitSignature, trimEdits, type ConfigFit } from './budget'
+import { evaluateConfigFit, fitSignature, minimumVramAdvice, trimEdits, type ConfigFit } from './budget'
 import { icons } from './controls'
 import { applyPreset } from './graphics-presets'
 import { getLanguage } from './i18n'
@@ -7,7 +7,7 @@ import { state } from './state'
 import { views } from './views'
 import './vram-fit.css'
 
-const storageKey = 'vodka.dismissedVramFit'
+const storageKey = 'fireball.dismissedVramFit'
 let dismissed: string | null = null
 try { dismissed = localStorage.getItem(storageKey) } catch { /* session only */ }
 let lastTrim: { signature: string; dataDir: string; undo: ReturnType<typeof trimEdits>['undo'] } | undefined
@@ -78,7 +78,8 @@ export function renderFitHint(): string {
   if (!fit.budget_gb || dismissed || (!lastTrim && fit.verdict !== 'over')) return ''
   const over = fit.verdict === 'over'
   return `<div class="fit-hint${over ? ' over' : ''}">
-    <span>${over ? reasonText(fit.reasons[0]) : tx('Graphics settings trimmed.')}</span>
+    <span>${over ? (fit.reasons[0].key === minimumVramAdvice ? reasonText(fit.reasons[0])
+      : tx('These settings may need more video memory than your card can give the game ({0} GB).', number(fit.budget_gb))) : tx('Graphics settings trimmed.')}</span>
     ${lastTrim ? `<button type="button" class="link-btn" data-action="undo-fit">${tx('Undo')}</button>`
       : fit.trim_actions.length ? `<button type="button" class="link-btn" data-action="trim-fit">${tx('Trim to fit')}</button>` : ''}
     <button type="button" class="btn sm ghost icon-only" data-action="dismiss-fit" aria-label="${tx('Dismiss')}">${icons.close}</button>

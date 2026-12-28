@@ -979,7 +979,7 @@ mod tests {
 
     #[test]
     fn enabled_off_survives_load_save_and_reset() {
-        // TrueKeys / input-mod users turn VODKA's mouse and keyboard off by
+        // TrueKeys / input-mod users turn Fireball's mouse and keyboard off by
         // hand; saving from the Keybinds tab must not turn it back on.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bindings.ini");

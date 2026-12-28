@@ -3302,7 +3302,7 @@ fn lpt_dynamic_pop_enabled() -> bool {
             std::env::var("LARP_LPT_DYNAMIC_POP").ok().as_deref().map(str::trim),
             Some("0" | "false" | "off" | "no")
         );
-        tracing::info!("perf: dynamic ready-aware subrender pop + collision-free EMA (LARP_LPT_DYNAMIC_POP) on={on}");
+        tracing::info!("perf: dynamic ready-aware subrender pop + collision-free EMA (FIREBALL_LPT_DYNAMIC_POP) on={on}");
         on
     })
 }
@@ -4032,7 +4032,7 @@ fn rt_phase_boost_enabled() -> bool {
             std::env::var("LARP_RT_PHASE_BOOST").ok().as_deref().map(str::trim),
             Some("0" | "false" | "off" | "no")
         );
-        tracing::info!("perf: critical-path priority boost for RT phase=78 (LARP_RT_PHASE_BOOST) on={on}");
+        tracing::info!("perf: critical-path priority boost for RT phase=78 (FIREBALL_RT_PHASE_BOOST) on={on}");
         on
     })
 }
@@ -5542,7 +5542,7 @@ fn boost_priority() -> Option<i32> {
     static PRIORITY: OnceLock<Option<i32>> = OnceLock::new();
     *PRIORITY.get_or_init(|| {
         let priority = parse_boost_priority(std::env::var("LARP_SUBRENDER_BOOST_PRIORITY").ok().as_deref());
-        tracing::info!(?priority, "perf: critical-path subrender priority boost (LARP_SUBRENDER_BOOST_PRIORITY)");
+        tracing::info!(?priority, "perf: critical-path subrender priority boost (FIREBALL_SUBRENDER_BOOST_PRIORITY)");
         priority
     })
 }
@@ -5933,7 +5933,7 @@ fn install_lpt_scheduler(blake3_hex: &str, s: &Subrender, base: usize, threads: 
             match placed {
                 Ok(()) => {
                     DEFER_WAKE_READY.store(true, Ordering::Release);
-                    tracing::info!("subrender wake: a wave's workers wake after its sentinels (LARP_SUBRENDER_DEFER_WAKE)");
+                    tracing::info!("subrender wake: a wave's workers wake after its sentinels (FIREBALL_SUBRENDER_DEFER_WAKE)");
                 }
                 Err(e) => tracing::warn!("subrender wake: not deferred, workers wake under the queue lock as before: {e}"),
             }
@@ -6063,7 +6063,7 @@ fn install_lpt_scheduler(blake3_hex: &str, s: &Subrender, base: usize, threads: 
                     larp_hle::modules::waits::skip_task_yield_at(TASK_YIELD_RETURN);
                     SKIP_YIELD_ARMED.store(true, Ordering::Release);
                     tracing::info!(
-                        "subrender yield skip: Sleep(0) at title+{TASK_YIELD_RETURN:#x} returns at once inside recording tasks (LARP_SUBRENDER_SKIP_YIELD)"
+                        "subrender yield skip: Sleep(0) at title+{TASK_YIELD_RETURN:#x} returns at once inside recording tasks (FIREBALL_SUBRENDER_SKIP_YIELD)"
                     );
                 }
                 Err(e) => tracing::warn!("subrender yield skip: not armed, the title's Sleep(0) stays: {e}"),
@@ -6361,19 +6361,19 @@ fn resolve_workers(asked: Option<&str>, most: usize, logical_frame_threads: usiz
     match text.trim().parse::<usize>() {
         Ok(n) if n <= BUILT => {
             if n < BUILT {
-                tracing::warn!("recording threads: LARP_SUBRENDER_WORKERS={text} is below {BUILT}; clamping to {BUILT}");
+                tracing::warn!("recording threads: FIREBALL_SUBRENDER_WORKERS={text} is below {BUILT}; clamping to {BUILT}");
             }
             None
         }
         Ok(n) if n > most => {
-            tracing::warn!("recording threads: LARP_SUBRENDER_WORKERS={text} exceeds max {most}; clamping to {most}");
+            tracing::warn!("recording threads: FIREBALL_SUBRENDER_WORKERS={text} exceeds max {most}; clamping to {most}");
             (most > BUILT).then_some(most)
         }
         Ok(n) => Some(n),
         Err(_) => {
             let fallback = default_workers(most, logical_frame_threads);
             let shown = fallback.unwrap_or(BUILT);
-            tracing::warn!("recording threads: LARP_SUBRENDER_WORKERS={text} is not a number ({BUILT} to {most}); using {shown}");
+            tracing::warn!("recording threads: FIREBALL_SUBRENDER_WORKERS={text} is not a number ({BUILT} to {most}); using {shown}");
             fallback
         }
     }

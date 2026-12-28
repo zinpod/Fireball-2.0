@@ -1,4 +1,4 @@
-"""Replay exact, process-bound VODKA_EVIDENCE records. Rounded summaries are insufficient."""
+"""Replay exact, process-bound FIREBALL_EVIDENCE records. Rounded summaries are insufficient."""
 import re
 import sys
 from pathlib import Path
@@ -15,7 +15,8 @@ ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 ERROR = re.compile(r"\b(?:error|panic(?:ked)?|fatal)\b|DXGI_ERROR_|device (?:lost|removed)|"
                    r"shader replacement (?:interface )?refused|\b[1-9]\d* replacements refused|"
                    r"\border_violations\s*=\s*[1-9]|indirect execution: dropped", re.I)
-MARKER = "VODKA_EVIDENCE "
+MARKER = "FIREBALL_EVIDENCE "
+OLDER_MARKER = "VODKA_EVIDENCE "  # 0.9.6 and before
 
 
 def counter(row, key):
@@ -29,7 +30,7 @@ def records(root, refs):
     for ref in refs:
         previous = -1
         text = ANSI.sub("", proof.verify(root, ref).read_text(encoding="utf-8-sig"))
-        for line in text.splitlines():
+        for line in text.replace(OLDER_MARKER, MARKER).splitlines():
             require(not ERROR.search(line), f"runtime failure in {ref['role']}")
             if "cache reuse" in line.lower():
                 require(not re.search(r"\b(?:shader_misses|made_without|no_entry|damaged|refused)"
@@ -42,7 +43,7 @@ def records(root, refs):
                     "duplicate, unordered or contradictory telemetry")
             rows[qpc] = row
             previous = qpc
-    require(rows, "missing exact VODKA_EVIDENCE telemetry")
+    require(rows, "missing exact FIREBALL_EVIDENCE telemetry")
     return [rows[t] for t in sorted(rows)]
 
 

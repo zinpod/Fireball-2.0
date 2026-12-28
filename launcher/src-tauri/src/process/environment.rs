@@ -174,7 +174,7 @@ pub(crate) fn dry_check(mut config: Config) -> Result<String> {
     config.validate()?;
     let ctx = LaunchContext::new(&mut config, Kind::Play)?;
     configure_for_vendor(&mut config, Kind::Play, crate::hardware::detect().vendor_id)?;
-    let root = config.paths.larp_exe.parent().unwrap();
+    let root = config.paths.core_exe.parent().unwrap();
     let child = build(
         &ctx,
         &config,
@@ -195,8 +195,8 @@ pub(super) fn build(
     write: bool,
 ) -> Result<Command> {
     let paths = &config.paths;
-    config::validate_runner_target(&paths.larp_exe)?;
-    if let Some(reason) = crate::cpu::incompatibility(&paths.larp_exe) {
+    config::validate_runner_target(&paths.core_exe)?;
+    if let Some(reason) = crate::cpu::incompatibility(&paths.core_exe) {
         anyhow::bail!(reason);
     }
     let mut child = ctx.child(config, root, kind);
@@ -586,7 +586,7 @@ mod sdl_switch_tests {
         let mut config = Config {
             paths: config::Paths {
                 game_dir: game,
-                larp_exe: root.join("fireball.exe"),
+                core_exe: root.join("fireball.exe"),
                 data_dir: temp.path().join("data"),
                 cache_dir: temp.path().join("cache"),
                 ..Default::default()

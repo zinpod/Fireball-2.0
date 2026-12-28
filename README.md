@@ -97,8 +97,8 @@ The big one: **the game can crash with frame generation on.** We don't know why 
 
 Other things we know about:
 
-- The screen could flicker black in 0.9.5 with frame generation on. 0.9.6 has a change that should help on G-Sync and FreeSync screens, but nobody has confirmed it yet.
-- Walls can flash red in Low-end mode. We've seen it on a GTX 1660 Super. 0.9.6 should help there too, also not confirmed.
+- The screen can flicker black with frame generation on. 0.9.7 shows the pictures in a new way that should help, but nobody has confirmed it yet. Restart the game once after you turn frame generation on.
+- Walls can flash red in Low-end mode. We've seen it on a GTX 1660 Super. 0.9.7 should stop it, also not confirmed.
 - FSR frame generation turns itself off after about 8 seconds below 20 fps, or below 40 fps when you're over your video memory. Restart the game to get it back.
 - 8 GB cards run short of video memory. Stick to medium textures, and restart the game if it gets slow after a big graphics change.
 - Reflex Frame Warp is experimental and can smear people and cars.

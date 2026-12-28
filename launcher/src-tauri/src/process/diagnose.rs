@@ -116,7 +116,7 @@ pub(super) fn exit_record(now: u64, pid: u32, code: u32) -> String {
     )
 }
 
-/// VODKA stopped on an internal error of its own (a Rust panic). Those also
+/// Fireball stopped on an internal error of its own (a Rust panic). Those also
 /// end with 0xC0000409 (a panic on a thread that cannot unwind) or exit code
 /// 101, which must not be reported as a VRAM, pagefile or GPU problem.
 pub(super) fn diagnose_panic(kind: Kind, code: Option<i32>, panic: &str) -> String {
@@ -128,7 +128,7 @@ pub(super) fn diagnose_panic(kind: Kind, code: Option<i32>, panic: &str) -> Stri
         at.push('…');
     }
     format!(
-        "{} stopped on an internal VODKA error{code}: {at}. Update VODKA to the latest version; if it still happens, report it on GitHub with your logs (Logs → Open Logs Folder).",
+        "{} stopped on an internal Fireball error{code}: {at}. Update Fireball to the latest version; if it still happens, report it on GitHub with your logs (Logs → Open Logs Folder).",
         kind.label()
     )
 }
@@ -140,7 +140,7 @@ pub(super) fn diagnose_panic(kind: Kind, code: Option<i32>, panic: &str) -> Stri
 pub(super) fn last_unhandled(lower: &str) -> Option<(u32, Option<(&str, u64)>)> {
     let header = lower.lines().rev().find_map(|line| {
         let line = line.trim();
-        line.strip_prefix("larp: ")
+        core_line(line)
             .unwrap_or(line)
             .strip_prefix("unhandled exception ")
     })?;
@@ -195,7 +195,7 @@ pub(super) fn loader_failure_header(tail: &str) -> Option<&str> {
 // hodenbaer (#1507). host::fail appends GetDeviceRemovedReason after the
 // operation and DRED, before any free-form debug message. Keep only the code.
 pub(super) fn removal_reason(header: &str) -> Option<&'static str> {
-    let failure = header.strip_prefix("larp: host GPU failure: ")?;
+    let failure = core_line(header)?.strip_prefix("host GPU failure: ")?;
     let mut fields = failure.split("; ").skip(1).take_while(|field| {
         !field.starts_with("debug layer:") && !field.starts_with("no debug layer messages")
     });
@@ -230,7 +230,7 @@ pub(super) fn diagnose_run(
         && let Some(import) = loader_failure_header(crash_tail).and_then(trapped_import)
     {
         return format!(
-            "VODKA could not resolve the import {import} (0xC0000409). See launcher.log for details."
+            "Fireball could not resolve the import {import} (0xC0000409). See launcher.log for details."
         );
     }
     // d3d12x::host_gpu_failed exits with DEVICE_REMOVED even when the
@@ -288,7 +288,7 @@ pub(super) fn diagnose_run(
     let site = fault_site(&lower, hex);
     let module = site.map_or("", |(name, _)| name);
     let game_offset = site.and_then(|(name, offset)| {
-        (name.starts_with("larp-image-") && name.ends_with(".dll")).then_some(offset)
+        is_title_image(name).then_some(offset)
     });
     match hex {
         0xC000_001D => {
@@ -363,7 +363,7 @@ pub(super) fn diagnose_run(
 }
 
 /// An unhandled C++ exception (0xE06D7363): thrown by the game or by a graphics
-/// component (driver, Streamline, frame generation). VODKA's crash line names
+/// component (driver, Streamline, frame generation). Fireball's crash line names
 /// what was thrown; it is shown, with a hint for the causes it points to.
 pub(super) fn diagnose_cpp_exception(kind: Kind, crash_tail: &str) -> String {
     let lower = crash_tail.to_ascii_lowercase();
@@ -408,7 +408,7 @@ pub(super) fn diagnose_cpp_exception(kind: Kind, crash_tail: &str) -> String {
 }
 
 pub(super) fn sdk_throw(line: &str) -> bool {
-    let header = line.strip_prefix("larp: ").unwrap_or(line);
+    let header = core_line(line).unwrap_or(line);
     header.starts_with("unhandled exception 0xe06d7363 at ")
         && header.ends_with(" (c++ .j = 0x887e0003 thrown)")
 }

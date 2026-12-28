@@ -222,7 +222,7 @@ fn escape_beats_a_fresh_key_and_click_on_release_or_during_rebind() {
     // loads built-in defaults. Block the atomic writer even on regression.
     const CHILD: &str = "LARP_TEST_REBIND_ESCAPE";
     let Some(root) = std::env::var_os(CHILD) else {
-        let root = std::env::temp_dir().join(format!("larp-rebind-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("fireball-rebind-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         let path = root.join("bindings.ini");
         std::fs::File::create_new(&path).unwrap();
@@ -353,7 +353,7 @@ fn waits_for_restart(key: &str, at: usize) {
     use std::sync::atomic::Ordering;
 
     if !isolated(&[]) { return }
-    let root = std::env::temp_dir().join(format!("larp-{key}-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("fireball-{key}-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     let path = root.join("settings.ini");
     std::fs::write(&path, format!("[untested]\n{key} = default\n")).unwrap();
@@ -411,7 +411,7 @@ fn upscaler_mode_default_resets_without_baking_in_the_profile() {
     use crate::console::{self, Console};
     if !isolated(&[]) { return }
     let mut s = open_menu();
-    s.path = std::env::temp_dir().join(format!("larp-upscaler-menu-{}.ini", std::process::id()));
+    s.path = std::env::temp_dir().join(format!("fireball-upscaler-menu-{}.ini", std::process::id()));
     let contents = "[picture]\nupscaler = off\nupscaler_mode = performance\n";
     std::fs::write(&s.path, contents).unwrap();
     s.file = file::File::parse(contents);
@@ -470,7 +470,7 @@ fn anisotropic_filtering_shows_what_runs_and_saves_what_is_chosen() {
     let lowend = std::env::var("LARP_SOFT_RT").unwrap() == "1";
     let choice = std::env::var(CHOICE).unwrap();
     let mut s = open_menu();
-    s.path = std::env::temp_dir().join(format!("larp-aniso-menu-{}.ini", std::process::id()));
+    s.path = std::env::temp_dir().join(format!("fireball-aniso-menu-{}.ini", std::process::id()));
     let contents = format!("[picture]\nanisotropic_filtering = {choice}\n; keep\n");
     std::fs::write(&s.path, &contents).unwrap();
     s.file = file::File::parse(&contents);
@@ -499,7 +499,7 @@ fn anisotropic_filtering_shows_what_runs_and_saves_what_is_chosen() {
 fn rain_fix_changes_live_and_reset_restores_the_launcher_default() {
     if !isolated(&[]) { return }
     let mut s = open_menu();
-    s.path = std::env::temp_dir().join(format!("larp-rain-menu-{}.ini", std::process::id()));
+    s.path = std::env::temp_dir().join(format!("fireball-rain-menu-{}.ini", std::process::id()));
     let contents = "[picture]\nrain_fix = default\n; keep\n";
     std::fs::write(&s.path, contents).unwrap();
     s.file = file::File::parse(contents);
@@ -523,7 +523,7 @@ fn rain_fix_changes_live_and_reset_restores_the_launcher_default() {
 fn frame_pacing_switches_live_and_reset_turns_it_back_on() {
     if !isolated(&[]) { return }
     let mut s = open_menu();
-    s.path = std::env::temp_dir().join(format!("larp-pacing-menu-{}.ini", std::process::id()));
+    s.path = std::env::temp_dir().join(format!("fireball-pacing-menu-{}.ini", std::process::id()));
     let contents = "[picture]\nframe_pacing = off\n; keep\n";
     std::fs::write(&s.path, contents).unwrap();
     s.file = file::File::parse(contents);
@@ -544,7 +544,7 @@ fn frame_pacing_switches_live_and_reset_turns_it_back_on() {
 #[test]
 fn a_frame_pacing_variable_wins_over_the_file_and_locks_the_row() {
     if !isolated(&[("LARP_FRAME_PACING", "0")]) { return }
-    let path = std::env::temp_dir().join(format!("larp-pacing-env-{}.ini", std::process::id()));
+    let path = std::env::temp_dir().join(format!("fireball-pacing-env-{}.ini", std::process::id()));
     std::fs::write(&path, "[picture]\nframe_pacing = on\n").unwrap();
     crate::settings::load(path.clone());
     assert!(!larp_gpu::frame::frame_pacing());
@@ -566,7 +566,7 @@ fn neural_rendering_round_trips_launcher_and_f10_choices() {
     use larp_gpu::dlss::nr;
 
     let mut s = open_menu();
-    s.path = std::env::temp_dir().join(format!("larp-nr-menu-{}.ini", std::process::id()));
+    s.path = std::env::temp_dir().join(format!("fireball-nr-menu-{}.ini", std::process::id()));
     let launcher = "[picture]\nneural_rendering = off\nneural_rendering_scale = 75%\n; keep\n";
     std::fs::write(&s.path, launcher).unwrap();
     s.file = file::File::parse(launcher);
@@ -609,7 +609,7 @@ fn pad_settings_and_f7_still_work_without_mouse_and_keyboard() {
     if !isolated(&[("LARP_PROMPTS", "dualsense")]) { return }
     assert!(!mnk::enabled());
     let mut s = menu_with_options();
-    s.path = std::env::temp_dir().join(format!("larp-pad-menu-{}.ini", std::process::id()));
+    s.path = std::env::temp_dir().join(format!("fireball-pad-menu-{}.ini", std::process::id()));
     std::fs::write(&s.path, "[picture]\n; keep\n").unwrap();
     let key = "right_stick_curve";
     select(&mut s, Tab::Controls, Item::Option(key));
@@ -628,7 +628,7 @@ fn pad_settings_and_f7_still_work_without_mouse_and_keyboard() {
     let Row::Setting(row) = &v.rows[v.selected] else { panic!() };
     assert_eq!(row.control, Control::Fixed("PlayStation".into()));
     assert_eq!(row.tag, Some("Environment".into()));
-    assert!(!v.info.reset && v.info.about.contains("LARP_PROMPTS"));
+    assert!(!v.info.reset && v.info.about.contains("FIREBALL_PROMPTS"));
     for action in [Action::Step(-1), Action::Reset] {
         assert!(!act(&mut s, action, Instant::now()));
     }
@@ -684,7 +684,7 @@ fn dependent_rows_follow_the_preview_and_environment_pins_block_edits() {
     let Row::Setting(row) = &v.rows[v.selected] else { panic!() };
     assert_eq!(row.tag, Some("Environment".into()));
     assert_eq!(row.control, Control::Fixed("On".into()));
-    assert!(!v.info.reset && v.info.about.contains("LARP_HDR"));
+    assert!(!v.info.reset && v.info.about.contains("FIREBALL_HDR"));
     for key in [CONFIRM, LEFT, RESET] {
         press(&mut s, key);
         assert!(s.menu.pending.is_none());
@@ -696,7 +696,7 @@ fn dependent_rows_follow_the_preview_and_environment_pins_block_edits() {
 fn repeat_pause_selection_tab_close_and_reset_commit_the_last_step() {
     let mut s = menu_with_options();
     let key = "reflection_quality";
-    s.path = std::env::temp_dir().join(format!("larp-step-{}.ini", std::process::id()));
+    s.path = std::env::temp_dir().join(format!("fireball-step-{}.ini", std::process::id()));
     s.opts.iter_mut().find(|o| o.def.key == key).unwrap().title = Some(0.0);
     select(&mut s, Tab::Advanced, Item::Option(key));
     assert!(s.menu.shown.as_ref().unwrap().status.as_ref().unwrap().problem);
@@ -736,7 +736,7 @@ fn mouse_uses_the_displayed_rows_and_drags_outside_until_release_or_focus_loss()
     if !isolated(&[]) { return }
     use crate::settings::first_person_fov;
     let mut s = menu_with_options();
-    let path = std::env::temp_dir().join(format!("larp-menu-drag-{}.ini", std::process::id()));
+    let path = std::env::temp_dir().join(format!("fireball-menu-drag-{}.ini", std::process::id()));
     let text = "[picture]\nfirst_person = on\n; keep\nfirst_person_fov = 91\n";
     std::fs::write(&path, text).unwrap();
     s.path = path.clone();
@@ -795,7 +795,7 @@ fn mouse_uses_the_displayed_rows_and_drags_outside_until_release_or_focus_loss()
 fn settings_mouse_clicks_the_displayed_switch_and_scrolls_both_ways() {
     if !isolated(&[]) { return }
     let mut s = menu_with_options();
-    s.path = std::env::temp_dir().join(format!("larp-menu-click-{}.ini", std::process::id()));
+    s.path = std::env::temp_dir().join(format!("fireball-menu-click-{}.ini", std::process::id()));
     std::fs::write(&s.path, "").unwrap();
     let switch = Item::Option("first_person");
     select(&mut s, Tab::Display, switch);
@@ -834,7 +834,7 @@ fn a_setting_that_only_appeared_is_not_edited_when_the_change_before_it_is_not_s
     if !isolated(&[]) { return }
     use crate::settings::first_person_fov;
     let mut s = menu_with_options();
-    let parent = std::env::temp_dir().join(format!("larp-menu-unsaved-{}", std::process::id()));
+    let parent = std::env::temp_dir().join(format!("fireball-menu-unsaved-{}", std::process::id()));
     std::fs::write(&parent, "").unwrap();
     s.path = parent.join("settings.ini"); // A file as its parent: no save succeeds.
     let (switch, fov) = (Item::Option("first_person"), Item::Option("first_person_fov"));
@@ -917,7 +917,7 @@ fn panel_edits_preview_before_save_round_trip_and_reset() {
     if !isolated(&[]) { return }
     use overlay::PanelPosition::*;
     let mut s = menu_with_options();
-    s.path = std::env::temp_dir().join(format!("larp-overlays-{}.ini", std::process::id()));
+    s.path = std::env::temp_dir().join(format!("fireball-overlays-{}.ini", std::process::id()));
     let text = "[picture]\n; keep\npanel_position = default\nmenu_scale = default\noverlay_opacity = default\n";
     std::fs::write(&s.path, text).unwrap();
     let state = || (overlay::panel_position(), overlay::menu_scale(), overlay::overlay_opacity());
@@ -986,7 +986,7 @@ fn overlay_environment_overrides_are_fixed_and_leave_the_file_alone() {
 fn dragging_menu_size_keeps_the_row_captured_through_redraw_and_release() {
     if !isolated(&[]) { return }
     let mut s = menu_with_options();
-    s.path = std::env::temp_dir().join(format!("larp-resize-menu-{}.ini", std::process::id()));
+    s.path = std::env::temp_dir().join(format!("fireball-resize-menu-{}.ini", std::process::id()));
     let text = "[picture]\nmenu_scale = default\n";
     std::fs::write(&s.path, text).unwrap();
     let item = Item::Option("menu_scale");
@@ -1019,7 +1019,7 @@ fn f10_never_shows_unloaded_dlss_frame_generation_as_active() {
     use larp_gpu::dlssfg::{Blocked, Cap, Live};
     if !isolated(&[]) { return }
     let mut s = menu_with_options();
-    s.path = std::env::temp_dir().join(format!("larp-frame-gen-{}.ini", std::process::id()));
+    s.path = std::env::temp_dir().join(format!("fireball-frame-gen-{}.ini", std::process::id()));
     std::fs::write(&s.path, "[picture]\nframe_generation = default\nframe_generator = default\n").unwrap();
     let two = Cap { most: 2, known: true };
     s.menu.frame_gen = Live {
@@ -1249,7 +1249,7 @@ fn the_hdr_peak_follows_the_display_the_player_and_the_games_menu() {
 #[test]
 fn our_hdr_peak_is_never_taken_for_the_titles_own_after_a_restart() {
     if !isolated(&[("LARP_HDR", "0")]) { return }
-    let dir = std::env::temp_dir().join(format!("larp-hdr-peak-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("fireball-hdr-peak-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("settings.ini");
     let (table, mut m) = fake_manager();

@@ -79,7 +79,7 @@ fn tune_allocator() {
 /// The build's identity (`build.rs` `build_id`), kept in the executable as
 /// `VODKA-BUILD-ID:<id>;` for the release script to check and logged at start.
 #[used]
-static BUILD_ID: &str = concat!("VODKA-BUILD-ID:", env!("VODKA_BUILD_ID"), ";");
+static BUILD_ID: &str = concat!("VODKA-BUILD-ID:", env!("FIREBALL_BUILD_ID"), ";");
 
 #[derive(Parser)]
 #[command(
@@ -290,6 +290,8 @@ enum Console {
 }
 
 fn main() -> Result<()> {
+    // SAFETY: the first thing this program does; no other thread is running.
+    unsafe { larp_core::setting_names::adopt() };
     #[cfg(windows)]
     tune_allocator();
     larp_gpu::overlay::set_version(env!("CARGO_PKG_VERSION"));
@@ -324,7 +326,7 @@ fn main() -> Result<()> {
         build = std::hint::black_box(BUILD_ID).trim_start_matches("VODKA-BUILD-ID:").trim_end_matches(';'),
         "fireball build"
     );
-    larp_tracy::thread_name("larp-main");
+    larp_tracy::thread_name("fireball-main");
     larp_tracy::wait_for_profiler();
     let cli = Cli::try_parse().unwrap_or_else(|error| {
         larp_core::logging::flush();
@@ -486,7 +488,7 @@ pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
         return Ok(paths);
     }
     let game = larp_core::Config::load()?.game_dir;
-    anyhow::ensure!(game.is_some(), "no paths given and LARP_GAME_DIR is not set");
+    anyhow::ensure!(game.is_some(), "no paths given and FIREBALL_GAME_DIR is not set");
     Ok(game.into_iter().collect())
 }
 
@@ -498,17 +500,17 @@ mod tests {
     #[test]
     fn digest_flags_are_paired() {
         for args in [
-            vec!["vodka", "translate", "--profile", "amd"],
-            vec!["vodka", "translate", "--promoted-only"],
-            vec!["vodka", "translate", "--reverse"],
-            vec!["vodka", "translate", "--digests", "out"],
-            vec!["vodka", "translate", "--digests", "out", "--profile", "amd", "--list"],
-            vec!["vodka", "translate", "--digests", "out", "--profile", "amd", "--pipelines"],
-            vec!["vodka", "shader-key", "--require-equal"],
+            vec!["fireball", "translate", "--profile", "amd"],
+            vec!["fireball", "translate", "--promoted-only"],
+            vec!["fireball", "translate", "--reverse"],
+            vec!["fireball", "translate", "--digests", "out"],
+            vec!["fireball", "translate", "--digests", "out", "--profile", "amd", "--list"],
+            vec!["fireball", "translate", "--digests", "out", "--profile", "amd", "--pipelines"],
+            vec!["fireball", "shader-key", "--require-equal"],
         ] {
             assert!(Cli::try_parse_from(args).is_err());
         }
-        let args = ["vodka", "translate", "--digests", "out", "--profile", "amd"];
+        let args = ["fireball", "translate", "--digests", "out", "--profile", "amd"];
         assert!(matches!(Cli::try_parse_from(args).unwrap().command, Command::Translate {
             promoted_only: false, reverse: false, ..
         }));
@@ -520,7 +522,7 @@ mod tests {
 
     #[test]
     fn legacy_translate_dispatch_is_unchanged() {
-        let cli = Cli::try_parse_from(["vodka", "translate", "--list", "--pipelines"]).unwrap();
+        let cli = Cli::try_parse_from(["fireball", "translate", "--list", "--pipelines"]).unwrap();
         assert!(matches!(cli.command, Command::Translate {
             digests: None, profile: None, list: true, pipelines: true, ..
         }));
@@ -529,18 +531,18 @@ mod tests {
     #[test]
     fn nvprofile_answers_to_nv_profile_too() {
         for name in ["nvprofile", "nv-profile"] {
-            let cli = Cli::try_parse_from(["vodka", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let cli = Cli::try_parse_from(["fireball", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(matches!(cli.command, Command::Nvprofile), "{name}");
-            let help = Cli::try_parse_from(["vodka", name, "--help"]).err().expect("subcommand help");
+            let help = Cli::try_parse_from(["fireball", name, "--help"]).err().expect("subcommand help");
             assert_eq!(help.kind(), ErrorKind::DisplayHelp, "{name}");
             assert!(help.to_string().contains("Fireball"), "{help}");
         }
-        assert!(Cli::try_parse_from(["vodka", "nv_profile"]).is_err());
+        assert!(Cli::try_parse_from(["fireball", "nv_profile"]).is_err());
     }
 
     #[test]
     fn nvprofile_alias_is_visible_in_help() {
-        let help = Cli::try_parse_from(["vodka", "--help"]).err().expect("top-level help");
+        let help = Cli::try_parse_from(["fireball", "--help"]).err().expect("top-level help");
         assert_eq!(help.kind(), ErrorKind::DisplayHelp);
         let text = help.to_string();
         assert!(text.split_whitespace().any(|word| word == "nvprofile"), "{text}");

@@ -96,7 +96,7 @@ pub(crate) fn async_compute() -> bool {
                 _ => true,
             };
         if on {
-            tracing::info!("host queues: true async compute queue enabled (LARP_ASYNC_COMPUTE=1)");
+            tracing::info!("host queues: true async compute queue enabled (FIREBALL_ASYNC_COMPUTE=1)");
         }
         on
     })
@@ -134,7 +134,7 @@ fn one() -> bool {
     *ON.get_or_init(|| {
         let on = std::env::var_os("LARP_ONE_QUEUE").is_some_and(|v| v == "1");
         if on {
-            tracing::info!("host queues: one (LARP_ONE_QUEUE=1); the title's compute queues' submissions run on the graphics host queue");
+            tracing::info!("host queues: one (FIREBALL_ONE_QUEUE=1); the title's compute queues' submissions run on the graphics host queue");
         }
         on
     })

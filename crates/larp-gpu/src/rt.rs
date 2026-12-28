@@ -209,12 +209,12 @@ fn off() -> bool {
         let value = std::env::var("LARP_RT").unwrap_or_default();
         match value.trim().to_ascii_lowercase().as_str() {
             "off" => {
-                tracing::info!("host ray tracing: LARP_RT=off, rays trace against an empty TLAS");
+                tracing::info!("host ray tracing: FIREBALL_RT=off, rays trace against an empty TLAS");
                 true
             }
             "" | "hardware" => false,
             value => {
-                tracing::warn!(value, "host ray tracing: invalid LARP_RT, using hardware");
+                tracing::warn!(value, "host ray tracing: invalid FIREBALL_RT, using hardware");
                 false
             }
         }
@@ -325,7 +325,7 @@ fn make_ready() -> Option<Ready> {
     let Some(copies) = make_copies(&host.device, size) else {
         tracing::warn!(
             mb = size >> 20,
-            "host ray tracing: the positions' pool or passes could not be made (its size: LARP_RT_POSITIONS_MB)"
+            "host ray tracing: the positions' pool or passes could not be made (its size: FIREBALL_RT_POSITIONS_MB)"
         );
         return None;
     };
@@ -2696,14 +2696,14 @@ fn dropped_unbuilt(hash: &str, title: u64, why: &str) {
             hash,
             title = format_args!("{title:#x}"),
             why,
-            "host ray tracing: a dispatch over structures nothing has built is dropped (LARP_DROP_UNBUILT_RT=0 runs it)"
+            "host ray tracing: a dispatch over structures nothing has built is dropped (FIREBALL_DROP_UNBUILT_RT=0 runs it)"
         );
     }
     drop(said);
     crate::turnedoff::note(
         "Ray tracing passes over scenes not yet built (skipped that frame)",
         "Radeon hang tracing an unbuilt scene",
-        Some("LARP_DROP_UNBUILT_RT=0"),
+        Some("FIREBALL_DROP_UNBUILT_RT=0"),
     );
 }
 
@@ -4738,7 +4738,7 @@ fn proxy_on() -> bool {
     *ON.get_or_init(|| {
         let on = larp_shader::soft_rt() && !std::env::var("LARP_RT_PROXY").is_ok_and(|v| v.trim() == "0");
         if on {
-            tracing::info!("ray tracing proxies (phase 1): the title's structure descriptions are read and counted (LARP_RT_PROXY=0 turns it off)");
+            tracing::info!("ray tracing proxies (phase 1): the title's structure descriptions are read and counted (FIREBALL_RT_PROXY=0 turns it off)");
         }
         on
     })

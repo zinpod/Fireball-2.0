@@ -72,7 +72,7 @@ pub(crate) fn run_checks(config: &Config, root: &Path, console: &str, texture: &
         Err(_) => check_game_files(&config.paths.game_dir),
     });
     match super::Install::resolve(&super::Environment::capture(), &config.paths.shader_replace) {
-        Ok(i) if i.core.parent() == Some(root) && i.validate(&config.paths.larp_exe).is_ok() => {
+        Ok(i) if i.core.parent() == Some(root) && i.validate(&config.paths.core_exe).is_ok() => {
             let mut resolved = config.clone();
             if !config.paths.shader_replace.as_os_str().is_empty()
                 || i.shaders != root.join("shader-replace")
@@ -102,7 +102,7 @@ pub(crate) fn run_checks(config: &Config, root: &Path, console: &str, texture: &
 pub(crate) fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
     ensure!(id == "shaders", "Unsupported system fix: {id}");
     let i = super::Install::resolve(&super::Environment::capture(), &config.paths.shader_replace)?;
-    i.validate(&config.paths.larp_exe)?;
+    i.validate(&config.paths.core_exe)?;
     ensure!(i.core.parent() == Some(root), "Invalid runtime folder");
     let mut resolved = config.clone();
     resolved.paths.shader_replace = i.shaders;

@@ -148,7 +148,7 @@ def cargo_suite(label, args, required, env, exact=False):
 
 def tests(dist, results):
     env = dict(os.environ)
-    env.pop("VODKA_SHADER_REPLACE_DIR", None)
+    env.pop("FIREBALL_SHADER_REPLACE_DIR", None)
     for name, marker in [("check.ps1", r"test result: ok\. [1-9]\d* passed;"),
                          ("tests/build-release.ps1", r"Release packaging checks passed\."),
                          ("tests/get-runtimes.ps1", r"get-runtimes tests passed\.")]:
@@ -162,7 +162,7 @@ def tests(dist, results):
         ("shader_cache", ["-p", "larp-gpu", "--lib"], CACHE, True)]:
         suite_env = env
         if name == "v072_cache_compat":
-            suite_env = dict(env, VODKA_SHADER_REPLACE_DIR=str(dist / "Fireball-win64/shader-replace"))
+            suite_env = dict(env, FIREBALL_SHADER_REPLACE_DIR=str(dist / "Fireball-win64/shader-replace"))
         results.append(cargo_suite(name, target, wanted, suite_env, exact))
 
 def prologue(path, pkg, checks):

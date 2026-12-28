@@ -5,7 +5,7 @@ fn playtest_export_matches_full_and_play_without_writing() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let mut cfg = shader_config(root);
-    fs::write(&cfg.paths.larp_exe, b"fixture").unwrap();
+    fs::write(&cfg.paths.core_exe, b"fixture").unwrap();
     cfg.launch.prepare_mode = "fast".into();
     for kind in [Kind::Shaders, Kind::Play] {
         let dry = playtest_command(cfg.clone(), kind, 0x10de).unwrap();
@@ -30,8 +30,8 @@ fn playtest_migrates_legacy_launch_settings_like_gui_without_saving() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let mut cfg = shader_config(root);
-        fs::write(&cfg.paths.larp_exe, b"fixture").unwrap();
-        cfg.paths.larp_exe = root.join("larp.exe");
+        fs::write(&cfg.paths.core_exe, b"fixture").unwrap();
+        cfg.paths.core_exe = root.join("larp.exe");
         cfg.launch.rt = "off".into();
         cfg.launch.subrender_workers = workers;
         let path = root.join("launcher-config.json");
@@ -133,10 +133,10 @@ fn title_executable_is_never_the_runner_for_play_or_preparation() {
 
     let title = folder.join(GAME_EXE.to_ascii_uppercase());
     fs::write(&title, b"title").unwrap();
-    cfg.paths.larp_exe = title.clone();
+    cfg.paths.core_exe = title.clone();
     assert!(!config::migrate_core_exe(&mut cfg.paths, Some(&folder)));
-    assert_eq!(cfg.paths.larp_exe, title);
-    let message = "Check the VODKA core in Settings → Folders.";
+    assert_eq!(cfg.paths.core_exe, title);
+    let message = "Check the Fireball core in Settings → Folders.";
     assert_eq!(runtime_dir(&title).unwrap_err().to_string(), message);
     for kind in [Kind::Play, Kind::Shaders, Kind::Profile] {
         let err = prepare_command(&cfg, root, kind).unwrap_err();
@@ -157,7 +157,7 @@ fn play_and_prepare_check_the_same_shader_subdirectory_before_launch() {
     let cfg = Config {
         paths: config::Paths {
             game_dir: game,
-            larp_exe: root.join("fireball.exe"),
+            core_exe: root.join("fireball.exe"),
             data_dir: root.join("data"),
             cache_dir: cache.clone(),
             ..Default::default()
@@ -192,7 +192,7 @@ fn shader_config(root: &Path) -> Config {
     Config {
         paths: config::Paths {
             game_dir: game,
-            larp_exe: root.join("fireball.exe"),
+            core_exe: root.join("fireball.exe"),
             data_dir: root.join("custom profile"),
             cache_dir: root.join("cache"),
             ..Default::default()
@@ -342,7 +342,7 @@ fn play_falls_back_only_for_missing_saved_bindings() {
     let mut config = Config {
         paths: config::Paths {
             game_dir: game.clone(),
-            larp_exe: root.join("fireball.exe"),
+            core_exe: root.join("fireball.exe"),
             data_dir: root.join("data"),
             cache_dir: root.join("cache"),
             bindings: root.join("moved").join("bindings.ini"),
@@ -383,7 +383,7 @@ fn play_and_the_keybinds_tab_use_the_same_default_bindings_file() {
     let config = Config {
         paths: config::Paths {
             game_dir: game.clone(),
-            larp_exe: root.join("fireball.exe"),
+            core_exe: root.join("fireball.exe"),
             data_dir: root.join("data"),
             cache_dir: root.join("cache"),
             ..Default::default()
@@ -438,7 +438,7 @@ fn play_sets_dlss_int8_environment_only_when_enabled() {
     let mut config = Config {
         paths: config::Paths {
             game_dir: game,
-            larp_exe: root.join("fireball.exe"),
+            core_exe: root.join("fireball.exe"),
             data_dir: temp.path().join("data"),
             cache_dir: temp.path().join("cache"),
             ..Default::default()
@@ -595,7 +595,7 @@ fn every_key_prepare_command_sets_is_managed() {
     let mut config = Config {
         paths: config::Paths {
             game_dir: game,
-            larp_exe: root.join("fireball.exe"),
+            core_exe: root.join("fireball.exe"),
             data_dir: temp.path().join("data"),
             cache_dir: temp.path().join("cache"),
             ..Default::default()
@@ -660,7 +660,7 @@ fn optional_overrides_preserve_auto_and_route_playstation_independently_of_effec
     let mut config = Config {
         paths: config::Paths {
             game_dir: game,
-            larp_exe: root.join("fireball.exe"),
+            core_exe: root.join("fireball.exe"),
             data_dir: temp.path().join("data"),
             cache_dir: temp.path().join("cache"),
             ..Default::default()
@@ -750,7 +750,7 @@ fn unreadable_mfg_settings_are_left_alone() {
     let config = Config {
         paths: config::Paths {
             game_dir: game,
-            larp_exe: root.join("fireball.exe"),
+            core_exe: root.join("fireball.exe"),
             data_dir: temp.path().join("data"),
             cache_dir: temp.path().join("cache"),
             ..Default::default()

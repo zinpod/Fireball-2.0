@@ -1,6 +1,7 @@
 //! The Play card uses the same child-scoped evidence as the legacy exit notice.
 use super::{
-    Diagnostics, Kind, StartupError, fault_site, loader_failure_header, primary_exception, trapped_import,
+    Diagnostics, Kind, StartupError, core_line, fault_site, is_title_image, loader_failure_header,
+    primary_exception, trapped_import,
 };
 use serde::Serialize;
 
@@ -39,7 +40,7 @@ impl ImageError {
         if line.starts_with("error: malformed image:") {
             Some(Self::Malformed)
         } else if line.starts_with("error: loadlibraryexw(")
-            && line.contains("larp-image-")
+            && (line.contains("fireball-image-") || line.contains("larp-image-"))
             && line.contains(".dll) failed:")
         {
             Some(Self::Load)
@@ -73,7 +74,7 @@ use Confidence::{Likely, Unknown};
 const LOGS: &str = "Open Logs and check the last error before the game closed.";
 const VERIFY: &str =
     "Check the selected game folder and verify the files against your original copy.";
-const UPDATE: &str = "Check for a VODKA update and try again.";
+const UPDATE: &str = "Check for a Fireball update and try again.";
 const REPORT: &str = "If it happens again, copy diagnostics and include them in a bug report.";
 const PROFILE: &str = "Try one session with the Series S profile.";
 const FRAME_GEN: &str = "Try playing with Frame Generation and Built-in MFG-Unlocker off.";
@@ -90,10 +91,10 @@ const RULES: &[Rule] = &[
     Rule("llvm-memory", |e| e.header.starts_with("llvm error: out of memory"), Likely, "The compiler ran out of memory.", &["Close memory-intensive apps.", SYSTEM]),
     Rule("agility", |e| e.startup == Some(StartupError::Agility), Likely, "Direct3D reported an invalid SDK configuration.", &[if crate::platform::WRAPPED { "Check the runner and vkd3d-proton in System." } else { "Check the Agility SDK under Components in System." }]),
     Rule("d3d12", |e| matches!(e.startup, Some(StartupError::D3d12(_) | StartupError::EnhancedBarriers)), Likely, "Direct3D 12 could not start with the required features.", &[SYSTEM, LOGS]),
-    Rule("game-build", |e| e.startup == Some(StartupError::GameBuild), Likely, "VODKA could not recognize this game build.", &[VERIFY, UPDATE]),
-    Rule("malformed-image", |e| e.image == Some(ImageError::Malformed), Likely, "VODKA could not read the executable image.", &[SYSTEM, VERIFY]),
+    Rule("game-build", |e| e.startup == Some(StartupError::GameBuild), Likely, "Fireball could not recognize this game build.", &[VERIFY, UPDATE]),
+    Rule("malformed-image", |e| e.image == Some(ImageError::Malformed), Likely, "Fireball could not read the executable image.", &[SYSTEM, VERIFY]),
     Rule("load-image", |e| e.image == Some(ImageError::Load), Likely, "Windows could not load the cached game image.", &[LOGS, VERIFY, UPDATE]),
-    Rule("panic", |e| e.panic, Likely, "VODKA stopped on an internal error.", &[UPDATE]),
+    Rule("panic", |e| e.panic, Likely, "Fireball stopped on an internal error.", &[UPDATE]),
     Rule("archive", |e| e.archive, Likely, "The game repeatedly failed to read an archive.", &[VERIFY, "Check the storage drive for errors."]),
     Rule("watchdog", |e| e.watchdog, Likely, "The game may have timed out waiting for a frame or shader compilation.", &["Try Play again to reuse completed shaders.", "Close memory-intensive apps."]),
     Rule("amd-compiler", |e| e.code == ACCESS && e.module == Some("amdxc64.dll"), Likely, "The crash occurred in the AMD shader compiler.", &[UPDATE, PROFILE]),
@@ -136,7 +137,7 @@ pub(super) fn classify(
     let evidence = Evidence {
         code: fault,
         module,
-        header: lower_header.strip_prefix("larp: ").unwrap_or(&lower_header),
+        header: core_line(&lower_header).unwrap_or(&lower_header),
         import,
         startup,
         image: (hex == 1 && tail.is_empty() && diagnostics.panic.is_none())
@@ -144,12 +145,11 @@ pub(super) fn classify(
             .flatten(),
         panic: matches!(hex, 101 | 0xc000_0409)
             && ((diagnostics.panic.is_some() && tail.is_empty())
-                || tail.starts_with("larp: panic on thread ")),
+                || core_line(tail).is_some_and(|line| line.starts_with("panic on thread "))),
         archive: diagnostics.archive_hint(Kind::Play, code).is_some(),
         watchdog: matches!(fault, ACCESS | 0x8000_0003)
             && site.is_some_and(|(name, offset)| {
-                name.starts_with("larp-image-")
-                    && name.ends_with(".dll")
+                is_title_image(name)
                     && matches!(offset, 0x2215c35 | 0x23cf683)
             }),
     };
@@ -203,8 +203,21 @@ mod tests {
     }
 
     #[test]
+    fn lines_of_older_cores_are_read_the_same() {
+        for (code, line) in [
+            (ACCESS, "fireball: unhandled exception 0xc0000005 at AMDxc64.dll+0xd5aab3"),
+            (ACCESS, "fireball: unhandled exception 0xc0000005 at fireball-image-abc.dll+0x23cf683"),
+            (1, "Error: LoadLibraryExW(C:\\cache\\images\\fireball-image-123.dll) failed: (os error 998)"),
+        ] {
+            let older = line.replace("fireball", "larp");
+            let (new, old) = (card(code, &[line], Some(0x1002)), card(code, &[&older], Some(0x1002)));
+            assert_eq!((new.id, new.next_steps), (old.id, old.next_steps), "{line}");
+        }
+    }
+
+    #[test]
     fn require_matching_site_and_hardware_for_driver_advice() {
-        let amd = "larp: unhandled exception 0xc0000005 at AMDxc64.dll+0xd5aab3";
+        let amd = "fireball: unhandled exception 0xc0000005 at AMDxc64.dll+0xd5aab3";
         let result = card(ACCESS, &[amd], Some(0x1002));
         assert_eq!(result.id, "amd-compiler");
         assert_eq!(result.faulting_module.as_deref(), Some("amdxc64.dll"));
@@ -228,7 +241,7 @@ mod tests {
             );
         }
         assert_eq!(card(1, &[amd], None).faulting_module, None);
-        let other = "larp: unhandled exception 0xc0000005 at other.dll+0x18";
+        let other = "fireball: unhandled exception 0xc0000005 at other.dll+0x18";
         assert_eq!(
             card(ACCESS, &[amd, other, "#1 amdxc64.dll+0x1234"], None).id,
             "access"
@@ -237,7 +250,7 @@ mod tests {
         assert_eq!(
             card(
                 ACCESS,
-                &["larp: unhandled exception 0xc0000005 at larp-image-abc.dll+0x23cf683"],
+                &["fireball: unhandled exception 0xc0000005 at fireball-image-abc.dll+0x23cf683"],
                 None
             )
             .id,
@@ -268,7 +281,7 @@ mod tests {
     fn history_keeps_the_last_crash_and_its_unsigned_code() {
         let crash = card(
             ACCESS,
-            &["larp: unhandled exception 0xc0000005 at other.dll+0x1234"],
+            &["fireball: unhandled exception 0xc0000005 at other.dll+0x1234"],
             None,
         );
         let mut history = crate::diagnostics::History::default();
@@ -284,7 +297,7 @@ mod tests {
 
     const FAST_FAIL: u32 = 0xc000_0409;
     const DRIVER_AV: &str =
-        "larp: unhandled exception 0xc0000005 at nvwgf2umx.dll+0x460be7 (read 0x444: unmapped)";
+        "fireball: unhandled exception 0xc0000005 at nvwgf2umx.dll+0x460be7 (read 0x444: unmapped)";
 
     /// #2624: a first-chance and then an unhandled access violation in the
     /// driver, its registers and frames, the title's output, then crash
@@ -299,7 +312,7 @@ mod tests {
         lines.extend(frames.iter().enumerate().map(|(i, f)| format!("  #{i:<2} {f}")));
         lines.push("  title said: frame 1234".into());
         lines.push("crash reporter: writing a minidump".into());
-        lines.push("larp: crash reporter finished, unhandled exception reports: 1".into());
+        lines.push("fireball: crash reporter finished, unhandled exception reports: 1".into());
         lines.push("thread 'main' panicked at the crash reporter".into());
         lines
     }
@@ -322,7 +335,7 @@ mod tests {
         // The same child's crash file record: registers, frames, title output.
         let record = format!(
             "unix time 19, process 42\n{DRIVER_AV}\n  rax 0x0\n  #0  nvwgf2umx.dll+0x460be7\n  #1  nvwgf2umx.dll+0x7c8bc7\n  \
-             title said: frame 1234\nunix time 20, process 142\nlarp: host GPU failure: unrelated\n"
+             title said: frame 1234\nunix time 20, process 142\nfireball: host GPU failure: unrelated\n"
         );
         let tail = super::super::latest_crash_record(&record, 42, 17).unwrap();
         let from_file = classify(Some(FAST_FAIL as i32), &Diagnostics::default(), tail, None, None);
@@ -344,7 +357,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().join("7952987A");
         fs::create_dir(&data).unwrap();
-        let other = "larp: unhandled exception 0xc0000005 at other.dll+0x12";
+        let other = "fireball: unhandled exception 0xc0000005 at other.dll+0x12";
         let records = format!(
             "unix time 16, process 42\n{other}\nunix time 18, process 42\n{other}\n\
              unix time 19, process 42\n{DRIVER_AV}\n  #0  other.dll+0x21\n\
@@ -370,11 +383,11 @@ mod tests {
 
     #[test]
     fn fail_fast_after_a_watchdog_fault_keeps_the_watchdog_rule() {
-        let av = "larp: unhandled exception 0xc0000005 at larp-image-abc.dll+0x23cf683";
+        let av = "fireball: unhandled exception 0xc0000005 at fireball-image-abc.dll+0x23cf683";
         let crash = card(FAST_FAIL, &[av], None);
         assert_eq!((crash.id, crash.exit_code, crash.exception_code), ("watchdog", Some(FAST_FAIL), Some(ACCESS)));
         // A fault without a site still names the primary code.
-        let crash = card(FAST_FAIL, &["larp: unhandled exception 0xc0000005 at 0x7ff612340000"], None);
+        let crash = card(FAST_FAIL, &["fireball: unhandled exception 0xc0000005 at 0x7ff612340000"], None);
         assert_eq!((crash.id, crash.exception_code, crash.faulting_module), ("access", Some(ACCESS), None));
     }
 
@@ -382,8 +395,8 @@ mod tests {
     fn lone_fail_fast_and_handled_exceptions_name_nothing() {
         for lines in [
             &[][..],
-            &["larp: first-chance exception 0xc0000005 at nvwgf2umx.dll+0x460be7 (read 0x444: unmapped)"],
-            &["larp: first-chance exception 0x80000003 at larp-image-abc.dll+0x2219650", "  #0  nvwgf2umx.dll+0x1"],
+            &["fireball: first-chance exception 0xc0000005 at nvwgf2umx.dll+0x460be7 (read 0x444: unmapped)"],
+            &["fireball: first-chance exception 0x80000003 at fireball-image-abc.dll+0x2219650", "  #0  nvwgf2umx.dll+0x1"],
             &["  title said: unhandled exception 0xc0000005 at nvwgf2umx.dll+0x460be7"],
         ] {
             let crash = card(FAST_FAIL, lines, Some(0x10de));
@@ -394,7 +407,7 @@ mod tests {
             assert!(message.contains("This code alone"), "{message}");
         }
         // A fail-fast reported as the unhandled exception itself is one code.
-        let own = card(FAST_FAIL, &["larp: unhandled exception 0xc0000409 at other.dll+0x1234"], None);
+        let own = card(FAST_FAIL, &["fireball: unhandled exception 0xc0000409 at other.dll+0x1234"], None);
         assert_eq!((own.exception_code, own.faulting_module.as_deref()), (None, Some("other.dll")));
         // Another exit status never borrows an earlier fault.
         let crash = card(1, &[DRIVER_AV], None);
@@ -410,23 +423,23 @@ mod tests {
         // The same process ID from an earlier launch, and another process.
         assert_eq!(super::super::latest_crash_record(&earlier, 42, 17), None);
         // This child's own later record without a fault replaces nothing.
-        let later = format!("{earlier}unix time 19, process 42\nlarp: panic on thread \"main\": stopped\n");
+        let later = format!("{earlier}unix time 19, process 42\nfireball: panic on thread \"main\": stopped\n");
         let tail = super::super::latest_crash_record(&later, 42, 17).unwrap();
         let mut diagnostics = Diagnostics::default();
         diagnostics.panic = Some("panicked at stopped".into());
         let crash = classify(Some(FAST_FAIL as i32), &diagnostics, tail, None, None);
         assert_eq!((crash.id, crash.exception_code, crash.faulting_module), ("panic", None, None));
         // On stderr a later fault replaces an earlier one of the same child.
-        let crash = card(FAST_FAIL, &[DRIVER_AV, "larp: unhandled exception 0xc0000409 at fireball.exe+0x10"], None);
+        let crash = card(FAST_FAIL, &[DRIVER_AV, "fireball: unhandled exception 0xc0000409 at fireball.exe+0x10"], None);
         assert_eq!((crash.exception_code, crash.faulting_module.as_deref()), (None, Some("fireball.exe")));
     }
 
     #[test]
     fn specific_failures_require_terminal_evidence() {
-        let http = "larp: unimplemented import libHttpClient.GDK.dll!HCInitialize called";
+        let http = "fireball: unimplemented import libHttpClient.GDK.dll!HCInitialize called";
         let malformed = "Error: malformed image: Could not read file magic";
         let load =
-            r"Error: LoadLibraryExW(C:\cache\images\larp-image-123.dll) failed: (os error 998)";
+            r"Error: LoadLibraryExW(C:\cache\images\fireball-image-123.dll) failed: (os error 998)";
         assert_eq!(card(0xc0000409, &[http], None).id, "http-init");
         assert_eq!(card(0xc0000409, &[http], None).faulting_module, None);
         assert_eq!(

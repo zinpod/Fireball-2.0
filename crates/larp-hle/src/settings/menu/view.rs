@@ -210,6 +210,7 @@ fn setting(s: &State, item: Item) -> Setting {
 }
 
 fn fixed_info(title: &str, about: &str, var: &str) -> Info {
+    let var = larp_core::setting_names::shown(var);
     Info {
         title: title.into(),
         about: format!("{about} The environment variable {var} fixes this value."),

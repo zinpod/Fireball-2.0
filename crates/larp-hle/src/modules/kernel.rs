@@ -505,7 +505,7 @@ fn parse_game_language(raw: Option<&str>) -> Option<String> {
     {
         Some(tag.replace('_', "-"))
     } else {
-        tracing::warn!(value = tag, "LARP_GAME_LANGUAGE: invalid locale tag, ignoring");
+        tracing::warn!(value = tag, "FIREBALL_GAME_LANGUAGE: invalid locale tag, ignoring");
         None
     }
 }
@@ -516,7 +516,7 @@ pub(crate) fn game_language_override() -> Option<&'static str> {
     LANG.get_or_init(|| {
         let parsed = parse_game_language(std::env::var("LARP_GAME_LANGUAGE").ok().as_deref());
         if let Some(ref locale) = parsed {
-            tracing::info!(locale = %locale, "game language: overriding system locale (LARP_GAME_LANGUAGE)");
+            tracing::info!(locale = %locale, "game language: overriding system locale (FIREBALL_GAME_LANGUAGE)");
         }
         parsed
     })
