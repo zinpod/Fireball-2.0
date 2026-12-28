@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.8 - Frame generation stays on
+
+> **Before you update:** nobody has played this version yet. The game can still crash with frame generation on, and we're still looking for the cause. If it crashes, turn frame generation **Off** first. If 0.9.8 is worse for you, open **Other versions** in the launcher and go back to 0.9.7.
+
+**Frame generation**
+
+- **FSR frame generation no longer turns itself off when the game runs slowly.** In 0.9.6 and 0.9.7, about 8 seconds below 20 fps (or below 40 fps with video memory over its budget) turned it off until you restarted the game. Now it stays on however slow the game runs.
+- **If FSR can't get the video memory it needs, it pauses and tries again by itself.** **F10** shows **Paused** while it waits. It only stops until a restart after repeated errors.
+- Frame generation still costs some real FPS. On a slow card, try with and without it.
+
+**Known problems**
+
+- The game can still crash with frame generation on. After a run in which the graphics card stopped responding, the next one starts with frame generation off. **F10** tells you when that happens.
+- The black flicker with frame generation and the red flashes on walls should be better since 0.9.7, but nobody has confirmed either yet.
+- If something goes wrong, use **Save report** in the launcher and send us the file.
+
+**Your shader cache:** keep it. The first start may check it once.
+
 ## 0.9.7 - Smoother frame generation, new launcher look, Low-end mode changes
 
 > **Before you update:** nobody has played this version yet. We're still looking for the cause of the crashes with frame generation on. If the game crashes, turn frame generation **Off** first. If 0.9.7 is worse for you, open **Other versions** in the launcher and go back to 0.9.6.

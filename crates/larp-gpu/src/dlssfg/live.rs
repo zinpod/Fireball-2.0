@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use super::{DLSS_MOST_SETTLED, GAVE_UP, Generator, MOST_GENERATED, OFFERED, SAFE_START, TOO_SLOW, most_now};
+use super::{DLSS_MOST_SETTLED, GAVE_UP, Generator, MOST_GENERATED, OFFERED, PAUSED, SAFE_START, most_now};
 use crate::streamline::{self, Cause};
 
 /// The generators F10 offers. XeSS is not a [`Generator`]: its swap chain
@@ -86,8 +86,6 @@ pub enum Blocked {
     RequiresNvidia,
     /// Given up after errors.
     Stopped,
-    /// Given up because the game's own frames came too slowly.
-    TooSlow,
     /// The layer did not take over the game's upscaler at startup.
     NoUpscaler,
     GameBuild,
@@ -98,7 +96,7 @@ pub enum Blocked {
 impl Blocked {
     /// A restart loads it, with the launcher set up for it.
     pub fn restart(self) -> bool {
-        matches!(self, Blocked::Startup | Blocked::XessChosen | Blocked::NeedsUnlock | Blocked::Stopped | Blocked::TooSlow)
+        matches!(self, Blocked::Startup | Blocked::XessChosen | Blocked::NeedsUnlock | Blocked::Stopped)
     }
 }
 
@@ -142,6 +140,8 @@ pub struct Live {
     /// The last run lost the card, so this one generates nothing until the
     /// player chooses it again ([`super::chosen_in_menu`]).
     pub safe_start: bool,
+    /// FSR waits for video memory and goes on by itself.
+    pub paused: bool,
 }
 
 impl Default for Live {
@@ -153,6 +153,7 @@ impl Default for Live {
             running: None,
             upscaling: false,
             safe_start: false,
+            paused: false,
         }
     }
 }
@@ -238,8 +239,7 @@ pub(super) fn dlss_blocked() -> Blocked {
 
 fn offered(generator: Generator) -> Result<u32, Blocked> {
     if GAVE_UP[generator.index()].get().is_some() {
-        let slow = generator == Generator::Fsr && TOO_SLOW.load(Relaxed);
-        return Err(if slow { Blocked::TooSlow } else { Blocked::Stopped });
+        return Err(Blocked::Stopped);
     }
     match OFFERED[generator.index()].get() {
         Some(Ok(most)) => Ok(most_now(generator, *most)),
@@ -270,6 +270,7 @@ pub fn live() -> Live {
         upscaling: crate::dlss::on(),
         // XeSS is taken at startup and does not wait for this.
         safe_start: SAFE_START.why().is_some() && !crate::xefg::presents(),
+        paused: PAUSED.load(Relaxed),
         ..assess(offered(Generator::Dlss).map(|most| (most, known)), offered(Generator::Fsr), xess)
     }
 }

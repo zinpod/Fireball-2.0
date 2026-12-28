@@ -24,7 +24,7 @@ test('the core log says what frame generation really does', () => {
   assert.equal(s.readFrameGenLine('frame generation: off for this run (a safe start after the graphics card was lost)'), 'safe')
   assert.equal(s.readFrameGenLine('frame generation: chosen in the menu, the safe start is over'), 'asked')
   assert.equal(s.readFrameGenLine('FSR frame generation: on, 1 generated frame per rendered one'), 'on')
-  assert.equal(s.readFrameGenLine('FSR frame generation is off for the rest of the run: too slow'), 'stopped')
+  assert.equal(s.readFrameGenLine('FSR frame generation is off for the rest of the run: 8 generations failed in a row'), 'stopped')
   assert.equal(s.readFrameGenLine('frame pacing: on'), undefined)
 })
 

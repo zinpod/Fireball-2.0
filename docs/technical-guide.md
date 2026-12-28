@@ -112,7 +112,7 @@ reflex = on
 
 For FSR, use `frame_generator = fsr`. For XeSS, install Intel XeSS and use `frame_generator = xess`. You can keep DLSS as the upscaler with either. XeSS uses Intel's swap chain and skips the MFG-Unlocker.
 
-FSR frame generation turns itself off after about 8 seconds below 20 fps, or below 40 fps when you're over your video memory. Restart the game to get it back. After a run in which the graphics card stopped responding, the next one starts with frame generation off. F10 tells you when that happens.
+FSR frame generation stays on however slow the game runs. If it can't get the video memory it needs, it pauses and tries again by itself. It only stops until a restart after repeated errors. After a run in which the graphics card stopped responding, the next one starts with frame generation off. F10 tells you when that happens.
 
 When a run starts with FSR frame generation on, its pictures get a graphics queue of their own, so they reach the screen at even times. Restart the game after you turn it on. At low frame rates with VSync off, Fireball holds the pictures to the screen's fixed refresh, so a G-Sync or FreeSync screen doesn't drop below its slowest rate. If something looks wrong, set `FIREBALL_FG_PRESENT_QUEUE=0` or `FIREBALL_FG_FIXED_REFRESH=0` before you start the launcher.
 

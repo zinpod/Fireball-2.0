@@ -139,6 +139,17 @@ fn generator(live: &Live, c: Choice) -> Report {
 /// The session has the generator. Every one of them also needs the upscaler.
 fn loaded(live: &Live, c: Choice) -> Report {
     if live.upscaling {
+        if live.paused && c.rate >= 2 && in_session(live, c) == Some(Backend::Fsr) {
+            return Report {
+                tag: Some("Paused".into()),
+                notice: Some(
+                    "FSR frame generation is short of video memory. It tries again by itself every few seconds. \
+                     Lower texture settings help."
+                        .into(),
+                ),
+                ..Report::default()
+            };
+        }
         return limit(live, c);
     }
     Report::blocked(
@@ -198,7 +209,7 @@ fn limit(live: &Live, c: Choice) -> Report {
 /// this GPU would use.
 fn none(live: &Live) -> Report {
     let first = match (live.of(Backend::Fsr), live.of(Backend::Dlss)) {
-        (Err(Blocked::Stopped | Blocked::TooSlow), _) | (_, Err(Blocked::RequiresNvidia)) => Backend::Fsr,
+        (Err(Blocked::Stopped), _) | (_, Err(Blocked::RequiresNvidia)) => Backend::Fsr,
         _ => Backend::Dlss,
     };
     let mut report = live.of(first).err().map_or_else(Report::default, |why| blocked(live, first, why));
@@ -226,10 +237,6 @@ fn reason(backend: Backend, why: Blocked) -> String {
         }
         Blocked::RequiresNvidia => format!("{name} needs an NVIDIA RTX GPU."),
         Blocked::Stopped => format!("{name} stopped after repeated errors. Restart the game to try it again."),
-        Blocked::TooSlow => format!(
-            "{name} turned itself off because the game ran too slowly for it. Lower the graphics settings, then restart \
-             the game to try it again."
-        ),
         Blocked::NoUpscaler => "Turn on DLSS, FSR or XeSS upscaling, then restart the game.".into(),
         Blocked::GameBuild => "Frame generation does not support this game build.".into(),
         Blocked::Unsupported(advice) => advice.into(),
@@ -301,7 +308,6 @@ mod tests {
             (Blocked::XessChosen, "Restart required", "XeSS was chosen"),
             (Blocked::NeedsUnlock, "Restart required", "in the launcher"),
             (Blocked::Stopped, "Restart required", "errors"),
-            (Blocked::TooSlow, "Restart required", "too slowly"),
             (Blocked::NotInstalled, "Not installed", "Install it"),
             (Blocked::RequiresNvidia, "NVIDIA only", "NVIDIA RTX"),
             (Blocked::NoUpscaler, "Unavailable", "upscaling"),
@@ -359,13 +365,23 @@ mod tests {
     /// GTX 1660 on Auto: DLSS was never there, so its reason is not why nothing generates.
     #[test]
     fn auto_says_why_the_generator_it_used_stopped() {
-        for (why, part) in [(Blocked::TooSlow, "too slowly"), (Blocked::Stopped, "errors")] {
-            let live = session(Err(Blocked::NeedsUnlock), Err(why), Err(Blocked::Startup));
-            for report in [multiplier(&live, pick(2, None)), generator(&live, pick(2, None))] {
-                assert_eq!((report.tag.as_deref(), report.blocked), (Some("Restart required"), true));
-                let notice = report.notice.unwrap();
-                assert!(notice.starts_with("FSR") && notice.contains(part), "{notice}");
-            }
+        let live = session(Err(Blocked::NeedsUnlock), Err(Blocked::Stopped), Err(Blocked::Startup));
+        for report in [multiplier(&live, pick(2, None)), generator(&live, pick(2, None))] {
+            assert_eq!((report.tag.as_deref(), report.blocked), (Some("Restart required"), true));
+            let notice = report.notice.unwrap();
+            assert!(notice.starts_with("FSR") && notice.contains("errors"), "{notice}");
+        }
+    }
+
+    #[test]
+    fn a_pause_says_it_goes_on_by_itself() {
+        let live = Live { paused: true, ..session(Ok(FOUR), Ok(TWO), Err(Blocked::Startup)) };
+        for report in [multiplier(&live, pick(2, Some(Backend::Fsr))), generator(&live, pick(2, Some(Backend::Fsr)))] {
+            assert_eq!((report.tag.as_deref(), report.blocked, report.applies), (Some("Paused"), false, None));
+            assert!(report.notice.unwrap().contains("by itself"));
+        }
+        for other in [pick(1, Some(Backend::Fsr)), pick(2, Some(Backend::Dlss))] {
+            assert_eq!(multiplier(&live, other), Report::default());
         }
     }
 
