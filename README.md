@@ -69,9 +69,9 @@ Get-FileHash -Algorithm SHA256 .\Fireball-Setup.exe
 
 <h3 id="in-game"><img src="assets/readme/head-game.svg" alt="In the game" width="100%"></h3>
 
-![The F10 settings menu and the F9 performance card](assets/readme/menus.webp)
+<p align="center"><img src="assets/readme/menus.webp" alt="The F10 settings menu and the F9 performance card" width="760"></p>
 
-<sub>The numbers in this picture are made up. They're not a benchmark.</sub>
+<p align="center"><sub>The numbers in this picture are made up. They're not a benchmark.</sub></p>
 
 <kbd>F10</kbd> opens the settings. Most of them change right away, and each one says if it needs a restart.
 
@@ -115,7 +115,7 @@ If an update doesn't show up, restart the launcher or download it from the [rele
 
 ### Still broken?
 
-Close the game, click Save report in the launcher and keep the zip. Then tell us on [Discord](https://discord.gg/KvUDjP8DKW) or [open an issue](https://github.com/zinpod/Fireball-2.0/issues/new/choose). Say what happened, what you expected, how to make it happen again, and what's in your PC: processor, graphics card and its video memory, RAM, Windows version and driver version.
+Close the game, open Help in the launcher, click Save report and keep the zip. Then tell us on [Discord](https://discord.gg/KvUDjP8DKW) or [open an issue](https://github.com/zinpod/Fireball-2.0/issues/new/choose). Say what happened, what you expected, how to make it happen again, and what's in your PC: processor, graphics card and its video memory, RAM, Windows version and driver version.
 
 portwatch-verify-udokvdrbnr0e
 Do not attach game files or saves.
