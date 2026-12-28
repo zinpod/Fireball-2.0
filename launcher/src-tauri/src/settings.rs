@@ -55,6 +55,7 @@ fn entry(line: &str) -> Option<(&str, &str)> {
 }
 
 fn parse_value(def: &title::Setting, value: &str) -> Option<&'static str> {
+    let value = def.current(value);
     if def.is_default_value(value) {
         return Some(DEFAULT);
     }
@@ -164,6 +165,14 @@ fn comment_only(line: &str) -> Option<String> {
 
 fn rewrite(text: &str, changes: &Values) -> Result<String> {
     let defs: HashMap<_, _> = launcher_settings().map(|def| (def.key, def)).collect();
+    // A profile can still name a choice that is gone.
+    let changes: &Values = &changes
+        .iter()
+        .map(|(key, value)| {
+            let value = defs.get(key.as_str()).map_or(value.as_str(), |def| def.current(value));
+            (key.clone(), value.to_owned())
+        })
+        .collect();
     for (key, value) in changes {
         let def = defs
             .get(key.as_str())
@@ -532,6 +541,21 @@ mod tests {
         let text = "taa = 1\ntaa = default\n";
         let cleaned = rewrite(text, &Values::new()).unwrap();
         assert!(parse(&cleaned).is_empty());
+    }
+
+    #[test]
+    fn a_saved_fireball_generator_becomes_fsr_in_settings_and_profiles() {
+        let saved = "[picture]\r\nframe_generation = 2x\r\nframe_generator = fireball ; mine\r\n";
+        assert_eq!(parse(saved)["frame_generator"], "fsr");
+        // The number the old choice had.
+        assert_eq!(parse("frame_generator = 4")["frame_generator"], "fsr");
+        // Another setting's change leaves the line, which still reads as FSR.
+        let other = rewrite(saved, &Values::from([("vignette".into(), "off".into())])).unwrap();
+        assert_eq!(parse(&other)["frame_generator"], "fsr");
+        // A stored or imported profile is not refused for it.
+        let profile = Values::from([("frame_generator".into(), "fireball".into())]);
+        let applied = apply_profile("", &profile).unwrap();
+        assert!(applied.contains("frame_generator = fsr") && !applied.contains("fireball"), "{applied}");
     }
 
     #[test]

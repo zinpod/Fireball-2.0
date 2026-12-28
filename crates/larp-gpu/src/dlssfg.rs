@@ -88,7 +88,7 @@ use windows::Win32::Graphics::Direct3D12::{
     ID3D12GraphicsCommandList, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, IDXGISwapChain3};
+use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_PRESENT, DXGI_PRESENT_ALLOW_TEARING, IDXGISwapChain3};
 use windows::core::Interface;
 
 use crate::host::{Host, HostList, transition};
@@ -130,8 +130,7 @@ pub enum Generator {
     /// NVIDIA's, through Streamline ([`crate::streamline`]), which also
     /// shows the frames.
     Dlss,
-    /// AMD's, through its FidelityFX runtime, or our own in its place ([`own`]); both are driven
-    /// and shown alike ([`crate::fsrfg`]).
+    /// AMD's, through its FidelityFX runtime ([`crate::fsrfg`]); the layer shows the frames.
     Fsr,
 }
 
@@ -145,55 +144,16 @@ impl Generator {
     pub fn name(self) -> &'static str {
         match self {
             Generator::Dlss => "DLSS",
-            Generator::Fsr if own() => crate::fsrfg::OWN,
             Generator::Fsr => "FSR",
         }
     }
-}
-
-/// Why AMD's runtime does not generate in this run, if it does not. Unset: not asked yet.
-static FFX_FOUND: OnceLock<Result<(), Refusal>> = OnceLock::new();
-
-/// Auto takes AMD's generator where it runs and our own where it does not. Ours was compared
-/// with it in one test scene only, not in play.
-const AUTO_OWN: bool = false;
-
-/// Why AMD's generator (0) or our own (1) was given up for the run alone, once it was: the other
-/// goes on. What stops both is in [`GAVE_UP`].
-static DOWN: [OnceLock<Refusal>; 2] = [OnceLock::new(), OnceLock::new()];
-
-/// Whether our own generator stands in [`Generator::Fsr`]'s place, given what was `asked`
-/// ([`ASKED_GENERATOR`]), whether AMD's runtime and ours generate (`amd`, `ours`) and the newest
-/// `version` of AMD's. Auto never goes without one. With `auto_own` it takes ours over AMD's but
-/// for the learned one, which only its newest cards run.
-fn own_for(asked: u32, amd: bool, ours: bool, version: Option<&str>, auto_own: bool) -> bool {
-    match asked {
-        4 => true,
-        0 if !ours => !amd,
-        0 => !amd || (auto_own && !version.is_some_and(|v| v.starts_with('4'))),
-        _ => false,
-    }
-}
-
-fn own_when(asked: u32) -> bool {
-    crate::fsrfg::own_forced().unwrap_or_else(|| {
-        let newest = FSR_VERSIONS.get().and_then(|v| v.first()).map(String::as_str);
-        let [amd_down, own_down] = &DOWN;
-        let amd = amd_down.get().is_none() && matches!(FFX_FOUND.get(), Some(Ok(())));
-        own_for(asked, amd, own_down.get().is_none(), newest, AUTO_OWN)
-    })
-}
-
-/// Our own generator generates, or would, in place of AMD's.
-fn own() -> bool {
-    own_when(ASKED_GENERATOR.load(Relaxed))
 }
 
 /// The count last given to [`ask`].
 static ASKED: AtomicU32 = AtomicU32::new(0);
 
 /// The generator last given to [`ask_generator`]: 1 DLSS, 2 FSR, 3 XeSS,
-/// 4 our own, 0 the default.
+/// 0 the default.
 static ASKED_GENERATOR: AtomicU32 = AtomicU32::new(0);
 
 /// [`prepare`]'s findings by generator: the most frames it generates to one
@@ -207,7 +167,7 @@ static FSR_RUNS: Mutex<Option<String>> = Mutex::new(None);
 
 /// Why a generator was given up for the run, once it was.
 static GAVE_UP: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
-/// FSR's side (ours too) was given up for the title's slow frames ([`Overload`]), not for errors.
+/// FSR was given up for the title's slow frames ([`Overload`]), not for errors.
 static TOO_SLOW: AtomicBool = AtomicBool::new(false);
 
 /// Frame generation does without [`prepare`] only where the layer does not
@@ -217,40 +177,15 @@ const NO_UPSCALER: &str =
 
 const NO_CAMERA_HOOK: &str = "no hook for this build (the title's viewport records): no camera";
 
-/// `generator` can generate in this run: for FSR's place, whichever of the two is meant.
+/// `generator` can generate in this run.
 fn can(generator: Generator) -> bool {
     GAVE_UP[generator.index()].get().is_none()
         && matches!(OFFERED[generator.index()].get(), Some(Ok(_)))
-        && (generator != Generator::Fsr || side_refusal(own()).is_none())
-}
-
-/// Why AMD's generator, or our `own`, does not generate in this run, if it does not.
-fn side_refusal(own: bool) -> Option<Refusal> {
-    if let Some(refusal) = DOWN[usize::from(own)].get() {
-        return Some(refusal.clone());
-    }
-    if own { None } else { FFX_FOUND.get().and_then(|found| found.clone().err()) }
-}
-
-/// AMD's generator, or our `own`, is given up for the run; the other goes on where it is asked for,
-/// or under Auto. `blocked` is why, for the menu.
-fn side_down(own: bool, blocked: Blocked, why: std::fmt::Arguments) {
-    let name = if own { crate::fsrfg::OWN } else { "FSR" };
-    let refusal = Refusal { blocked, why: format!("given up for the rest of the run: {why}") };
-    if DOWN[usize::from(own)].set(refusal).is_ok() {
-        RESERVED_EACH.store(0, Relaxed);
-        tracing::error!("{name} frame generation is off for the rest of the run: {why}");
-    }
 }
 
 /// The most frames `generator` can generate to one of the title's, or why
 /// it cannot in this run.
 fn offered_by(generator: Generator) -> Result<u32, String> {
-    if generator == Generator::Fsr
-        && let Some(refusal) = side_refusal(own())
-    {
-        return Err(refusal.why);
-    }
     if let Some(why) = GAVE_UP[generator.index()].get() {
         return Err(format!("given up for the rest of the run: {why}"));
     }
@@ -338,13 +273,13 @@ pub fn ask(count: u32) -> u32 {
     wanted().1
 }
 
-/// Asks for a generator (1 DLSS, 2 FSR, 3 XeSS, 4 our own; `None`: the default, DLSS
+/// Asks for a generator (1 DLSS, 2 FSR, 3 XeSS; `None`: the default, DLSS
 /// where it can generate, else FSR), from any thread at any time; taken at the
 /// title's next present (XeSS is picked up at startup by [`crate::xefg`]).
 pub fn ask_generator(which: Option<u32>) {
     ASKED_GENERATOR.store(
         match which {
-            Some(n @ (1..=4)) => n,
+            Some(n @ (1..=3)) => n,
             _ => 0,
         },
         Relaxed,
@@ -421,8 +356,7 @@ pub fn status() -> String {
         return dlss_status(asked, most, active.then(|| SL_PRESENTS.load(Relaxed)));
     }
     let mut said = if active {
-        let by = if own() { String::new() } else { format!(", by {}", fsr_version()) };
-        format!("{} generates {count} to each frame ({}x){by}.", generator.name(), count + 1)
+        format!("{} generates {count} to each frame ({}x), by {}.", generator.name(), count + 1, fsr_version())
     } else {
         format!("{}: taken at the title's next present.", generator.name())
     };
@@ -494,7 +428,7 @@ pub(crate) fn idle_note() -> Option<&'static str> {
         // Asked for at the start, and missing or failed there.
         "FG unavailable"
     } else if offered().is_err() {
-        refused_note(ASKED_GENERATOR.load(Relaxed), Generator::BOTH.map(stopped))
+        refused_note(ASKED_GENERATOR.load(Relaxed), GAVE_UP.each_ref().map(|gave_up| gave_up.get().is_some()))
     } else if !crate::dlss::on() {
         "FG needs upscaling"
     } else {
@@ -502,20 +436,12 @@ pub(crate) fn idle_note() -> Option<&'static str> {
     })
 }
 
-/// `generator` ran and was given up: for FSR's place, whichever of the two is meant.
-fn stopped(generator: Generator) -> bool {
-    match side_refusal(own()).filter(|_| generator == Generator::Fsr) {
-        Some(refusal) => matches!(refusal.blocked, Blocked::Stopped | Blocked::TooSlow),
-        None => GAVE_UP[generator.index()].get().is_some(),
-    }
-}
-
 /// [`idle_note`] where nothing can generate, given what was `asked` and which generators were
 /// given up. Under Auto one that stopped says more than one that never was there.
 fn refused_note(asked: u32, [dlss, fsr]: [bool; 2]) -> &'static str {
     let stopped = match asked {
         1 => dlss,
-        2 | 4 => fsr,
+        2 => fsr,
         _ => dlss || fsr,
     };
     if stopped { "FG stopped" } else { "FG unavailable" }
@@ -622,20 +548,17 @@ struct Overload {
 }
 
 impl Overload {
-    /// Slow, and slow over the memory budget, with AMD's generator.
+    /// Slow, and slow over the memory budget.
     const SLOW: [f64; 2] = [0.050, 0.025];
-    /// With our own, which takes a quarter of the memory and half the card's time: 15 and 20 frames
-    /// a second.
-    const SLOW_OWN: [f64; 2] = [0.066, 0.050];
     const SUSTAINED: Duration = Duration::from_secs(8);
 
     /// One frame of the title, `step` after the one before; true once the
     /// average has stayed slow for [`Self::SUSTAINED`]. A hitch now and then
     /// moves the average little; any stretch of good frames starts it over.
-    fn note(&mut self, now: Instant, step: Duration, over_budget: bool, own: bool) -> bool {
+    fn note(&mut self, now: Instant, step: Duration, over_budget: bool) -> bool {
         let step = step.as_secs_f64();
         self.average = if self.average == 0.0 { step } else { self.average * 0.9 + step * 0.1 };
-        if !self.slow(over_budget, own) {
+        if !self.slow(over_budget) {
             self.since = None;
             return false;
         }
@@ -643,18 +566,8 @@ impl Overload {
         now.saturating_duration_since(since) >= Self::SUSTAINED
     }
 
-    fn slow(&self, over_budget: bool, own: bool) -> bool {
-        self.average >= if own { Self::SLOW_OWN } else { Self::SLOW }[usize::from(over_budget)]
-    }
-
-    /// AMD's generator is too slow here, and our own is not: ours can go on, with its own eight
-    /// seconds.
-    fn hand_over(&mut self, over_budget: bool, own: bool) -> bool {
-        let ours = !own && !self.slow(over_budget, true);
-        if ours {
-            self.since = None;
-        }
-        ours
+    fn slow(&self, over_budget: bool) -> bool {
+        self.average >= Self::SLOW[usize::from(over_budget)]
     }
 }
 
@@ -764,7 +677,7 @@ pub fn prepare() -> Vec<String> {
         let found = OFFERED[generator.index()]
             .get_or_init(|| match generator {
                 Generator::Dlss => available_dlss(),
-                Generator::Fsr => available_fsr(),
+                Generator::Fsr => available_fsr().map(|()| FSR_MOST),
             })
             .clone();
         let name = generator.name();
@@ -774,7 +687,7 @@ pub fn prepare() -> Vec<String> {
                 most + 1,
                 match generator {
                     Generator::Dlss => String::new(),
-                    Generator::Fsr => format!("; our own, and AMD's versions {}", FSR_VERSIONS.get().map_or("none".to_owned(), |v| v.join(", "))),
+                    Generator::Fsr => format!("; versions {}", FSR_VERSIONS.get().map_or("none".to_owned(), |v| v.join(", "))),
                 }
             ),
             Err(refusal) => format!("frame generation by {name} not there: {}", refusal.why),
@@ -812,20 +725,12 @@ fn available_dlss() -> Result<u32, Refusal> {
     Ok(crate::streamline::dlssg_state().map_or(1, |(_, _, most)| most.clamp(1, MOST_GENERATED)))
 }
 
-/// The most frames FSR's place generates to one of the title's, or why nothing does: AMD's
-/// generator ([`available_amd`], noted in [`AMD`]) or ours, which needs only the camera.
-fn available_fsr() -> Result<u32, Refusal> {
+/// Why FSR does not generate, if it does not: it needs the camera, AMD's runtime and a version of
+/// its frame generation for the card.
+fn available_fsr() -> Result<(), Refusal> {
     if CAMERA_SOURCE.get().is_none() {
         return Err(Refusal { blocked: Blocked::GameBuild, why: NO_CAMERA_HOOK.to_owned() });
     }
-    if let Err(refusal) = FFX_FOUND.get_or_init(available_amd) {
-        tracing::info!("frame generation by AMD's runtime not there: {}", refusal.why);
-    }
-    Ok(FSR_MOST)
-}
-
-/// AMD's runtime, and a version of its frame generation for the card.
-fn available_amd() -> Result<(), Refusal> {
     crate::ffx::prepare().map_err(|why| Refusal {
         blocked: Blocked::NotInstalled,
         why: format!("AMD's FidelityFX runtime is not there: {why}"),
@@ -962,6 +867,8 @@ fn carry_reset<T>(
 static GENERATED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static GENERATED_PRESENTED: AtomicU64 = AtomicU64::new(0);
 static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+/// Pictures shown again ([`Repeat`]): in none of the other counts.
+static REPEATED: AtomicU64 = AtomicU64::new(0);
 static STATUS: AtomicU64 = AtomicU64::new(0);
 static ERRORS: AtomicU64 = AtomicU64::new(0);
 static CANCELED: AtomicU64 = AtomicU64::new(0);
@@ -1573,18 +1480,16 @@ struct Made {
     render: [u32; 2],
     /// FSR's creation flags ([`crate::fsrfg::flags`]).
     flags: u32,
-    /// By our own generator ([`own`]).
-    own: bool,
 }
 
-/// FSR's context, AMD's runtime's or our own, and what it was made for.
+/// FSR's context and what it was made for.
 struct Feature {
     context: crate::fsrfg::Context,
     made_for: Made,
 }
 
 /// One of our pictures to show.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Shown {
     Generated(usize),
     Kept,
@@ -1712,6 +1617,82 @@ fn cadence_due(previous: Option<Instant>, entered: Instant, step: Duration) -> I
     paced.clamp(entered + floor, ideal + step / 2)
 }
 
+/// The longest a picture stays up before it is shown again ([`repeat_step`]).
+const REPEAT_AFTER: Duration = Duration::from_millis(13);
+/// The longest it stays up where the next picture may come at any moment: just short of a refresh at
+/// 48 Hz. A picture that comes right behind a repeat finds the screen still drawing that one.
+const REPEAT_LATE: Duration = Duration::from_millis(18);
+/// The least time from a repeat to the next picture, a refresh at 200 Hz: one that comes sooner
+/// waits this out, or it would tear the repeat it finds on its way to the screen.
+const REPEAT_CLEAR: Duration = Duration::from_millis(5);
+/// How soon a repeat the card was not ready for is tried again.
+const REPEAT_RETRY: Duration = Duration::from_millis(2);
+/// How long the last picture goes on being shown again: a title that shows nothing for longer has
+/// stopped, and [`Cadence::arrive`] starts anew after it.
+const REPEAT_FOR: Duration = Duration::from_millis(100);
+
+/// How far apart a picture that is up for `span` is shown again, so that a screen with a variable
+/// refresh rate keeps an even pace: `None` where the next one comes soon enough. Such a screen
+/// refreshes by itself once a picture outlasts its slowest rate (20.8 ms at 48 Hz), and then again
+/// at its fastest for the next one. Pictures 20 ms apart, as 2x of 24 frames a second has them, fall
+/// on either side of that, and the brightness of the screen flickers with it.
+fn repeat_step(span: Duration) -> Option<Duration> {
+    let parts = span.as_nanos().div_ceil(REPEAT_AFTER.as_nanos()) as u32;
+    (parts > 1).then(|| span / parts)
+}
+
+/// `LARP_FG_REPEAT=0`: pictures are shown once each.
+fn repeats() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    crate::perf_flags::env_bool(&ON, "LARP_FG_REPEAT", "show frame generation's pictures again before a screen's slowest refresh")
+        && follows_presents(crate::host::present_params())
+}
+
+/// Whether a screen of variable refresh follows presents made like this. The others are held to the
+/// fixed refresh: a repeat has nothing to even out there, and with VSync it waits for a refresh of
+/// its own, with [`PRESENTING`] held.
+fn follows_presents((sync_interval, flags): (u32, DXGI_PRESENT)) -> bool {
+    sync_interval == 0 && flags.contains(DXGI_PRESENT_ALLOW_TEARING)
+}
+
+/// The picture that is up, to be shown again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Repeat {
+    shown: Shown,
+    at: Instant,
+    step: Duration,
+    /// When the next picture is expected.
+    due: Instant,
+    /// Not at this time or later: the pacer has the next picture then, or the title stopped.
+    until: Instant,
+}
+
+impl Repeat {
+    /// For `shown`, up since `entered`, with the next one expected `span` later. The title's own is
+    /// shown again for as long as the frame after it does not come.
+    fn new(shown: Shown, entered: Instant, span: Duration) -> Option<Repeat> {
+        let step = repeat_step(span)?;
+        let due = entered + span;
+        let until = if shown == Shown::Kept { entered + REPEAT_FOR } else { due };
+        Repeat { shown, at: entered, step, due, until }.next(entered)
+    }
+
+    /// The next time, after one at `now`.
+    fn next(self, now: Instant) -> Option<Repeat> {
+        let last = self.at.max(now);
+        let mut at = last + self.step;
+        if at + self.step / 2 > self.due {
+            at = last + REPEAT_LATE;
+        }
+        (at < self.until).then_some(Repeat { at, ..self })
+    }
+
+    /// Whether one now still leaves the picture that waits for `waiting` its time.
+    fn clear_of(now: Instant, waiting: Option<Instant>) -> bool {
+        waiting.is_none_or(|due| now + REPEAT_CLEAR <= due)
+    }
+}
+
 fn focused_window(swap_chain: &IDXGISwapChain3) -> bool {
     // SAFETY: query the live chain and compare window handles without taking focus.
     unsafe {
@@ -1746,6 +1727,10 @@ struct Presenting {
     retiring: Vec<(u64, Box<dyn std::any::Any + Send>)>,
     /// FSR 2x queues exactly one real picture per successful generated call.
     waiting: Option<Instant>,
+    /// The picture that is up, where it is to be shown again meanwhile.
+    again: Option<Repeat>,
+    /// When a picture was last shown again.
+    repeated: Option<Instant>,
     cadence: Cadence,
     /// The last frame's camera, if the frame before this one was generated to.
     earlier: Option<View>,
@@ -1785,6 +1770,8 @@ impl Presenting {
             stretched: None,
             retiring: Vec::new(),
             waiting: None,
+            again: None,
+            repeated: None,
             cadence: Cadence::default(),
             earlier: None,
             anew: true,
@@ -1826,6 +1813,7 @@ impl Presenting {
 
     fn resize_ready(&mut self, done: Finished) {
         retire_completed(&mut self.retiring, done);
+        self.again = None;
         if self.waiting.take().is_some() {
             wake_pacer();
             CANCELED.fetch_add(1, Relaxed);
@@ -1916,6 +1904,57 @@ impl Presenting {
     /// Shows one of our pictures: put into the swap chain's buffer on a
     /// list of ours, with the planes over it, then presented.
     fn show(&mut self, host: &Host, shown: Shown, mark_reflex: bool) -> Show {
+        self.again = None;
+        if let Some(repeated) = self.repeated.take() {
+            wait_for_picture(repeated + REPEAT_CLEAR);
+        }
+        let show = self.put(host, shown, mark_reflex, |cadence| shown == Shown::Kept || cadence.permit(Instant::now(), false));
+        if let Show::Called { hr, .. } = show {
+            crate::host::presented(windows::core::HRESULT(hr));
+            ATTEMPTS.fetch_add(1, Relaxed);
+            if hr == 0 && matches!(shown, Shown::Generated(_)) {
+                GENERATED_PRESENTED.fetch_add(1, Relaxed);
+            }
+            match hr {
+                0 => &PRESENTED,
+                n if n > 0 => &STATUS,
+                _ => &ERRORS,
+            }.fetch_add(1, Relaxed);
+        }
+        show
+    }
+
+    /// Shows the picture that is up again, and says when next. Not while the card has yet to reach
+    /// the last one: it is not up then, and more behind it would only fill the queue.
+    fn show_again(&mut self, host: &Host) {
+        let Some(repeat) = self.again.take() else { return };
+        // The pacer may have come late, or tried again up to here.
+        if !Repeat::clear_of(Instant::now(), self.waiting) {
+            return;
+        }
+        if self.reap() < self.sent {
+            let at = Instant::now() + REPEAT_RETRY;
+            self.again = (at < repeat.until).then_some(Repeat { at, ..repeat });
+            return;
+        }
+        match self.put(host, repeat.shown, false, |_| true) {
+            Show::Called { entered, hr: 0, .. } => {
+                REPEATED.fetch_add(1, Relaxed);
+                self.repeated = Some(entered);
+                self.again = repeat.next(entered);
+            }
+            // Hidden or failed: the next picture finds out.
+            Show::Called { hr, .. } => {
+                static SAID: AtomicBool = AtomicBool::new(false);
+                if !SAID.swap(true, Relaxed) {
+                    tracing::warn!(hr = format_args!("{hr:#x}"), shown = ?repeat.shown, "frame generation: a picture could not be shown again (said once)");
+                }
+            }
+            Show::NotSubmitted => tracing::debug!(shown = ?repeat.shown, "frame generation: a repeat was not submitted"),
+        }
+    }
+
+    fn put(&mut self, host: &Host, shown: Shown, mark_reflex: bool, submit: impl FnOnce(&Cadence) -> bool) -> Show {
         let Some(pictures) = self.pictures.clone() else { return Show::NotSubmitted };
         let source = match shown {
             Shown::Kept => &pictures.kept,
@@ -1964,7 +2003,7 @@ impl Presenting {
                 }
                 to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
             }
-        }, |cadence| shown == Shown::Kept || cadence.permit(Instant::now(), false));
+        }, submit);
         if !ran {
             return Show::NotSubmitted;
         }
@@ -1976,20 +2015,12 @@ impl Presenting {
         let reflex_frame = reflex_present_frame(mark_reflex, crate::reflex::presenting_frame());
         crate::reflex::present_call_begin(reflex_frame);
         let entered = Instant::now();
+        #[cfg(test)]
+        held(&tests::ENTERED).push(entered);
         // SAFETY: the submitted list fills the current buffer of this swap chain.
         let hr = unsafe { self.swap_chain.Present(sync_interval, flags) };
         let returned = Instant::now();
         crate::reflex::present_call_end(reflex_frame);
-        crate::host::presented(hr);
-        ATTEMPTS.fetch_add(1, Relaxed);
-        if hr.0 == 0 && matches!(shown, Shown::Generated(_)) {
-            GENERATED_PRESENTED.fetch_add(1, Relaxed);
-        }
-        match hr.0 {
-            0 => &PRESENTED,
-            n if n > 0 => &STATUS,
-            _ => &ERRORS,
-        }.fetch_add(1, Relaxed);
         tracing::trace!(?entered, ?returned, kept = shown == Shown::Kept, hr = hr.0, "FSR Present");
         Show::Called { entered, returned, hr: hr.0 }
     }
@@ -2029,6 +2060,12 @@ impl Presenting {
                 self.kept_failures = if hr < 0 { self.kept_failures.saturating_add(1) } else { 0 };
                 if self.kept_failures >= FAILURES_TO_GIVE_UP {
                     give_up(Generator::Fsr, format_args!("repeated real Present failures ({hr})"));
+                }
+                if hr == 0 && repeats() {
+                    self.again = self.cadence.interval.and_then(|interval| Repeat::new(Shown::Kept, entered, interval / 2));
+                    if self.again.is_some() {
+                        wake_pacer();
+                    }
                 }
                 if hr != 0 {
                     self.cut();
@@ -2159,8 +2196,7 @@ fn make_feature(made: Made) -> Option<Feature> {
         }
     };
     memory("right before the frame generation feature is made");
-    let make = if made.own { crate::fsrfg::Context::own } else { crate::fsrfg::Context::make };
-    let context = make([picture.0, picture.1], DXGI_FORMAT(picture.2), render, made.flags);
+    let context = crate::fsrfg::Context::make([picture.0, picture.1], DXGI_FORMAT(picture.2), render, made.flags);
     memory("right after the frame generation feature is made");
     let context = match context {
         Ok(context) => context,
@@ -2190,6 +2226,17 @@ fn make_feature(made: Made) -> Option<Feature> {
 /// A plane the title lays over its picture (a title texture's host copy)
 /// and the format it is read in.
 pub(crate) type Over<'a> = (&'a crate::resource::HostTexture, DXGI_FORMAT);
+
+/// What a list of ours reads of the title's, for [`Presenting::retire`]. The title may let go of a
+/// texture right after its present, and so may NR of its output. `crate::host::retire` then waits
+/// for the title's submissions alone: a list of ours is none of them ([`Host::run_own`]), and is
+/// behind them on the queue.
+fn title_textures(
+    shown: &Arc<crate::resource::HostTexture>,
+    planes: &[Arc<crate::resource::HostTexture>],
+) -> Vec<Arc<crate::resource::HostTexture>> {
+    std::iter::once(shown).chain(planes).cloned().collect()
+}
 
 /// `generator` goes off at the title's next present ([`switch`]) and stays
 /// off: what failed would fail again.
@@ -2306,6 +2353,7 @@ fn switch(
         if let Some(p) = presenting.as_mut() {
             // Show the last frame's own picture before the caller presents this one.
             p.catch_up(host);
+            p.again = None;
         }
         RESERVED_EACH.store(0, Relaxed);
         GENERATED_EACH.store(0, Relaxed);
@@ -2359,11 +2407,13 @@ fn selected((generator, count): (Generator, u32)) -> Option<Generator> {
 /// after the frames generated before it. False: the caller presents it as
 /// it always did (`plain`: it has to, the frame is read back at once), and
 /// nothing of ours waits to be shown. `hudless`: the picture before its interface (`crate::hudless`).
+/// `planes`: the textures `over` is of, held until our lists that read them have run.
 pub(crate) fn present(
     host: &Host,
     swap_chain: &IDXGISwapChain3,
-    shown: &crate::resource::HostTexture,
+    shown: &Arc<crate::resource::HostTexture>,
     over: &[Over],
+    planes: &[Arc<crate::resource::HostTexture>],
     size: [u32; 2],
     window: [u32; 2],
     format: DXGI_FORMAT,
@@ -2417,7 +2467,10 @@ pub(crate) fn present(
         crate::framewarp::note(crate::framewarp::WarpState::BlockedByFg);
     }
     let Some(p) = presenting.as_mut() else { return false };
+    // This frame's picture is next, whoever presents it.
+    p.again = None;
     let caught_up = p.catch_up(host);
+    p.again = None;
     if !caught_up {
         p.reap();
     }
@@ -2433,26 +2486,16 @@ pub(crate) fn present(
     let step = p.cadence.arrive(arrival, focused_window(swap_chain));
     if let Some(step) = step {
         let over_budget = crate::cardmem::figures().is_some_and(|f| f.over_budget());
-        let ours = own();
         let mut overload = held(&OVERLOAD);
-        if overload.note(arrival, step, over_budget, ours) {
+        if overload.note(arrival, step, over_budget) {
             let why = format!(
                 "the title's own frames came {:.0} ms apart for 8 s{} (frame generation needs far faster \
                  ones and was adding to a card that could not keep up)",
                 overload.average * 1000.0,
                 if over_budget { " with the card over its memory budget" } else { "" }
             );
-            if overload.hand_over(over_budget, ours) {
-                side_down(false, Blocked::TooSlow, format_args!("{why}"));
-                // Ours is made next: a card short of memory does not hold both. Chosen by name
-                // AMD's stays, as this frame would start to make it again.
-                if own() && let Some(old) = p.feature.take() {
-                    p.retire(Box::new(old));
-                }
-            } else {
-                TOO_SLOW.store(true, Relaxed);
-                give_up(generator, format_args!("{why}"));
-            }
+            TOO_SLOW.store(true, Relaxed);
+            give_up(generator, format_args!("{why}"));
         }
     }
     let inputs = take_submitted();
@@ -2512,7 +2555,6 @@ pub(crate) fn present(
         picture,
         render: inputs.render,
         flags: crate::fsrfg::flags(inputs.depth_inverted, inputs.vectors_jittered, inputs.vectors_at_output, format),
-        own: own(),
     };
     if p.refused == Some(wanted) {
         RESERVED_EACH.store(0, Relaxed);
@@ -2535,13 +2577,7 @@ pub(crate) fn present(
                 }
                 feature = Some(new);
             }
-            Progress::Ready(None) => {
-                p.refused = Some(wanted);
-                // Auto goes on with the other one.
-                if ASKED_GENERATOR.load(Relaxed) == 0 {
-                    side_down(wanted.own, Blocked::Stopped, format_args!("it could not be made"));
-                }
-            }
+            Progress::Ready(None) => p.refused = Some(wanted),
         }
     }
     // Why the generation failed, if it did.
@@ -2630,22 +2666,16 @@ pub(crate) fn present(
             }
             list.ResourceBarrier(&[transition(&pictures.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, PICTURE_REST)]);
         }
-    }, |_| wanted.own || !crate::ffx::FAULT.load(Relaxed));
-    if !wanted.own && crate::ffx::FAULT.load(Relaxed) {
-        side_down(false, Blocked::Stopped, format_args!("a FidelityFX call faulted inside AMD's runtime"));
+    }, |_| !crate::ffx::FAULT.load(Relaxed));
+    if crate::ffx::FAULT.load(Relaxed) {
+        give_up(generator, format_args!("a FidelityFX call faulted inside AMD's runtime"));
     }
     // What the list names, until it has run.
     p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.clone())));
-    // NR can release its output on the very next present. Its own fence
-    // covers evaluation, while this list has a later, independent fence.
-    if shown.rest().is_some() {
-        p.retire(Box::new(shown.texture.clone()));
-    }
+    p.retire(Box::new(title_textures(shown, planes)));
     if !ran {
         // Nothing of ours ran: the caller's copy shows the frame.
-        if DOWN[0].get().is_none() || wanted.own {
-            give_up(generator, format_args!("a list of ours did not run"));
-        }
+        give_up(generator, format_args!("a list of ours did not run"));
         return aside(p, failed);
     }
     if feature.is_none() || failure.is_some() {
@@ -2662,7 +2692,7 @@ pub(crate) fn present(
             p.failures += 1;
             if p.failures >= FAILURES_TO_GIVE_UP {
                 p.failures = 0;
-                side_down(wanted.own, Blocked::Stopped, format_args!("{FAILURES_TO_GIVE_UP} generations failed in a row, the last: {why}"));
+                give_up(generator, format_args!("{FAILURES_TO_GIVE_UP} generations failed in a row, the last: {why}"));
             }
         }
         // The title's picture is in ours: shown from there, once.
@@ -2699,15 +2729,19 @@ pub(crate) fn present(
             _ => p.real_only(host, "generated picture rejected or unavailable"),
         };
     };
-    if let Show::Called { returned, .. } = first {
+    if let Show::Called { entered, returned, .. } = first {
         tracing::trace!(?due, ?returned, already_due = returned >= due, "FSR kept deadline");
+        if repeats() {
+            p.again = Repeat::new(Shown::Generated(0), entered, due.saturating_duration_since(entered));
+        }
     }
     p.cadence.kept_due = Some(due);
     p.waiting = Some(due);
     // Before the pacer can take the kept picture and find its present failed.
-    OBSERVED.shown(if wanted.own { Backend::Fireball } else { Backend::Fsr }, each + 1);
+    OBSERVED.shown(Backend::Fsr, each + 1);
     drop(presenting);
-    WAITING.notify_one();
+    // The pacer may be in a timed wait for a repeat of the picture before.
+    wake_pacer();
     true
 }
 
@@ -2873,7 +2907,7 @@ fn use_warped_picture(path: Option<crate::framewarp::WarpPath>, warped: bool, re
 fn streamline_frame(
     host: &Host,
     swap_chain: &IDXGISwapChain3,
-    shown: &crate::resource::HostTexture,
+    shown: &Arc<crate::resource::HostTexture>,
     before_interface: Option<ID3D12Resource>,
     _over: &[Over],
     size: [u32; 2],
@@ -3124,11 +3158,8 @@ fn streamline_frame(
     work.bind_private(&p.fence, p.sent, ran);
     let has_hudless = hudless.is_some();
     p.retire(Box::new((hudless, inputs.copies.clone(), before_interface)));
-    // NR can release its output on the very next present. Its own fence
-    // covers evaluation, while this list has a later, independent fence.
-    if shown.rest().is_some() {
-        p.retire(Box::new(shown.texture.clone()));
-    }
+    // The scene alone: the planes over it are not read here.
+    p.retire(Box::new(title_textures(shown, &[])));
     if work.output.is_some() || field_recorded {
         p.retire(Box::new((work, field.as_ref().filter(|_| field_recorded).cloned())));
     }
@@ -3439,7 +3470,11 @@ fn pacer(host: &'static Host) {
     let spin = fg_spin_margin();
     let mut presenting = held(&PRESENTING);
     loop {
-        let Some(at) = presenting.as_ref().and_then(|p| p.waiting) else {
+        let next = presenting.as_ref().and_then(|p| {
+            let again = p.again.map(|again| again.at);
+            p.waiting.into_iter().chain(again).min()
+        });
+        let Some(at) = next else {
             presenting = WAITING.wait(presenting).unwrap_or_else(|e| e.into_inner());
             continue;
         };
@@ -3466,6 +3501,10 @@ fn pacer(host: &'static Host) {
         }
         if let Some(p) = presenting.as_mut() {
             let _zone = larp_tracy::zone!("frame generation: show a waiting picture");
+            if p.waiting != Some(at) {
+                p.show_again(host);
+                continue;
+            }
             p.reap();
             p.waiting = None;
             tracing::trace!(due = ?at, late_us = (now - at).as_micros() as u64, "FSR worker kept picture");
@@ -3474,7 +3513,7 @@ fn pacer(host: &'static Host) {
     }
 }
 
-/// What became of the title's frames under AMD's or our own generator since
+/// What became of the title's frames under FSR since
 /// the last line.
 #[cfg(any(test, not(feature = "diagnostics")))]
 struct Outcome {
@@ -3739,7 +3778,7 @@ mod tests {
         let mut now = t;
         let mut tripped_at = None;
         while now < t + Duration::from_secs(12) {
-            if o.note(now, ms(68), false, false) && tripped_at.is_none() {
+            if o.note(now, ms(68), false) && tripped_at.is_none() {
                 tripped_at = Some(now);
             }
             now += ms(68);
@@ -3749,27 +3788,8 @@ mod tests {
         // 30 a second under budget never trips; over budget it does.
         for (step, over, trips) in [(33, false, false), (33, true, true), (16, true, false), (45, false, false)] {
             let mut o = Overload::default();
-            let any = (0..400).any(|i| o.note(t + ms(step) * i, ms(step), over, false));
+            let any = (0..400).any(|i| o.note(t + ms(step) * i, ms(step), over));
             assert_eq!(any, trips, "{step} ms, over budget {over}");
-        }
-        // Our own generator: goes on where a GTX 1660 stands, 22 a second, not at the RX 7600's rate above.
-        for (step, over, trips) in [(45, true, false), (55, false, false), (55, true, true), (68, false, true)] {
-            let mut o = Overload::default();
-            assert_eq!((0..400).any(|i| o.note(t + ms(step) * i, ms(step), over, true)), trips, "{step} ms, over budget {over}");
-        }
-        // Too slow for AMD's: ours goes on where it still can, and has its own eight seconds.
-        for (step, over, ours) in [(55, false, true), (47, true, true), (68, false, false), (55, true, false)] {
-            let mut o = Overload::default();
-            let at = (0..400).find(|&i| o.note(t + ms(step) * i, ms(step), over, false)).expect("too slow for AMD's");
-            assert_eq!(o.hand_over(over, false), ours, "{step} ms, over budget {over}");
-            assert!(!o.hand_over(over, true), "nothing comes after ours");
-            if ours {
-                assert!((at + 1..at + 400).all(|i| !o.note(t + ms(step) * i, ms(step), over, true)));
-                // Slower still: ours goes too, but not before its time.
-                let start = t + ms(step) * (at + 400);
-                let end = (0..400).find(|&i| o.note(start + ms(90) * i, ms(90), over, true)).expect("too slow for ours");
-                assert!(ms(90) * end >= Overload::SUSTAINED);
-            }
         }
         // A hitch now and then (one slow frame in four) does not trip.
         let mut o = Overload::default();
@@ -3778,7 +3798,7 @@ mod tests {
         for i in 0..600 {
             let step = if i % 4 == 0 { ms(80) } else { ms(20) };
             now += step;
-            any |= o.note(now, step, false, false);
+            any |= o.note(now, step, false);
         }
         assert!(!any);
         // Slow stretches broken by a full second of good frames start over.
@@ -3786,8 +3806,8 @@ mod tests {
         let mut now = t;
         let mut any = false;
         for _ in 0..3 {
-            for _ in 0..90 { now += ms(60); any |= o.note(now, ms(60), false, false); } // 5.4 s slow
-            for _ in 0..70 { now += ms(16); any |= o.note(now, ms(16), false, false); } // 1.1 s good
+            for _ in 0..90 { now += ms(60); any |= o.note(now, ms(60), false); } // 5.4 s slow
+            for _ in 0..70 { now += ms(16); any |= o.note(now, ms(16), false); } // 1.1 s good
         }
         assert!(!any);
     }
@@ -3811,24 +3831,23 @@ mod tests {
         let mut o = Outcome {
             title: 200, shown: 140, dropped: 30, late: 2, no_inputs: 4, no_camera: 5, aside: 6, unpaced: 8, failed: 7, anew: 3,
         };
-        let line = o.line("Fireball").unwrap();
+        let line = o.line("FSR").unwrap();
         assert!(line.starts_with(
-            "frame generation (Fireball) since the last line: 140 generated pictures shown to 200 frames of the game (70%)"
+            "frame generation (FSR) since the last line: 140 generated pictures shown to 200 frames of the game (70%)"
         ));
         assert!(line.contains("not shown: 30 for their spacing, 4 without the upscaler's inputs, 5 without a camera, 6 for"));
         assert!(line.contains(" 8 after a gap or in the background, 7 failed; 2 frames"), "{line}");
         o.title = 0;
-        assert_eq!(o.line("Fireball"), None);
+        assert_eq!(o.line("FSR"), None);
     }
 
     #[test]
     fn f9_says_stopped_where_auto_had_only_the_generator_that_stopped() {
         use super::refused_note;
-        // A GTX 1660: DLSS was never there, FSR's place was given up.
+        // A GTX 1660: DLSS was never there, FSR was given up.
         for (asked, stopped, note) in [
             (0, [false, true], "FG stopped"),
             (2, [false, true], "FG stopped"),
-            (4, [false, true], "FG stopped"),
             (1, [false, true], "FG unavailable"),
             (0, [true, false], "FG stopped"),
             (0, [false, false], "FG unavailable"),
@@ -4350,6 +4369,218 @@ mod tests {
         in_flight.pop();
         assert_eq!(copy_slot(&pool, |&key| key == last), Some(CopySlot::Reuse(last)));
         assert_eq!(copy_slot(&pool, |&key| key == 0), Some(CopySlot::Replace(last)));
+    }
+
+    #[test]
+    fn pictures_are_shown_again_before_a_screen_refreshes_by_itself() {
+        use super::{REPEAT_AFTER, REPEAT_FOR, Repeat, Shown, repeat_step};
+        use std::time::{Duration, Instant};
+        let ms = Duration::from_millis;
+        // Fast enough as it is.
+        assert_eq!(repeat_step(ms(8)), None);
+        assert_eq!(repeat_step(REPEAT_AFTER), None);
+        assert_eq!(repeat_step(ms(0)), None);
+        // 24 frames a second, 2x; and the slowest the generator goes on at.
+        assert_eq!(repeat_step(ms(20)), Some(ms(10)));
+        assert_eq!(repeat_step(ms(50)), Some(ms(50) / 4));
+        let up = Instant::now();
+        let times = |shown, span| {
+            let mut times = Vec::new();
+            let mut next = Repeat::new(shown, up, span);
+            while let Some(repeat) = next {
+                assert_eq!(repeat.shown, shown);
+                times.push(repeat.at - up);
+                next = repeat.next(repeat.at);
+            }
+            times
+        };
+        // A generated picture until the title's own is due, and not together with it.
+        assert_eq!(times(Shown::Generated(0), ms(20)), [ms(10)]);
+        assert_eq!(times(Shown::Generated(0), ms(30)), [ms(10), ms(20)]);
+        assert_eq!(times(Shown::Generated(0), ms(8)), []);
+        // The title's own for as long as the next frame is late, and no longer than a stopped title.
+        let own = times(Shown::Kept, ms(20));
+        assert_eq!(own[..3], [ms(10), ms(28), ms(46)]);
+        assert!(*own.last().unwrap() < REPEAT_FOR);
+        // One that came late moves the ones after it: they do not catch up in a burst.
+        let late = Repeat::new(Shown::Kept, up, ms(20)).unwrap().next(up + ms(25)).unwrap();
+        assert_eq!(late.at, up + ms(43));
+        // Fast enough not to need it at a span of up to 13 ms; past that, never as long as a refresh
+        // at 48 Hz, whatever the title's pace.
+        for span in 1..=50 {
+            let mut last = ms(0);
+            let times = times(Shown::Kept, ms(span));
+            assert_eq!(times.is_empty(), ms(span) <= REPEAT_AFTER, "{span}");
+            for time in times {
+                assert!(time - last < Duration::from_micros(20_800), "{span}: {last:?} to {time:?}");
+                last = time;
+            }
+        }
+    }
+
+    #[test]
+    fn repeats_leave_room_for_the_picture_that_is_due() {
+        use super::{REPEAT_CLEAR, Repeat};
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        assert!(Repeat::clear_of(now, None));
+        assert!(Repeat::clear_of(now, Some(now + REPEAT_CLEAR)));
+        assert!(!Repeat::clear_of(now, Some(now + REPEAT_CLEAR - Duration::from_micros(1))));
+        assert!(!Repeat::clear_of(now, Some(now)));
+        assert!(!Repeat::clear_of(now + Duration::from_millis(1), Some(now)));
+    }
+
+    #[test]
+    fn only_presents_a_variable_refresh_follows_are_repeated() {
+        use super::follows_presents;
+        use windows::Win32::Graphics::Dxgi::{DXGI_PRESENT, DXGI_PRESENT_ALLOW_TEARING};
+        assert!(follows_presents((0, DXGI_PRESENT_ALLOW_TEARING)));
+        assert!(!follows_presents((0, DXGI_PRESENT(0))));
+        assert!(!follows_presents((1, DXGI_PRESENT(0))));
+    }
+
+    /// When each picture went to its swap chain.
+    pub(super) static ENTERED: std::sync::Mutex<Vec<std::time::Instant>> = std::sync::Mutex::new(Vec::new());
+
+    fn small_texture(size: [u32; 2], format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT) -> super::ID3D12Resource {
+        use windows::Win32::Graphics::{Direct3D12::*, Dxgi::Common::DXGI_SAMPLE_DESC};
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: u64::from(size[0]),
+            Height: size[1],
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            ..Default::default()
+        };
+        super::texture(&desc, D3D12_RESOURCE_STATE_COMMON).unwrap()
+    }
+
+    /// A swap chain with no window: nothing of it reaches a screen.
+    fn unseen_chain(host: &crate::host::Host, size: [u32; 2]) -> super::IDXGISwapChain3 {
+        use windows::Win32::Graphics::Dxgi::{Common::*, *};
+        use windows::core::Interface;
+        let desc = DXGI_SWAP_CHAIN_DESC1 {
+            Width: size[0],
+            Height: size[1],
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            // As the game's has.
+            BufferCount: 2,
+            SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+            Flags: DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0 as u32,
+            ..Default::default()
+        };
+        // SAFETY: plain creations on a live queue.
+        unsafe {
+            let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).unwrap();
+            factory.CreateSwapChainForComposition(&host.queues[crate::queues::GRAPHICS], &desc, None).unwrap().cast().unwrap()
+        }
+    }
+
+    /// `LARP_FG_REPEAT=0` shows each picture once, as 0.9.5 did, and fails.
+    #[test]
+    #[ignore = "requires a D3D12 device (opens no window)"]
+    fn no_picture_stays_up_past_a_screens_slowest_refresh() {
+        use super::*;
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        const SIZE: [u32; 2] = [1920, 1080];
+        const RENDER: [u32; 2] = [1280, 720];
+        let host = crate::host::host().unwrap();
+        let _ = OFFERED[Generator::Fsr.index()].set(Ok(1));
+        ASKED_GENERATOR.store(2, Relaxed);
+        ASKED.store(1, Relaxed);
+        crate::host::set_tearing(true);
+        let chain = unseen_chain(host, SIZE);
+        let format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        let shown = Arc::new(crate::resource::HostTexture::own(small_texture(SIZE, format), 0));
+        let [depth, vectors] = [DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32G32_FLOAT].map(|f| small_texture(RENDER, f));
+        let made_for = [describe(&depth).0, describe(&vectors).0];
+        let copies = Arc::new(InputCopies { depth, vectors, made_for });
+        let mut next = Instant::now();
+        // The first second makes the generator.
+        for frame in 0..120u32 {
+            if frame == 30 {
+                held(&ENTERED).clear();
+            }
+            // 24 frames a second, unevenly, as in play.
+            next += Duration::from_millis([41, 38, 45, 40, 36, 47][frame as usize % 6]);
+            wait_for_picture(next);
+            *held(&SUBMITTED) = Some(Some(Inputs {
+                copies: copies.clone(),
+                render: RENDER,
+                vectors_size: RENDER,
+                vectors_scale: RENDER.map(|v| v as f32),
+                jitter: [0.0; 2],
+                reset: false,
+                planes: [0.1, 10000.0],
+                fov: 0.87,
+                depth_inverted: true,
+                vectors_jittered: false,
+                vectors_at_output: false,
+                camera: Some(Camera {
+                    matrix: std::array::from_fn(|i| std::array::from_fn(|j| f32::from(u8::from(i == j)))),
+                    near: 0.1,
+                    far: 10000.0,
+                    fov_degrees: 0.87f32.to_degrees(),
+                    aspect: 16.0 / 9.0,
+                }),
+                consumed: Default::default(),
+                serial: 0,
+                nr_epoch: 0,
+            }));
+            let ours = present(host, &chain, &shown, &[], &[], SIZE, SIZE, format, false, None);
+            assert!(ours || frame < 30, "frame {frame} was not shown by frame generation");
+        }
+        let entered = std::mem::take(&mut *held(&ENTERED));
+        ASKED.store(0, Relaxed);
+        crate::host::set_tearing(false);
+        assert_eq!([&STATUS, &ERRORS].map(|n| n.load(Relaxed)), [0, 0]);
+        let mut gaps: Vec<f64> = entered.windows(2).map(|w| (w[1] - w[0]).as_secs_f64() * 1000.0).collect();
+        println!("over 20.8 ms: {:?}; under 5 ms: {}", gaps.iter().filter(|gap| **gap > 20.8).collect::<Vec<_>>(), gaps.iter().filter(|gap| **gap < 5.0).count());
+        gaps.sort_by(f64::total_cmp);
+        let at = |part: f64| gaps[((gaps.len() - 1) as f64 * part) as usize];
+        println!("{} pictures, ms apart: least {:.1}, 5% {:.1}, median {:.1}, 95% {:.1}, most {:.1}; {} shown again", gaps.len(), at(0.0), at(0.05), at(0.5), at(0.95), at(1.0), REPEATED.load(Relaxed));
+        assert!(at(0.02) > 4.9, "a picture right behind another tears it");
+        // A frame of the title's or the machine's that comes late may leave one.
+        assert!(at(0.98) < 20.8, "a screen of 48 Hz refreshes by itself after 20.8 ms");
+    }
+
+    #[test]
+    #[ignore = "requires a D3D12 device (opens no window)"]
+    fn a_title_texture_outlives_the_list_that_reads_it() {
+        use super::Presenting;
+        use std::time::{Duration, Instant};
+        use windows::Win32::Graphics::Direct3D12::{D3D12_FENCE_FLAG_NONE, ID3D12Fence};
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+        let host = crate::host::host().unwrap();
+        let made = || Arc::new(crate::resource::HostTexture::own(small_texture([64; 2], DXGI_FORMAT_R8G8B8A8_UNORM), 0));
+        let chain = unseen_chain(host, [64; 2]);
+        // SAFETY: a plain creation.
+        let gate: ID3D12Fence = unsafe { host.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.unwrap();
+        let mut p = Presenting::new(super::Generator::Fsr, host, &chain, ([64; 2], DXGI_FORMAT_R8G8B8A8_UNORM)).unwrap();
+        let (shown, plane) = (made(), made());
+        // SAFETY: the queue waits for our own gate, opened below.
+        unsafe { host.queues[crate::queues::GRAPHICS].Wait(&gate, 1) }.unwrap();
+        assert!(p.run(host, |_| {}));
+        p.retire(Box::new(super::title_textures(&shown, std::slice::from_ref(&plane))));
+        let watch = [Arc::downgrade(&shown), Arc::downgrade(&plane)];
+        // The title lets go of both, with nothing of its own on the card.
+        crate::host::retire(shown);
+        crate::host::retire(plane);
+        p.reap();
+        assert!(watch.iter().all(|w| w.strong_count() == 1), "let go of while the list has yet to run");
+        // SAFETY: as above.
+        unsafe { gate.Signal(1) }.unwrap();
+        let start = Instant::now();
+        while p.reap() < p.sent {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        p.reap();
+        assert!(watch.iter().all(|w| w.strong_count() == 0), "held for good");
     }
 
     #[test]

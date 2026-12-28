@@ -497,6 +497,11 @@ fn sse4a(code: &[u8], xmm: &mut [M128A; 16]) -> Option<usize> {
     Some(len)
 }
 
+/// Whether a switch that is on by default is on with `value`.
+pub(crate) fn default_on(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| ["0", "off", "false", "no"].iter().any(|off| v.trim().eq_ignore_ascii_case(off)))
+}
+
 pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     // A fault inside the heap-corruption report (its unwind reading a
     // damaged frame) must not enter recovery, emulation or another report.
@@ -510,6 +515,13 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
         && crate::parachute_guard::recover(fault, unsafe { &mut *(*info).ContextRecord })
     {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
+    }
+    if fault.ExceptionCode == EXCEPTION_ACCESS_VIOLATION {
+        // SAFETY: as above.
+        let ctx = unsafe { &mut *(*info).ContextRecord };
+        if crate::script_guard::recover(fault, ctx) || crate::script_null::recover(fault, ctx) {
+            return -1; // EXCEPTION_CONTINUE_EXECUTION
+        }
     }
     if fault.ExceptionCode == EXCEPTION_BREAKPOINT
         // SAFETY: the faulting thread's context for this exception.

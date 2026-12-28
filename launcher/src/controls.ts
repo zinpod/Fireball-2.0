@@ -606,7 +606,7 @@ export const friendlyDescriptions: Record<string, string> = {
   upscaler_sharpening: '',
   upscaler_sharpener: 'RCAS looks natural, CAS (DLSS) boosts detail, NIS sharpens edges.',
   frame_generation: 'Adds extra frames for smoother motion.',
-  frame_generator: 'DLSS needs an RTX card. Fireball and FSR work on most GPUs.',
+  frame_generator: 'DLSS needs an RTX card. FSR works on most GPUs.',
   reflex: 'Reduces the delay between input and what you see.',
   frame_warp: 'Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.',
   frame_warp_reach: 'Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.',
@@ -722,7 +722,6 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   frame_generator: [
     { value: 'default', label: 'Auto' },
     { value: 'dlss', label: 'DLSS' },
-    { value: 'fireball', label: 'Fireball' },
     { value: 'fsr', label: 'FSR' },
     { value: 'xess', label: 'XeSS' },
   ],

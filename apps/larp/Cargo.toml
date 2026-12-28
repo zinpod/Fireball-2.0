@@ -1,7 +1,7 @@
 [package]
 name = "larp"
 description = "Command-line front end: inspect, census, convert, run."
-version = "0.9.5"
+version = "0.9.6"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -29,6 +29,10 @@ walkdir.workspace = true
 larp-tracy.workspace = true
 larp-ultrawide.workspace = true
 tracing.workspace = true
+
+# Only for the title guards' tests, which lay out memory as the title's image.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Memory"] }
 
 [features]
 replay = ["larp-gpu/replay"]

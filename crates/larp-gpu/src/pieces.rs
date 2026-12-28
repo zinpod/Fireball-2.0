@@ -979,7 +979,8 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
     add(MADE + kind as usize, 1);
     #[cfg(feature = "diagnostics")]
     made_bind(bind, kind, vtable);
-    go_up(address, id, system, len, 0);
+    let went = go_up(address, id, system, len, 0);
+    let address = first_filled(&STATE, address, id, went)?;
     add(MADE_BYTES, len as u64);
     #[cfg(feature = "diagnostics")]
     add(MADE_US, began.elapsed().as_micros() as u64);
@@ -1017,27 +1018,28 @@ pub fn ended(object: usize, system: usize) {
 
 /// `len` bytes of the system copy at `system` go up to `at` bytes into the
 /// piece `id` at `address`. Only publish if the same piece is still live
-/// after preparing the upload.
-fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
+/// after preparing the upload. False if no upload memory was there for them.
+fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) -> bool {
     if len == 0 {
-        return;
+        return true;
     }
     let mut reservation = reserve(&PENDING, &DRAINED, len as u64, || add(WAITS, 1));
     let upload = upload(len as u64);
     let Some((buffer, offset, data)) = upload else {
         add(NO_UPLOAD, 1);
         said_once(&SAID_UPLOAD, "pieces: no upload memory; a piece's bytes did not go up (said once; counted)");
-        return;
+        return false;
     };
     // SAFETY: the upload memory cut for these `len` bytes.
     let into = unsafe { std::slice::from_raw_parts_mut(data, len) };
-    if !crate::host::read_title(system as *const u8, into) {
+    if !read_whole(into, |into| crate::host::read_title(system as *const u8, into)) {
         add(UNREADABLE, 1);
     }
     let g = state();
-    let Some(s) = g.as_ref() else { return };
-    let Some(piece) = s.current(address, id) else { return };
-    let Some(destination) = s.buffers.get(&piece.slot) else { return };
+    // (A piece that is gone by now needs no bytes.)
+    let Some(s) = g.as_ref() else { return true };
+    let Some(piece) = s.current(address, id) else { return true };
+    let Some(destination) = s.buffers.get(&piece.slot) else { return true };
     let copy = crate::host::CopyUp {
         class: crate::host::CopyClass::Pieces,
         to: destination.resource.clone(),
@@ -1049,6 +1051,36 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     // Do not let release or reuse intervene between validation and publication.
     reservation.publish(copy, piece.span.clone());
     drop(g);
+    true
+}
+
+/// Fills `into`, upload memory, with `read`. Whether all of it was read: if not it is all zeros, as `read` may have
+/// stopped anywhere and the rest is what an earlier upload left there, another geometry's bytes.
+/// From Suspect Classic (eb76851), after skuzadev's a9ddea7 (GPL-3.0).
+fn read_whole(into: &mut [u8], read: impl FnOnce(&mut [u8]) -> bool) -> bool {
+    let whole = read(into);
+    if !whole {
+        into.fill(0);
+    }
+    whole
+}
+
+/// The address of the piece `id` just made, if its first bytes went up (`went`). One they did not reach holds what its
+/// place held before, another geometry's bytes: it is released, if it is still the one at the address, and the buffer is
+/// served from title memory as any other without a piece.
+/// From Suspect Classic (eb76851), after Ibn_batutta's 322b6ac (GPL-3.0).
+fn first_filled(table: &Mutex<Option<State>>, address: u64, id: u64, went: bool) -> Option<u64> {
+    if went {
+        return Some(address);
+    }
+    add(REFUSED, 1);
+    let mut g = table.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = g.as_mut()
+        && s.current(address, id).is_some()
+    {
+        s.release(address);
+    }
+    None
 }
 
 /// Only queued bytes leave with a drain. Other producers may still be
@@ -1550,6 +1582,42 @@ mod tests {
         assert_eq!(&s.chunk_used[..3], &[0; 3]);
         assert_eq!(&s.chunk_emptied_ms[..3], &[0; 3]);
         assert_eq!(s.free, BTreeMap::from([(0, 32768)]));
+    }
+
+    #[test]
+    fn upload_memory_that_was_not_filled_whole_holds_zeros() {
+        let mut into = [0x5Au8; 64];
+        assert!(!read_whole(&mut into, |into| {
+            into[..16].fill(1);
+            false
+        }));
+        assert_eq!(into, [0; 64]);
+        assert!(read_whole(&mut into, |into| {
+            into.fill(1);
+            true
+        }));
+        assert_eq!(into, [1; 64]);
+    }
+
+    #[test]
+    fn a_piece_whose_first_bytes_did_not_go_up_is_released_and_no_other() {
+        let mut s = State::default();
+        insert(&mut s, UNIT, 0x10_0000, 32);
+        insert(&mut s, 2 * UNIT, 0x20_0000, 32);
+        let table = Mutex::new(Some(s));
+        assert_eq!(first_filled(&table, UNIT, UNIT, true), Some(UNIT));
+        // Another piece has the address by now.
+        assert_eq!(first_filled(&table, UNIT, UNIT + 1, false), None);
+        let there = |table: &Mutex<Option<State>>| {
+            table.lock().unwrap().as_ref().unwrap().pieces.keys().copied().collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(there(&table), [UNIT, 2 * UNIT].into());
+        assert_eq!(first_filled(&table, UNIT, UNIT, false), None);
+        assert_eq!(there(&table), [2 * UNIT].into());
+        let g = table.lock().unwrap();
+        let s = g.as_ref().unwrap();
+        assert!(!s.by_object.contains_key(&(UNIT as usize)));
+        assert!(s.meeting(0x10_0000, 0x10_0020).is_empty());
     }
 
     pub(super) fn insert(s: &mut State, address: u64, system: usize, used: usize) {

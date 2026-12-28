@@ -223,7 +223,7 @@ thread_local! {
 pub(crate) struct Host {
     pub(crate) device: ID3D12Device,
     /// The host queues, by `crate::queues::GRAPHICS` and `COMPUTE`.
-    queues: [ID3D12CommandQueue; 2],
+    pub(crate) queues: [ID3D12CommandQueue; 2],
     /// Each queue's fence, signalled behind what goes to it.
     fences: [ID3D12Fence; 2],
     /// The last value signalled on each queue's fence, behind the
@@ -18322,6 +18322,12 @@ fn buffers() -> u32 {
 /// window as on the whole screen. Set where the swap chain is made.
 static TEARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// For tests that present to a swap chain of their own.
+#[cfg(test)]
+pub(crate) fn set_tearing(on: bool) {
+    TEARING.store(on, Ordering::Relaxed);
+}
+
 /// The swap chain's flags, at its making and at every resize (which must
 /// name them again).
 fn swap_chain_flags() -> DXGI_SWAP_CHAIN_FLAG {
@@ -19144,7 +19150,7 @@ impl Host {
     /// diagnostics builds, whether the frame was black.
     pub(crate) fn present(
         &self,
-        shown: &crate::resource::HostTexture,
+        shown: &std::sync::Arc<crate::resource::HostTexture>,
         over: &[std::sync::Arc<crate::resource::HostTexture>],
         frame: u64,
     ) -> Option<bool> {
@@ -19158,6 +19164,7 @@ impl Host {
         };
         // The planes laid over the first, each with the format it is read
         // in: its own as the window has it.
+        let planes = over;
         let over: Vec<(&crate::resource::HostTexture, DXGI_FORMAT, u32, u32)> = over
             .iter()
             .filter_map(|plane| {
@@ -19216,11 +19223,13 @@ impl Host {
         if (p.width, p.height, p.format) != (width, height, format) {
             // Presents sent ahead hold back buffers until they have run.
             settle_now(WHY_SYNC);
-            // Advance the target-view epoch strictly before `ResizeBuffers`
-            // releases the old back buffers (`self.presenter` is locked).
-            invalidate_target_views();
             crate::dlssfg::before_resize();
             crate::framewarp::before_resize();
+            // Advance the target-view epoch strictly before `ResizeBuffers`
+            // releases the old back buffers (`self.presenter` is locked), and
+            // after frame generation's pacer has let go of them: until then it
+            // may show a picture, and cache a view of one.
+            invalidate_target_views();
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
@@ -19265,7 +19274,7 @@ impl Host {
         let hudless = crate::hudless::presented(&shown.texture);
         let enhanced = crate::dlss::nr::present(self, shown, size, format);
         let hudless = hudless.filter(|_| enhanced.is_none());
-        let shown = enhanced.as_deref().unwrap_or(shown);
+        let shown = enhanced.as_ref().unwrap_or(shown);
         let texture = &shown.texture;
         // Frame generation shows the frame itself, behind the frames it
         // generates before it, unless the frame is read back at once.
@@ -19277,7 +19286,7 @@ impl Host {
         crate::sharpen::trim_disabled();
         crate::framewarp::trim_disabled();
         let dlssfg_t0 = std::time::Instant::now();
-        let dlssfg_presented = !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, size, size, format, read_now, hudless);
+        let dlssfg_presented = !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, planes, size, size, format, read_now, hudless);
         note_hitch_us(HITCH_DLSSFG, dlssfg_t0.elapsed().as_micros() as u64);
         if dlssfg_presented {
             p.meter.frame(p.hwnd);

@@ -21,7 +21,7 @@ use windows::core::s;
 
 use super::{Frame, dims};
 
-pub(super) const SOURCE: &str = r"
+const SOURCE: &str = r"
 cbuffer Set : register(b0) {
     // The later camera's axes (right, up, forward) in the earlier one's; w: its place there.
     float4 row_x; float4 row_y; float4 row_z;
@@ -66,7 +66,7 @@ void main(uint3 at : SV_DispatchThreadID) {
 }
 ";
 /// Those of [`words`].
-pub(super) const WORDS: usize = 24;
+const WORDS: usize = 24;
 const CONSTANTS: usize = WORDS + 1;
 /// Views a run uses: the depth, the vectors, the result.
 const VIEWS: u32 = 3;
@@ -82,11 +82,11 @@ pub(crate) fn wanted() -> bool {
 }
 
 /// The camera: right, up, forward and its place.
-pub(super) type Axes = [[f32; 3]; 4];
+type Axes = [[f32; 3]; 4];
 
 /// The numbers of the shader (all but its last) for `f` after a frame seen by `before`; `None` if
 /// the two are not of one drive.
-pub(super) fn words(f: &Frame, before: &Axes, vectors_at_output: bool) -> Option<[u32; WORDS]> {
+fn words(f: &Frame, before: &Axes, vectors_at_output: bool) -> Option<[u32; WORDS]> {
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let way: [f32; 3] = std::array::from_fn(|i| f.position[i] - before[3][i]);
     if !(dot(way, way) < FARTHEST * FARTHEST) || dot(f.forward, before[2]) < 0.5 {
@@ -112,7 +112,7 @@ pub(super) fn words(f: &Frame, before: &Axes, vectors_at_output: bool) -> Option
 }
 
 /// The format a texture of `format` is read in.
-pub(super) fn read_as(format: DXGI_FORMAT) -> DXGI_FORMAT {
+fn read_as(format: DXGI_FORMAT) -> DXGI_FORMAT {
     match format {
         DXGI_FORMAT_R32_TYPELESS | DXGI_FORMAT_D32_FLOAT => DXGI_FORMAT_R32_FLOAT,
         DXGI_FORMAT_R32G8X24_TYPELESS | DXGI_FORMAT_D32_FLOAT_S8X24_UINT => DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,
@@ -127,7 +127,7 @@ pub(super) fn read_as(format: DXGI_FORMAT) -> DXGI_FORMAT {
 
 /// The root signature of a pass of ours: `constants` at b0, then a table of `read` textures from t0
 /// and `written` ones from u0, and a linear sampler that clamps at s0.
-pub(super) fn root(device: &ID3D12Device, constants: usize, read: u32, written: u32) -> windows::core::Result<ID3D12RootSignature> {
+fn root(device: &ID3D12Device, constants: usize, read: u32, written: u32) -> windows::core::Result<ID3D12RootSignature> {
     let range = |kind, count, at| D3D12_DESCRIPTOR_RANGE {
         RangeType: kind,
         NumDescriptors: count,

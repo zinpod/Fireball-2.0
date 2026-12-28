@@ -14,12 +14,10 @@ pub enum Backend {
     Dlss,
     Fsr,
     Xess,
-    /// Our own ([`crate::fsrfg`]), which runs in FSR's place.
-    Fireball,
 }
 
 impl Backend {
-    pub const ALL: [Backend; 4] = [Backend::Dlss, Backend::Fsr, Backend::Xess, Backend::Fireball];
+    pub const ALL: [Backend; 3] = [Backend::Dlss, Backend::Fsr, Backend::Xess];
 
     /// From the setting's number (`frame_generator`).
     pub fn from_setting(value: f64) -> Option<Backend> {
@@ -35,7 +33,6 @@ impl Backend {
             Backend::Dlss => "DLSS",
             Backend::Fsr => "FSR",
             Backend::Xess => "XeSS",
-            Backend::Fireball => crate::fsrfg::OWN,
         }
     }
 }
@@ -133,7 +130,7 @@ pub enum DlssStack {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Live {
     /// By [`Backend`].
-    pub generators: [Result<Cap, Blocked>; 4],
+    pub generators: [Result<Cap, Blocked>; 3],
     /// What Auto generates with now.
     pub auto: Option<Backend>,
     pub dlss_stack: DlssStack,
@@ -150,7 +147,7 @@ pub struct Live {
 impl Default for Live {
     fn default() -> Self {
         Live {
-            generators: [Err(Blocked::NoUpscaler); 4],
+            generators: [Err(Blocked::NoUpscaler); 3],
             auto: None,
             dlss_stack: DlssStack::Native,
             running: None,
@@ -183,18 +180,16 @@ enum Xess {
     Idle { installed: bool },
 }
 
-/// `dlss`, `fsr` and `own` are the most frames each generates to one of the game's; `auto_own`:
-/// Auto takes ours over FSR.
-fn assess(dlss: Result<(u32, bool), Blocked>, fsr: Result<u32, Blocked>, own: Result<u32, Blocked>, auto_own: bool, xess: Xess) -> Live {
-    let (dlss, fsr, own) = if matches!(xess, Xess::Presents(_)) {
+/// `dlss` and `fsr` are the most frames each generates to one of the game's.
+fn assess(dlss: Result<(u32, bool), Blocked>, fsr: Result<u32, Blocked>, xess: Xess) -> Live {
+    let (dlss, fsr) = if matches!(xess, Xess::Presents(_)) {
         // Keep a lasting reason, which a restart would not change.
         let out = |blocked: Option<Blocked>| Err(blocked.filter(|b| !b.restart()).unwrap_or(Blocked::XessChosen));
-        (out(dlss.err()), out(fsr.err()), out(own.err()))
+        (out(dlss.err()), out(fsr.err()))
     } else {
         (
             dlss.map(|(most, known)| Cap { most: most + 1, known: known || most == MOST_GENERATED }),
             fsr.map(|most| Cap { most: most + 1, known: true }),
-            own.map(|most| Cap { most: most + 1, known: true }),
         )
     };
     let xess = match xess {
@@ -203,10 +198,9 @@ fn assess(dlss: Result<(u32, bool), Blocked>, fsr: Result<u32, Blocked>, own: Re
         Xess::Idle { installed: true } => Err(Blocked::Startup),
         Xess::Idle { installed: false } => Err(Blocked::NotInstalled),
     };
-    let generators = [dlss, fsr, xess, own];
+    let generators = [dlss, fsr, xess];
     // The order of `default_generator`, after XeSS when it presents.
-    let last = if auto_own { Backend::Fireball } else { Backend::Fsr };
-    let auto = [Backend::Xess, Backend::Dlss, last].into_iter().find(|&b| generators[b as usize].is_ok());
+    let auto = [Backend::Xess, Backend::Dlss, Backend::Fsr].into_iter().find(|&b| generators[b as usize].is_ok());
     Live { generators, auto, ..Live::default() }
 }
 
@@ -254,13 +248,6 @@ fn offered(generator: Generator) -> Result<u32, Blocked> {
     }
 }
 
-/// AMD's generator or our own, from what holds it alone (`side`) and what holds their shared place.
-/// Its own reason goes first: where one is not installed and the other was too slow, only the other
-/// was too slow.
-fn in_place(side: Option<Blocked>, shared: Result<u32, Blocked>) -> Result<u32, Blocked> {
-    side.map_or(shared, Err)
-}
-
 /// How every generator stands now.
 pub fn live() -> Live {
     let xess = if crate::xefg::presents() {
@@ -271,8 +258,6 @@ pub fn live() -> Live {
         Xess::Idle { installed: crate::xefg::installed() }
     };
     let known = DLSS_MOST_SETTLED.load(Relaxed) || streamline::stepped_down_max().is_some();
-    let shared = offered(Generator::Fsr);
-    let [fsr, own] = [false, true].map(|own| in_place(super::side_refusal(own).map(|refusal| refusal.blocked), shared));
     Live {
         dlss_stack: if streamline::mfg_unlocker_resident() {
             DlssStack::Unlocker
@@ -285,7 +270,7 @@ pub fn live() -> Live {
         upscaling: crate::dlss::on(),
         // XeSS is taken at startup and does not wait for this.
         safe_start: SAFE_START.why().is_some() && !crate::xefg::presents(),
-        ..assess(offered(Generator::Dlss).map(|most| (most, known)), fsr, own, super::own_when(0), xess)
+        ..assess(offered(Generator::Dlss).map(|most| (most, known)), offered(Generator::Fsr), xess)
     }
 }
 
@@ -306,72 +291,12 @@ mod tests {
             (no, Ok(1), Xess::Presents(2), Some(Backend::Xess)),
             (no, Ok(1), Xess::Failed, Some(Backend::Fsr)),
         ] {
-            let live = Live { upscaling: true, ..assess(dlss, fsr, fsr, false, xess) };
+            let live = Live { upscaling: true, ..assess(dlss, fsr, xess) };
             assert_eq!(live.auto, auto, "{live:?}");
             assert!(live.auto.is_none_or(|b| live.of(b).is_ok()));
             assert_eq!(live.ready().count() == 0, auto.is_none());
             // Without the upscaler nothing can generate now.
             assert_eq!(Live { upscaling: false, ..live }.ready().count(), 0);
-        }
-    }
-
-    #[test]
-    fn our_own_generator_stands_in_where_amds_is_not_there() {
-        let live = assess(Err(Blocked::RequiresNvidia), Err(Blocked::NotInstalled), Ok(1), true, IDLE);
-        assert_eq!((live.auto, live.of(Backend::Fsr)), (Some(Backend::Fireball), Err(Blocked::NotInstalled)));
-        // DLSS goes before it.
-        assert_eq!(assess(Ok((1, true)), Ok(1), Ok(1), true, IDLE).auto, Some(Backend::Dlss));
-
-        use crate::dlssfg::own_for;
-        for (asked, amd, ours, version, auto_own, own) in [
-            (4, true, true, Some("4.0.0"), false, true),
-            (2, true, true, Some("3.1.6"), true, false),
-            // FSR by name says what it lacks and does not turn into another.
-            (2, false, true, None, true, false),
-            (0, false, true, None, false, true),
-            (0, true, true, Some("3.1.6"), true, true),
-            (0, true, true, Some("3.1.6"), false, false),
-            (0, true, true, Some("4.0.0"), true, false),
-            // Ours given up: AMD's goes on.
-            (0, true, false, Some("3.1.6"), true, false),
-        ] {
-            assert_eq!(own_for(asked, amd, ours, version, auto_own), own, "{asked} {amd} {ours} {version:?} {auto_own}");
-        }
-    }
-
-    #[test]
-    fn auto_takes_amds_generator_and_ours_where_it_is_missing_or_given_up() {
-        use crate::dlssfg::{AUTO_OWN, own_for};
-        for (amd, version, fsr, auto) in [
-            (true, Some("3.1.6"), Ok(1), Backend::Fsr),
-            (true, Some("4.0.0"), Ok(1), Backend::Fsr),
-            // No runtime, and one that stopped in this run (`own_when` passes both as `amd` false).
-            (false, None, Err(Blocked::NotInstalled), Backend::Fireball),
-            (false, Some("3.1.6"), Err(Blocked::Stopped), Backend::Fireball),
-        ] {
-            let own = own_for(0, amd, true, version, AUTO_OWN);
-            assert_eq!(own, auto == Backend::Fireball, "{version:?}");
-            assert_eq!(assess(Err(Blocked::RequiresNvidia), fsr, Ok(1), own, IDLE).auto, Some(auto));
-        }
-        // With DLSS there it goes first either way.
-        assert_eq!(assess(Ok((1, true)), Ok(1), Ok(1), false, IDLE).auto, Some(Backend::Dlss));
-    }
-
-    #[test]
-    fn a_generator_that_never_ran_keeps_its_own_reason_when_the_other_was_too_slow() {
-        let slow = Err(Blocked::TooSlow);
-        for (amd, ours, shared, fsr, own) in [
-            // AMD's runtime is not installed, and ours was too slow.
-            (Some(Blocked::NotInstalled), None, slow, Err(Blocked::NotInstalled), slow),
-            // AMD's failed, and ours was too slow after it.
-            (Some(Blocked::Stopped), None, slow, Err(Blocked::Stopped), slow),
-            // Handed over: ours goes on.
-            (Some(Blocked::TooSlow), None, Ok(1), slow, Ok(1)),
-            (None, None, slow, slow, slow),
-            (None, None, Err(Blocked::GameBuild), Err(Blocked::GameBuild), Err(Blocked::GameBuild)),
-            (None, None, Ok(1), Ok(1), Ok(1)),
-        ] {
-            assert_eq!((in_place(amd, shared), in_place(ours, shared)), (fsr, own), "{amd:?} {ours:?} {shared:?}");
         }
     }
 
@@ -382,30 +307,29 @@ mod tests {
             (1, true, Cap { most: 2, known: true }),   // RTX 40 without the unlocker
             (3, false, Cap { most: 4, known: true }),
         ] {
-            assert_eq!(assess(Ok((most, settled)), Ok(1), Ok(1), false, IDLE).of(Backend::Dlss), Ok(cap));
+            assert_eq!(assess(Ok((most, settled)), Ok(1), IDLE).of(Backend::Dlss), Ok(cap));
         }
-        let fsr = assess(Err(Blocked::NeedsUnlock), Ok(1), Ok(1), false, IDLE).of(Backend::Fsr);
+        let fsr = assess(Err(Blocked::NeedsUnlock), Ok(1), IDLE).of(Backend::Fsr);
         assert_eq!(fsr, Ok(Cap { most: 2, known: true }));
         for most in [2, 4] {
-            let live = assess(Ok((1, true)), Ok(1), Ok(1), false, Xess::Presents(most));
+            let live = assess(Ok((1, true)), Ok(1), Xess::Presents(most));
             assert_eq!(live.of(Backend::Xess), Ok(Cap { most, known: true }));
         }
     }
 
     #[test]
     fn xess_is_exclusive_and_loads_only_at_startup() {
-        let live = assess(Ok((3, true)), Ok(1), Ok(1), true, Xess::Presents(2));
+        let live = assess(Ok((3, true)), Ok(1), Xess::Presents(2));
         assert!(live.xess_presents());
         assert_eq!(live.of(Backend::Dlss), Err(Blocked::XessChosen));
         assert_eq!(live.of(Backend::Fsr), Err(Blocked::XessChosen));
-        assert_eq!(live.of(Backend::Fireball), Err(Blocked::XessChosen));
         // A restart would not bring these, so it must not be suggested.
-        let amd = assess(Err(Blocked::RequiresNvidia), Err(Blocked::NotInstalled), Ok(1), false, Xess::Presents(2));
+        let amd = assess(Err(Blocked::RequiresNvidia), Err(Blocked::NotInstalled), Xess::Presents(2));
         assert_eq!(amd.of(Backend::Dlss), Err(Blocked::RequiresNvidia));
         assert_eq!(amd.of(Backend::Fsr), Err(Blocked::NotInstalled));
 
-        assert_eq!(assess(Ok((1, true)), Ok(1), Ok(1), false, IDLE).of(Backend::Xess), Err(Blocked::Startup));
-        let missing = assess(Ok((1, true)), Ok(1), Ok(1), false, Xess::Idle { installed: false });
+        assert_eq!(assess(Ok((1, true)), Ok(1), IDLE).of(Backend::Xess), Err(Blocked::Startup));
+        let missing = assess(Ok((1, true)), Ok(1), Xess::Idle { installed: false });
         assert_eq!(missing.of(Backend::Xess), Err(Blocked::NotInstalled));
         assert!(!missing.xess_presents());
     }
@@ -467,7 +391,7 @@ mod tests {
 
     #[test]
     fn the_settings_numbers_name_the_same_generators() {
-        for (value, backend) in [(1.0, Backend::Dlss), (2.0, Backend::Fsr), (3.0, Backend::Xess), (4.0, Backend::Fireball)] {
+        for (value, backend) in [(1.0, Backend::Dlss), (2.0, Backend::Fsr), (3.0, Backend::Xess)] {
             assert_eq!(Backend::from_setting(value), Some(backend));
             assert_eq!(backend.setting(), value);
         }

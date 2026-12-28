@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.9.6 - FSR in place of our own frame generation, crash guards, Low-end mode changes
+
+> **Please read first:** this build passed our automated checks, but nobody has played it yet. The code that puts pictures on your screen changed, and it has not run on a real screen. **We still don't know what causes the crashes reported in 0.9.5**, so please don't read this as a crash fix. If something is wrong, open **Other versions** in the launcher and go back to 0.9.5, and send us a report with **Save report**.
+
+**Frame generation**
+
+- **Fireball's own frame generation is gone.** It was on in all four 0.9.5 crashes we have looked at. We have not shown that it caused them, and FSR and DLSS frame generation share some of its code, so they could still crash too. If the game crashes for you, turn frame generation **Off** first.
+- **FSR takes its place.** If you had picked Fireball's, your setting now means FSR. FSR needs AMD's files: if you don't have them, install FSR under **System** in the launcher. Until then frame generation stays off, and **F10** tells you why.
+- **It can switch itself off on slower cards.** FSR frame generation stops until you restart the game after about 8 seconds below 20 fps, or below 40 fps when video memory is over its budget. It also takes more time per frame than ours did. On a GTX 16 card, start with frame generation off.
+- **Pictures are shown more evenly at lower frame rates.** With FSR frame generation on and VSync off, Fireball now shows a picture again when the next one is late, so that a G-Sync or FreeSync screen doesn't fall below its slowest refresh. This should help against the black flicker some of you saw. We have not confirmed it on a screen. To turn it off, set `LARP_FG_REPEAT=0`.
+- **The game's pictures are held until frame generation is done with them.** Before, one could be let go of while the card was still reading it. We found this by reading the code and don't know of a crash it caused.
+
+**GTX 16, RX 5000 and other cards in Low-end mode**
+
+These three come from AURA. They should help with the red flashes on walls and with cards that stop responding, but we have not confirmed either in the game.
+
+- The programs that shade ray hits no longer run. In Low-end mode no ray hits anything, so they were working from old data.
+- Two ways of splitting up the lighting work are now off. AURA turned them off after GTX 16 cards stopped responding.
+- After the mirror light is drawn, everything the game had set for its own drawing is put back. Before, the sky could be drawn with some of our settings.
+
+**Crash guards**
+
+- **Eleven new guards for crashes in the game's own code**, most of them brought together by the Suspect project. When the game is about to use something that isn't there, Fireball gives it a safe answer instead of letting it crash. They cover other crashes than the four from 0.9.5. We could not fully check two of them against this game: the one for a full element pool and the one for sets of records. They only work with game version 1.0.2.1 and do nothing on any other.
+- **One more guard is off unless you ask for it**, because a mission could go wrong after it steps in and the game could then save. It covers scripts that use something that no longer exists. To try it, set `LARP_SCRIPT_NULL=1`.
+- If the game stands still while it waits for a free slot of its own, the log now says so.
+
+**Correctness**
+
+- When video memory ran out during a geometry upload, Fireball could draw that piece with old, unrelated data. Now it falls back to the game's own copy.
+
+The settings that start with `LARP_` are environment variables: set them before you start the launcher.
+
+**Credits:** the Low-end mode changes are from **AURA** by nogueiraaaabb. The crash guards came by way of **Suspect Classic** by DKSus17, with work from **PengVIn**, **mythical-larp**, **VIne-xmem**, **Kelvaroq-Resurrectum**, **Polka** by tomk134, **Clancy** by ka1qux, **VODKA**, LinkoArts and **Darner** by trustno1-coder. The geometry fixes are by skuzadev and Ibn_batutta. `LICENSE-NOTICES.md` has the details.
+
+**Shader and cache impact:** keep your cache folder. No shader changed since 0.9.5, so your prepared shaders should still be used. The first start may check them again once.
+
 ## 0.9.5 - More reliable frame generation, less memory while loading, many core fixes
 
 > **Please read first:** this build passed our automated checks, but nobody has play-tested it yet. If something is wrong, open **Previous versions** in the launcher and go back to 0.9.4, and send us a report with **Save report**.

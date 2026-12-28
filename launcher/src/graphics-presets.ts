@@ -137,12 +137,12 @@ async function applySafeSettings(): Promise<void> {
   views.refreshSettingsViewPreservingFocus()
 }
 
-/** Fireball: the RTX 20/30 frame generation note's button switches frame generation to our own. */
-async function useOwnFrameGeneration(): Promise<void> {
+/** Fireball: the RTX 20/30 frame generation note's button switches frame generation to FSR. */
+async function useFsrFrameGeneration(): Promise<void> {
   if (state.config.linux?.pins) return
-  state.pendingSettingWrites.frame_generator = 'fireball'
-  state.values.frame_generator = 'fireball'
-  await flushSettingWrites(t('Frame generation: Fireball'))
+  state.pendingSettingWrites.frame_generator = 'fsr'
+  state.values.frame_generator = 'fsr'
+  await flushSettingWrites(t('Frame generation: FSR'))
   views.refreshSettingsViewPreservingFocus()
 }
 
@@ -154,4 +154,4 @@ function applyBestPreset(): void {
   views.refreshSettingsViewPreservingFocus()
 }
 
-export { applyBestPreset, applyGraphicsPreset, applyPreset, applySafeSettings, safeSettings, useOwnFrameGeneration, graphicsPresets, matchesPreset, presetOverrides, upscalingPresetLabel }
+export { applyBestPreset, applyGraphicsPreset, applyPreset, applySafeSettings, safeSettings, useFsrFrameGeneration, graphicsPresets, matchesPreset, presetOverrides, upscalingPresetLabel }

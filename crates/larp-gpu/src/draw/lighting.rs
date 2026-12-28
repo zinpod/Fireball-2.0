@@ -45,6 +45,18 @@ fn miss_left_out(keep: Option<bool>, rays_found: bool, estimated: impl FnOnce() 
     }
 }
 
+/// Whether the programs that shade ray hits are left out ([`State::ray_hits_left_out`]).
+fn hits_left_out(keep: bool, rays_found: bool) -> bool {
+    !keep && !rays_found
+}
+
+/// `LARP_MIRROR_RESTORE=0` (on by default): after the mirror light only the compute state is
+/// set again, as Fireball 0.9.5 did.
+fn mirror_restore_asked() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LARP_MIRROR_RESTORE").is_ok_and(|v| v.trim() == "0"))
+}
+
 /// The picture's depth for reflection rays with an image of size `rays`; `find` gives the first
 /// depth whose size fits. Twice that size each way (a pixel off for odd sizes) where the rays
 /// are traced on half the grid; the same where on all of it (Ultra, or the option
@@ -113,6 +125,21 @@ impl State {
                     (miss_estimated_asked() && crate::ambient::specular_on() || crate::ambient::fill_asked())
                         && crate::ambient::on(Role::Miss)
                 },
+            )
+    }
+
+    /// Whether this dispatch of `p` shades what the title's rays hit, left out in low-end mode,
+    /// where they find nothing ([`crate::rt::rays_found`]) and there is nothing to shade. Its
+    /// group counts and hits are read on the card: where no pass wrote them this frame, they are
+    /// what the memory held before. `LARP_RT_HITS_KEEP=1` runs them. (From AURA 1.1.6,
+    /// nogueiraaaabb/aura `cfe9f74`, GPL-3.0-or-later. `lighting.hits` is only found in low-end
+    /// mode, `crate::pipeline`.)
+    pub(super) fn ray_hits_left_out(&self, p: &HostPipeline) -> bool {
+        static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        p.stages.first().is_some_and(|s| s.shader.lighting.hits)
+            && hits_left_out(
+                *KEEP.get_or_init(|| std::env::var("LARP_RT_HITS_KEEP").is_ok_and(|v| v.trim() == "1")),
+                crate::rt::rays_found(),
             )
     }
 
@@ -441,7 +468,15 @@ impl State {
             crate::mirror::Part::Mask => self.mirror_colour(p),
             crate::mirror::Part::Sky => {
                 if self.mirror_light(list) {
-                    self.host_compute_lost();
+                    if mirror_restore_asked() {
+                        // That pass draws, with heaps, a graphics root signature, a target, a
+                        // viewport and a scissor of its own, and the title's sky is drawn next:
+                        // all of the title's state is set again. (As AURA 1.1.6 does,
+                        // nogueiraaaabb/aura `cfe9f74`, GPL-3.0-or-later.)
+                        self.after_foreign(list);
+                    } else {
+                        self.host_compute_lost();
+                    }
                 }
             }
         }
@@ -519,7 +554,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::{depth_for_rays, miss_left_out};
+    use super::{depth_for_rays, hits_left_out, miss_left_out};
 
     #[test]
     fn the_pictures_depth_is_found_for_rays_of_half_the_grid_and_of_all_of_it() {
@@ -537,6 +572,14 @@ mod tests {
         }
         // The 1x1 stand-in of the title's first minutes, a cascade, one side alone.
         assert_eq!(found(&[[1, 1], [2048, 2048], [1280, 360], [640, 720]], half), None);
+    }
+
+    #[test]
+    fn hit_programs_are_left_out_only_without_rays_and_unless_kept() {
+        assert!(hits_left_out(false, false));
+        assert!(!hits_left_out(false, true));
+        assert!(!hits_left_out(true, false));
+        assert!(!hits_left_out(true, true));
     }
 
     #[test]

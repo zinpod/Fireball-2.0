@@ -258,21 +258,21 @@ test('inline downloads require a known missing runtime and never offer DLSS on a
   assert.equal(s.runtimeNote('dlss'), '')
 })
 
-test('RTX 20 and 30 series with DLSS frame generation get the Fireball note, other cards do not', async () => {
+test('RTX 20 and 30 series with DLSS frame generation get the FSR note, other cards do not', async () => {
   const s = fixture()
   s.runtimesChecked = true
   s.packages = ['streamline', 'mfg', 'dlss'].map(id => ({ id, status: 'Verified' }))
   s.values.frame_generation = '2x'
-  const ownNote = /data-action="use-own-fg"/
+  const fsrNote = /data-action="use-fsr-fg"/
   for (const [gpu, gen, shown] of [
     ['NVIDIA GeForce RTX 3060', 'dlss', true], ['NVIDIA GeForce RTX 2080 Ti', 'default', true],
-    ['NVIDIA GeForce RTX 3070 Laptop GPU', 'dlss', true], ['NVIDIA GeForce RTX 3060', 'fsr', false], ['NVIDIA GeForce RTX 3060', 'fireball', false],
+    ['NVIDIA GeForce RTX 3070 Laptop GPU', 'dlss', true], ['NVIDIA GeForce RTX 3060', 'fsr', false],
     ['NVIDIA GeForce RTX 4070', 'dlss', false], ['NVIDIA GeForce RTX 5090', 'default', false],
     ['NVIDIA GeForce GTX 1660 SUPER', 'dlss', false],
   ]) {
     s.hardware = { gpu }
     s.values.frame_generator = gen
-    assert.equal(ownNote.test(s.runtimeNote('dlss')), shown, `${gpu} ${gen}`)
+    assert.equal(fsrNote.test(s.runtimeNote('dlss')), shown, `${gpu} ${gen}`)
   }
   s.hardware = { gpu: 'NVIDIA GeForce RTX 3060' }
   s.values.frame_generator = 'dlss'
@@ -282,7 +282,7 @@ test('RTX 20 and 30 series with DLSS frame generation get the Fireball note, oth
   s.values.frame_generation = '2x'
   s.packages = [{ id: 'streamline', status: 'Missing' }, { id: 'mfg', status: 'Verified' }]
   assert.match(s.runtimeNote('dlss'), /data-action="install-dlss-fg"/)
-  assert.doesNotMatch(s.runtimeNote('dlss'), ownNote)
+  assert.doesNotMatch(s.runtimeNote('dlss'), fsrNote)
   s.isNvidiaGpu = () => false
   s.packages = ['streamline', 'mfg', 'dlss'].map(id => ({ id, status: 'Verified' }))
   assert.equal(s.runtimeNote('dlss'), '')

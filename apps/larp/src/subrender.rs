@@ -266,6 +266,13 @@ mod tests {
     }
 
     #[test]
+    fn low_end_mode_leaves_the_splits_off_unless_asked_for() {
+        let values = [None, Some(""), Some("0"), Some("off"), Some("1"), Some(" On ")];
+        assert_eq!(values.map(|v| split_on(v, false)), [true, true, false, false, true, true]);
+        assert_eq!(values.map(|v| split_on(v, true)), [false, false, false, false, true, true]);
+    }
+
+    #[test]
     fn clearing_reused_record_preserves_cached_cells() {
         let entry = 0x1234_5680;
         let cells: [&AtomicU64; 6] = std::array::from_fn(|n| {
@@ -3972,9 +3979,18 @@ fn subrender_defer_wake_enabled() -> bool {
     *ON.get_or_init(|| default_off(std::env::var("LARP_SUBRENDER_DEFER_WAKE").ok().as_deref()))
 }
 
+/// The default of the lighting split and phase 11's: on, but off in low-end mode unless asked
+/// for (`1`). AURA 1.1.6 (nogueiraaaabb/aura `cfe9f74`, GPL-3.0-or-later) turned both off: it
+/// reports that every GPU hang it was sent from GTX 16 cards came from a build with both on.
+/// That is not reproduced here, so other cards keep them.
+fn split_on(value: Option<&str>, low_end: bool) -> bool {
+    if low_end { default_off(value) } else { default_on(value) }
+}
+
+/// `LARP_LIGHTING_SPLIT` ([`split_on`]).
 fn lighting_split_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| default_on(std::env::var("LARP_LIGHTING_SPLIT").ok().as_deref()))
+    *ON.get_or_init(|| split_on(std::env::var("LARP_LIGHTING_SPLIT").ok().as_deref(), larp_shader::lowend()))
 }
 
 fn allow_three_way(sync: ThreeWaySync, toggle: Option<&str>) -> bool {
@@ -4021,9 +4037,10 @@ fn rt_phase_boost_enabled() -> bool {
     })
 }
 
+/// `LARP_P11_SPLIT` ([`split_on`]).
 fn p11_split_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| default_on(std::env::var("LARP_P11_SPLIT").ok().as_deref()))
+    *ON.get_or_init(|| split_on(std::env::var("LARP_P11_SPLIT").ok().as_deref(), larp_shader::lowend()))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -141,10 +141,10 @@ function selectedRuntimes() {
 function frameGenerationOptions(): SegmentedOption[] {
   const gen = settingValue('frame_generator')
   const xessNonIntel = gen === 'xess' && !isIntelGpu()
-  const only2x = gen === 'fsr' || gen === 'fireball' || (!hasDlss() && gen === 'default')
+  const only2x = gen === 'fsr' || (!hasDlss() && gen === 'default')
   if (!xessNonIntel && !only2x) return segmentedTitleControls.frame_generation
   const reason = only2x
-    ? 'Fireball and FSR Frame Generation support 2× only.'
+    ? 'FSR Frame Generation supports 2× only.'
     : 'Intel XeSS Frame Generation runs at 2× on NVIDIA/AMD GPUs (3×/4× require Intel Arc).'
   return segmentedTitleControls.frame_generation.map(opt =>
     opt.value === '3x' || opt.value === '4x' ? { ...opt, disabled: true, title: reason } : opt,
@@ -229,14 +229,14 @@ function runtimeNote(id: 'dlss' | 'xess'): string {
   </div>`
   }
   // Fireball: RTX 20 and 30 series run DLSS Frame Generation only through the unlocker, which
-  // testers found less smooth than generated frames the layer shows itself (FSR, ours). Auto picks DLSS on NVIDIA, so it counts.
+  // testers found less smooth than generated frames the layer shows itself (FSR). Auto picks DLSS on NVIDIA, so it counts.
   const fg = settingValue('frame_generation')
   if (gen !== 'dlss' && gen !== 'default') return ''
   if (fg === 'default' || fg === 'off') return ''
   if (!/\bRTX\s*[23]0[5-9]0/i.test(state.hardware?.gpu ?? '')) return ''
   return `<div class="quick-runtime" role="note">
-    <span>${tx('On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. You can try Fireball Frame Generation instead.')}</span>
-    <button class="btn sm" type="button" data-action="use-own-fg">${tx('Use Fireball')}</button>
+    <span>${tx('On RTX 20 and 30 series cards, DLSS Frame Generation runs through the unlocker and can stutter. You can try FSR Frame Generation instead.')}</span>
+    <button class="btn sm" type="button" data-action="use-fsr-fg">${tx('Use FSR')}</button>
   </div>`
 }
 
@@ -308,7 +308,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   }
   if (key === 'useMfgUnlocker') {
     if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to use MFG-Unlocker.') }
-    if (gen === 'fsr' || gen === 'xess' || gen === 'fireball') return { disabled: true, offHint: t('Only used with DLSS Frame Generation.') }
+    if (gen === 'fsr' || gen === 'xess') return { disabled: true, offHint: t('Only used with DLSS Frame Generation.') }
   }
   if (hdrSliderFields.includes(key) && settingValue('hdr') !== 'on') {
     return { disabled: true, offHint: t('Turn on HDR10 above to adjust this.') }

@@ -198,7 +198,7 @@ options! {
              more at 3x and 4x, so turn it on when the game already runs at 40 FPS or more."),
         "frame_generator" => row("Frame generation type",
             "DLSS works on RTX 40 and 50. On RTX 20 and 30 it needs Unlock frame generation or DLSS INT8 in the \
-             launcher. Fireball, FSR and XeSS give 2x on NVIDIA and AMD GPUs. XeSS applies after a restart.")
+             launcher. FSR and XeSS give 2x on NVIDIA and AMD GPUs. XeSS applies after a restart.")
             .when(|v| v("frame_generation") > 0.0),
         "reflex" => row("NVIDIA Reflex",
             "Makes the game react faster to your input. Boost also keeps the GPU clock high, which uses more power."),
@@ -480,7 +480,6 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         (_, "dlss") => "DLSS",
         (_, "fsr") => "FSR",
         (_, "xess") => "XeSS",
-        (_, "fireball") => "Fireball",
         (_, "rcas") => "RCAS",
         (_, "cas") => "CAS",
         (_, "nis") => "NIS",

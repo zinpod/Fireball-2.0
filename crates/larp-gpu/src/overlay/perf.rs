@@ -871,8 +871,7 @@ mod sampler {
                 let plain = s.view_with(off, None);
                 assert!(plain.frame_generation.is_none());
                 assert!(s.view_with(FrameGen { each: 0, ..dlss }, None).frame_generation.is_none());
-                // (AMD's place is our own generator's where that one stands in it)
-                for (fg, backend) in [(dlss, "DLSS"), (fsr, Generator::Fsr.name()), (FrameGen { each: 1, ..off }, "")] {
+                for (fg, backend) in [(dlss, "DLSS"), (fsr, "FSR"), (FrameGen { each: 1, ..off }, "")] {
                     let view = s.view_with(fg, None);
                     assert_eq!(view.lows, plain.lows);
                     assert_eq!(view.fps, Some(100.0));

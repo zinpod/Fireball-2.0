@@ -37,21 +37,7 @@ use windows::core::Interface;
 
 use crate::ffx::{self, Header, OK, Resource};
 
-mod own;
 pub(crate) mod prior;
-
-/// The name of our own generator ([`own`]), where a version of the runtime's would stand.
-pub(crate) const OWN: &str = "Fireball";
-
-/// `LARP_FG_OWN`, over the setting: 1, [`own`] generates in place of the runtime; 0, it never does.
-pub(crate) fn own_forced() -> Option<bool> {
-    static FORCED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    *FORCED.get_or_init(|| match std::env::var("LARP_FG_OWN").ok()?.trim() {
-        "0" => Some(false),
-        "1" => Some(true),
-        _ => None,
-    })
-}
 
 /// `FfxApiCreateContextFramegenerationFlags`.
 const MOTION_VECTORS_AT_OUTPUT: u32 = 1 << 1;
@@ -270,9 +256,8 @@ fn dims(texture: &ID3D12Resource) -> [u32; 2] {
     [u32::try_from(desc.Width).unwrap_or(u32::MAX), desc.Height]
 }
 
-/// A frame generation context: the runtime's, or our own generator's.
+/// A frame generation context of the runtime's.
 pub(crate) struct Context {
-    /// Null for our own generator.
     handle: ffx::Context,
     /// The pictures' size and the largest inputs it was made for.
     size: [u32; 2],
@@ -288,8 +273,6 @@ pub(crate) struct Context {
     /// The depth it is given; `None` where the pass could not be made, or where the runtime's
     /// newer generator, which learned from depth as it is, runs.
     prior: Option<prior::Prior>,
-    /// Our own generator, which generates in place of the runtime.
-    own: Option<own::Own>,
 }
 
 /// Contexts are made on a thread of their own while an old one can be let go
@@ -306,9 +289,6 @@ unsafe impl Sync for Context {}
 
 impl Drop for Context {
     fn drop(&mut self) {
-        if self.handle.is_null() {
-            return;
-        }
         let Some(api) = ffx::api() else { return };
         // A context whose call faulted is left as it is: its state is unknown.
         if ffx::FAULT.load(Relaxed) {
@@ -363,27 +343,6 @@ pub(crate) struct Frame<'a> {
 }
 
 impl Context {
-    /// One of our own generator, for the same pictures and inputs; it needs no runtime.
-    pub(crate) fn own(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2], flags: u32) -> Result<Context, String> {
-        // Any format will do that the pictures themselves have.
-        if let Some(why) = unfit_context(size, render, 1) {
-            return Err(format!("the generator is not made: {why}"));
-        }
-        let host = crate::host::host().ok_or("no host device")?;
-        let own = own::Own::new(&host.device, size, format, render).map_err(|e| format!("our own generator could not be made: {e}"))?;
-        Ok(Context {
-            handle: std::ptr::null_mut(),
-            size,
-            max_render: render,
-            next: AtomicU64::new(0),
-            provider: OWN.to_owned(),
-            memory: own.memory,
-            flags,
-            prior: None,
-            own: Some(own),
-        })
-    }
-
     /// A context for pictures of `size` and `format`, from inputs of
     /// `render` at most, with creation `flags` ([`flags`]).
     pub(crate) fn make(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2], flags: u32) -> Result<Context, String> {
@@ -425,7 +384,7 @@ impl Context {
                 .inspect_err(|e| tracing::warn!(error = %e, "FSR frame generation: no pass for the depth of the frame before; moving cars may trail"))
                 .ok()
         });
-        Ok(Context { handle, size, max_render: render, next: AtomicU64::new(0), provider, memory, flags, prior, own: None })
+        Ok(Context { handle, size, max_render: render, next: AtomicU64::new(0), provider, memory, flags, prior })
     }
 
     /// Records the generation of the frame before `f`'s picture on `list`;
@@ -443,9 +402,6 @@ impl Context {
         );
         if let Some(why) = unfit {
             return Err(format!("the frame is not given to the context: {why}"));
-        }
-        if let Some(own) = &self.own {
-            return own.record(list, f, self.flags);
         }
         let api = ffx::api().ok_or("no FidelityFX runtime")?;
         if ffx::FAULT.load(Relaxed) {

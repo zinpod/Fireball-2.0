@@ -60,6 +60,19 @@ const RECORD: usize = 32;
 /// runtime knobs, logging, UI/presentation toggles, stall and crash
 /// diagnostics, and this switch itself.
 const RUNTIME_ONLY: &[&str] = &[
+    // Guards in the title's own code (`apps/larp` `title_guards`, `larp-loader`): nothing of the card's side.
+    "LARP_SCRIPT_GUARD",
+    "LARP_SCRIPT_NULL",
+    "LARP_KIND_LOOKUP_GUARD",
+    "LARP_MODEL_NONE_GUARD",
+    "LARP_POOL_FULL_GUARD",
+    "LARP_EVENT_POOL_GUARD",
+    "LARP_VEHICLE_LOD_GUARD",
+    "LARP_INTERIOR_BOUNDS_GUARD",
+    "LARP_ENTITY_PART_GUARD",
+    "LARP_PAGE_TRANSITION_GUARD",
+    "LARP_CHILD_GUARD",
+    "LARP_RECSET_GUARD",
     // The view-age switch (`texevents`): whether a streamed texture's view
     // is made ahead and its slot held, or the young ones only counted. It
     // is read at record time and reaches no pipeline's description, so an
@@ -161,7 +174,6 @@ const RUNTIME_ONLY: &[&str] = &[
     // Frame generation: how its frames are timed and what it is given.
     "LARP_FG_SPIN_US",
     "LARP_FG_PRIOR_DEPTH",
-    "LARP_FG_OWN",
     "LARP_FG_HUDLESS",
     // Which of our own light passes runs.
     "LARP_AMBIENT_WALLS",
@@ -356,6 +368,9 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_RT_FULL_TLAS",
     "LARP_RT_ORDER_POSITION_COPIES",
     "LARP_RT_MAX_BATCH",
+    // Low-end mode: what is recorded, never a pipeline's description.
+    "LARP_RT_HITS_KEEP",
+    "LARP_MIRROR_RESTORE",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
@@ -1197,6 +1212,7 @@ mod tests {
         for key in [
             "LARP_INSTANCE_LIST_GUARD", "LARP_RECORD_POOL", "LARP_NR_DIRECT_LEGACY",
             "LARP_LIGHTING_SPLIT", "LARP_P11_SPLIT", "LARP_FRAME_CATCH_UP",
+            "LARP_RT_HITS_KEEP", "LARP_MIRROR_RESTORE",
             "LARP_WINDOW_FENCE", "LARP_PSO_FIRST_BIND_LOCK", "LARP_PSO_BIND_LOCK", "LARP_DSTORAGE_BARRIER_PRIO", "LARP_DSTORAGE_LAND_PROTECT",
             "LARP_TEXEVENTS_DEFER_BLOCKED", "LARP_THIN_TAIL_BOOST", "LARP_THIN_EARLY_LARGE",
             "LARP_CARRY_STREAM_ISOLATE", "LARP_DEPTH_READ_STICKY",

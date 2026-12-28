@@ -54,8 +54,6 @@ struct Case {
     jitter: bool,
     /// With the depth of the frame before ([`super::prior`]).
     prior: bool,
-    /// By our own generator ([`super::own`]).
-    own: bool,
 }
 
 const BASE: Case = Case {
@@ -72,7 +70,6 @@ const BASE: Case = Case {
     late: false,
     jitter: true,
     prior: true,
-    own: false,
 };
 
 const CASES: &[Case] = &[
@@ -80,16 +77,9 @@ const CASES: &[Case] = &[
     Case { name: "depth as drawn", prior: false, ..BASE },
     Case { name: "slow, depth as drawn", speed: 0.3, prior: false, ..BASE },
     Case { name: "fast, depth as drawn", speed: 1.6, prior: false, ..BASE },
-    Case { name: "own", own: true, ..BASE },
-    Case { name: "own, slow", speed: 0.3, own: true, ..BASE },
-    Case { name: "own, fast", speed: 1.6, own: true, ..BASE },
-    Case { name: "own, no jitter", jitter: false, own: true, ..BASE },
-    Case { name: "own, not inverted", inverted: false, own: true, ..BASE },
-    Case { name: "own, turning", turn: 0.03, own: true, ..BASE },
-    Case { name: "own, turning in place", speed: 0.0, turn: 0.03, own: true, ..BASE },
-    Case { name: "own, oncoming", oncoming: Some(0.8), own: true, ..BASE },
-    Case { name: "own, backwards", speed: -0.5, own: true, ..BASE },
-    Case { name: "own, fixed", turn: 0.03, fixed: true, own: true, ..BASE },
+    Case { name: "turning in place", speed: 0.0, turn: 0.03, ..BASE },
+    Case { name: "backwards", speed: -0.5, ..BASE },
+    Case { name: "fixed", turn: 0.03, fixed: true, ..BASE },
     Case { name: "turning", turn: 0.03, ..BASE },
     Case { name: "oncoming", oncoming: Some(0.8), ..BASE },
     Case { name: "slow", speed: 0.3, ..BASE },
@@ -532,8 +522,7 @@ fn drive(rig: &mut Rig, swap_chain: *mut std::ffi::c_void, case: &Case) -> ([f64
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
     );
     let (size, render) = (SIZE.map(|v| v as u32), RENDER.map(|v| v as u32));
-    let make = if case.own { Context::own } else { Context::make };
-    let context = make(size, format, render, flags(case.inverted != case.wrong_order, false, false, format)).unwrap();
+    let context = Context::make(size, format, render, flags(case.inverted != case.wrong_order, false, false, format)).unwrap();
     println!("  {}", context.provider);
     let mut took = Vec::with_capacity(FRAMES - 1);
     for frame in 0..FRAMES {

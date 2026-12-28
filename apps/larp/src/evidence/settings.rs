@@ -6,6 +6,7 @@ use larp_gpu::{console::Console, dlss};
 use std::collections::BTreeMap;
 
 fn choice(s: &Setting, t: &str) -> Option<f64> {
+    let t = s.current(t);
     s.choices
         .iter()
         .find(|c| c.text.eq_ignore_ascii_case(t))

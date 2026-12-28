@@ -77,6 +77,17 @@ All of the sources below are GPL-3.0 or GPL-3.0-or-later.
 - **tequila** (neon-agi/tequila `6fd0212`): the finding that XeLL's wait can stay long after a hitch. Fireball leaves it out for two seconds after a long one.
 - **vodka-rdna** (VGLALALA/vodka-rdna `cc81af5`, from **clancy-larp** by ka1qux and **ReVIve** by VictoryX-dev): frame generation gets the picture before the interface is drawn into it.
 
+## Fireball 0.9.6
+
+- **AURA** 1.1.6 (nogueiraaaabb/aura, `cfe9f74`, GPL-3.0-or-later), all kept to low-end mode: the programs that shade ray hits are left out when no ray finds anything, the lighting split and the phase 11 split are off unless asked for, and all of the game's graphics state is set again after the mirror light.
+- **Suspect Classic** 3.0.1 (DKSus17/Suspect, `eb76851`, GPL-3.0): the guards for crashes in the game's own code (`apps/larp/src/title_guards`, `crates/larp-loader/src/kind_lookup.rs`, `script_guard.rs` and `script_null.rs`). Suspect's own is the one for sets of records; for the ones for a child entity that is gone and for a full element pool its notices name no other author. The others it has from these projects, all GPL-3.0-or-later:
+  - **PengVIn** by PengVIn: the event and lock pools, a vehicle's list of positions, menu page transitions, missing entity parts, and interiors without bounds (which names mythical-larp and VIne-xmem as where its fixes come from).
+  - **Kelvaroq-Resurrectum** 0.4.0: the check of the handle that means no model.
+  - **Polka** by tomk134 and **Clancy** by ka1qux: the search for a type that finds nothing.
+  - **VODKA** (`824373f`, `1d09592`, `99fc71d`), after LinkoArts and ka1qux: the handle release and the entity search.
+  - **Darner** by trustno1-coder: a script's call on an object that is gone, and a list that is not there.
+- Geometry pieces (`crates/larp-gpu/src/pieces.rs`), by way of Suspect Classic: zeros in place of old upload memory where the system copy cannot be read is by skuzadev (`a9ddea7`), and the release of a piece whose first upload found no memory is by Ibn_batutta (`322b6ac`).
+
 ## Mesh records (RX 5000 and other cards without mesh shaders)
 
 Fireball 0.9.1 runs the game's mesh programs as a compute pass and a draw ("mesh records") on cards without mesh shaders. The design and the first implementation are from **gabztoo**'s **LumeGX-RDNA1** (GPL-3.0-or-later), https://github.com/gabztoo/LumeGX-RDNA1 (from `6a6555b`), adapted to Fireball's layer in `larp-shader` (`emit/mesh_records.rs`) and `larp-gpu` (`meshrecords.rs`).

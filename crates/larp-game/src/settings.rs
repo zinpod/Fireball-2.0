@@ -353,6 +353,14 @@ impl Setting {
             || (self.target == Target::UpscalerScale && value.eq_ignore_ascii_case("auto"))
     }
 
+    /// `value` as it is saved now. Fireball's own frame generation (`fireball`, 4) was taken out
+    /// after 0.9.5: settings and profiles that name it get FSR, which it ran in place of.
+    pub fn current<'a>(&self, value: &'a str) -> &'a str {
+        let gone = self.target == Target::FrameGenerator
+            && (value.eq_ignore_ascii_case("fireball") || value.parse::<f64>() == Ok(4.0));
+        if gone { "fsr" } else { value }
+    }
+
     /// Omitted from F10 and its generated settings.ini template. The launcher can opt in.
     /// None is now: Reflex 2 Frame Warp is listed in F10 with its reach.
     pub const fn ini_only(&self) -> bool {
@@ -711,7 +719,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generation",
         page: Page::Picture,
         label: "Frame generation",
-        about: "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR and Fireball are 2x; XeSS is 2x on NVIDIA/AMD and up to 4x on Intel Arc). Needs DLSS, FSR or XeSS upscaling.",
+        about: "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR is 2x; XeSS is 2x on NVIDIA/AMD and up to 4x on Intel Arc). Needs DLSS, FSR or XeSS upscaling.",
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0)],
         when: When::Now,
@@ -721,9 +729,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Picture,
         label: "Frame generator",
-        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (Streamline; RTX 40/50 or MFG-Unlocker), AMD FSR (2x on any card), Fireball (our own: 2x on any card, nothing to install), or Intel XeSS (2x on NVIDIA/AMD, 2x-4x on Intel Arc; libxess_fg.dll + libxell.dll in xess\\ beside fireball.exe; takes effect on restart).",
+        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (Streamline; RTX 40/50 or MFG-Unlocker), AMD FSR (2x on any card), or Intel XeSS (2x on NVIDIA/AMD, 2x-4x on Intel Arc; libxess_fg.dll + libxell.dll in xess\\ beside fireball.exe; takes effect on restart).",
         target: Target::FrameGenerator,
-        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0), c("fireball", 4.0)],
+        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Now,
         env: Some("LARP_FRAME_GENERATOR"),
     },
@@ -1248,6 +1256,20 @@ mod tests {
         assert!(mode.choices.iter().any(|c| c.text == "native" && c.value == 1.0));
         assert!(mode.choices.iter().any(|c| c.text == "quality" && c.value == 2.0 / 3.0));
         assert!(mode.choices.iter().any(|c| c.text == "performance" && c.value == 0.5));
+    }
+
+    #[test]
+    fn a_saved_choice_of_fireballs_own_generator_is_fsr() {
+        let def = SETTINGS.iter().find(|s| s.key == "frame_generator").unwrap();
+        for (saved, now) in [
+            ("fireball", "fsr"), ("Fireball", "fsr"), ("4", "fsr"), ("4.0", "fsr"),
+            ("fsr", "fsr"), ("dlss", "dlss"), ("xess", "xess"), ("3", "3"), ("default", "default"),
+        ] {
+            assert_eq!(def.current(saved), now);
+        }
+        assert!(def.choices.iter().all(|c| c.text != "fireball") && def.choices.iter().any(|c| c.text == "fsr"));
+        // Other settings keep a 4 of their own.
+        assert_eq!(SETTINGS.iter().find(|s| s.key == "frame_generation").unwrap().current("4"), "4");
     }
 
     #[test]

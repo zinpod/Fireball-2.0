@@ -178,7 +178,7 @@ fn limit(live: &Live, c: Choice) -> Report {
         return Report::default();
     }
     let why = match (backend, live.dlss_stack) {
-        (Backend::Fsr | Backend::Fireball, _) => format!("{} supports up to {most}x.", backend.name()),
+        (Backend::Fsr, _) => format!("FSR supports up to {most}x."),
         (Backend::Xess, _) => format!("XeSS supports up to {most}x on this GPU."),
         (Backend::Dlss, DlssStack::Native) if most == 2 => {
             "On RTX 40, 3x and 4x need Unlock frame generation in the launcher and a restart.".into()
@@ -197,13 +197,18 @@ fn limit(live: &Live, c: Choice) -> Report {
 /// Auto found nothing: say why for the generator that stopped in this session, else for the one
 /// this GPU would use.
 fn none(live: &Live) -> Report {
-    let stopped = [Backend::Fsr, Backend::Fireball].into_iter()
-        .find(|&b| matches!(live.of(b), Err(Blocked::Stopped | Blocked::TooSlow)));
-    let first = stopped.unwrap_or(match live.of(Backend::Dlss) {
-        Err(Blocked::RequiresNvidia) => Backend::Fsr,
+    let first = match (live.of(Backend::Fsr), live.of(Backend::Dlss)) {
+        (Err(Blocked::Stopped | Blocked::TooSlow), _) | (_, Err(Blocked::RequiresNvidia)) => Backend::Fsr,
         _ => Backend::Dlss,
-    });
-    live.of(first).err().map_or_else(Report::default, |why| blocked(live, first, why))
+    };
+    let mut report = live.of(first).err().map_or_else(Report::default, |why| blocked(live, first, why));
+    // FSR runs on cards that DLSS never will, such as a GTX 1660.
+    if first == Backend::Dlss && live.of(Backend::Fsr) == Err(Blocked::NotInstalled)
+        && let Some(notice) = &mut report.notice
+    {
+        notice.push_str(" Or install FSR under System in the launcher, then restart the game.");
+    }
+    report
 }
 
 /// Why `backend` cannot run, and the remedy.
@@ -257,8 +262,7 @@ mod tests {
     const FOUR: Cap = Cap { most: 4, known: true };
 
     fn session(dlss: Result<Cap, Blocked>, fsr: Result<Cap, Blocked>, xess: Result<Cap, Blocked>) -> Live {
-        // Ours is there wherever FSR's runtime could be: these are the cases without it.
-        let generators = [dlss, fsr, xess, Err(Blocked::GameBuild)];
+        let generators = [dlss, fsr, xess];
         let auto = [Backend::Xess, Backend::Dlss, Backend::Fsr].into_iter()
             .find(|&b| generators[b as usize].is_ok());
         Live { generators, auto, upscaling: true, ..Live::default() }
@@ -345,7 +349,9 @@ mod tests {
             assert_eq!(auto_label(&live), "Auto (none)");
             for report in [multiplier(&live, pick(2, None)), generator(&live, pick(2, None))] {
                 assert_eq!(report.tag.as_deref(), Some(tag));
-                assert!(report.notice.unwrap().starts_with(name));
+                let notice = report.notice.unwrap();
+                assert!(notice.starts_with(name) && notice.to_lowercase().contains("install"), "{notice}");
+                assert_eq!(notice.contains("Or install FSR"), name == "DLSS", "{notice}");
             }
         }
     }
@@ -353,18 +359,12 @@ mod tests {
     /// GTX 1660 on Auto: DLSS was never there, so its reason is not why nothing generates.
     #[test]
     fn auto_says_why_the_generator_it_used_stopped() {
-        let slow = Err(Blocked::TooSlow);
-        for (fsr, own, starts, part) in [
-            (slow, slow, "FSR", "too slowly"),
-            (Err(Blocked::NotInstalled), slow, "Fireball", "too slowly"),
-            (Err(Blocked::Stopped), Err(Blocked::Stopped), "FSR", "errors"),
-        ] {
-            let mut live = session(Err(Blocked::NeedsUnlock), fsr, Err(Blocked::Startup));
-            live.generators[Backend::Fireball as usize] = own;
+        for (why, part) in [(Blocked::TooSlow, "too slowly"), (Blocked::Stopped, "errors")] {
+            let live = session(Err(Blocked::NeedsUnlock), Err(why), Err(Blocked::Startup));
             for report in [multiplier(&live, pick(2, None)), generator(&live, pick(2, None))] {
                 assert_eq!((report.tag.as_deref(), report.blocked), (Some("Restart required"), true));
                 let notice = report.notice.unwrap();
-                assert!(notice.starts_with(starts) && notice.contains(part), "{notice}");
+                assert!(notice.starts_with("FSR") && notice.contains(part), "{notice}");
             }
         }
     }
