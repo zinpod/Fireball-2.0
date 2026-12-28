@@ -112,7 +112,7 @@ fn words(f: &Frame, before: &Axes, vectors_at_output: bool) -> Option<[u32; WORD
 }
 
 /// The format a texture of `format` is read in.
-fn read_as(format: DXGI_FORMAT) -> DXGI_FORMAT {
+pub(crate) fn read_as(format: DXGI_FORMAT) -> DXGI_FORMAT {
     match format {
         DXGI_FORMAT_R32_TYPELESS | DXGI_FORMAT_D32_FLOAT => DXGI_FORMAT_R32_FLOAT,
         DXGI_FORMAT_R32G8X24_TYPELESS | DXGI_FORMAT_D32_FLOAT_S8X24_UINT => DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,

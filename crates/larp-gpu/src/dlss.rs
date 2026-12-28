@@ -2064,10 +2064,12 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             code = FFX_OK;
             crate::dlssfg::dispatched(
                 list,
+                state,
                 title_list,
                 &crate::dlssfg::Dispatched {
                     depth,
                     vectors,
+                    color: crate::resource::host_resource(color).filter(|_| color != out),
                     render,
                     upscale,
                     vectors_scale: scale,
@@ -2097,7 +2099,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     let Some(ngx) = NGX.get() else { return FFX_ERROR };
     let mut evaluated_reset = None;
     let mut ran = false;
-    let (title_color, title_depth, title_vectors) = (color, depth, vectors);
+    let (title_color, title_depth, title_vectors, title_out) = (color, depth, vectors, out);
     let dispatch = ctx.dispatches.fetch_add(1, Relaxed) + 1;
     if reset {
         crate::rr::reset_guides(Some(crate::queue::presented() + 1));
@@ -2297,10 +2299,12 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             // generated at its present.
             crate::dlssfg::dispatched(
                 list,
+                state,
                 title_list,
                 &crate::dlssfg::Dispatched {
                     depth: title_depth,
                     vectors: title_vectors,
+                    color: color_res.as_ref().filter(|_| title_color != title_out),
                     render,
                     upscale,
                     vectors_scale: scale,

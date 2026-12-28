@@ -176,6 +176,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_FG_PRESENT_QUEUE",
     "LARP_FG_FIXED_REFRESH",
     "LARP_FG_PRIOR_DEPTH",
+    "LARP_FG_SHADOW_MOTION",
     "LARP_FG_HUDLESS",
     // Which of our own light passes runs.
     "LARP_AMBIENT_WALLS",

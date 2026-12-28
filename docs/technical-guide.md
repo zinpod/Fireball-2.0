@@ -116,6 +116,8 @@ FSR frame generation stays on however slow the game runs. If it can't get the vi
 
 When a run starts with FSR frame generation on, its pictures get a graphics queue of their own, so they reach the screen at even times. Restart the game after you turn it on. At low frame rates with VSync off, Fireball holds the pictures to the screen's fixed refresh, so a G-Sync or FreeSync screen doesn't drop below its slowest rate. If something looks wrong, set `FIREBALL_FG_PRESENT_QUEUE=0` or `FIREBALL_FG_FIXED_REFRESH=0` before you start the launcher.
 
+With FSR frame generation, the dark patch under a moving car gets the motion of the car, so it should no longer be dragged behind it. This takes some time on the graphics card. Set `FIREBALL_FG_SHADOW_MOTION=0` before you start the launcher to turn it off.
+
 [Reflex Frame Warp](frame-warp.md) has its own page.
 
 ### DLSS 5 Neural Rendering
@@ -279,6 +281,7 @@ Optional environment variables for troubleshooting are listed below. Restart the
 | --- | --- |
 | `FIREBALL_FG_PRESENT_QUEUE=0` | Show FSR frame generation's pictures behind the game's own work on the graphics card, as in 0.9.6. |
 | `FIREBALL_FG_FIXED_REFRESH=0` | Let a G-Sync or FreeSync screen follow frame generation at any frame rate. |
+| `FIREBALL_FG_SHADOW_MOTION=0` | Leave the motion of moving shadows as the game gives it to FSR frame generation. |
 | `FIREBALL_AMBIENT_SPOT=0` | Low-end mode: let a bright window or lamp light the wall beside it at once, as in 0.9.6. |
 | `FIREBALL_HITCH_MS=100` | Log frames of 100 ms or longer. Set to `0` to disable these reports. |
 | `FIREBALL_HOST_RAM_FLOOR_MB=768` | Skip new optional GPU copies when free system memory drops below 768 MiB. Off by default. Host copies may take more memory and run slower. |

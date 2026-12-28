@@ -110,7 +110,7 @@ use live::Refusal;
 const MOST_GENERATED: u32 = 3;
 
 /// The state our input copies are in between the lists that use them.
-const INPUT_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+pub(crate) const INPUT_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
 /// The state our pictures (the kept frame and the generated ones) are in
 /// between the lists that use them: the two they are shown from, a copy
@@ -722,10 +722,13 @@ fn available_fsr() -> Result<(), Refusal> {
 
 /// What the layer's answer to the title's upscaler dispatch (DLSS's or
 /// FSR's) knows of the frame.
-pub(crate) struct Dispatched {
+pub(crate) struct Dispatched<'a> {
     /// The title's depth and motion vector textures.
     pub depth: This,
     pub vectors: This,
+    /// The host side of the colour the upscaler read, for `crate::shadowmotion`: in a state compute shaders read it in, or
+    /// `None`.
+    pub color: Option<&'a ID3D12Resource>,
     pub render: [u32; 2],
     pub upscale: [u32; 2],
     pub vectors_scale: [f32; 2],
@@ -745,7 +748,12 @@ pub(crate) struct Dispatched {
 /// a list holds a share until the list has run.
 struct InputCopies {
     depth: ID3D12Resource,
+    /// What the generators get: the title's, corrected by `crate::shadowmotion` where it runs.
     vectors: ID3D12Resource,
+    /// The title's as they were, where neural rendering reads them too.
+    title_vectors: Option<ID3D12Resource>,
+    /// Whether `vectors` takes unordered access, which `crate::shadowmotion` needs.
+    writable: bool,
     made_for: [D3D12_RESOURCE_DESC; 2],
 }
 
@@ -905,7 +913,9 @@ pub(crate) fn texture(desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) 
 
 /// Reuses idle copies of the same shape, or makes a pair in a free slot.
 /// If all slots are held by lists or presents, this frame skips generation.
-fn input_copies(epoch: u64, depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<InputCopies>> {
+/// With `shadows` the vectors' copy takes unordered access, where its format
+/// lets `crate::shadowmotion` write it.
+fn input_copies(epoch: u64, depth: &ID3D12Resource, vectors: &ID3D12Resource, shadows: bool) -> Option<Arc<InputCopies>> {
     let (depth_desc, depth_key) = describe(depth);
     let (vectors_desc, vectors_key) = describe(vectors);
     // As the title's, less what only its own use needs: a copy is written
@@ -916,20 +926,33 @@ fn input_copies(epoch: u64, depth: &ID3D12Resource, vectors: &ID3D12Resource) ->
         desc
     };
     let made_for = [like(depth_desc), like(vectors_desc)];
+    let writable = shadows && crate::shadowmotion::writable(vectors_desc.Format).is_some();
+    let keep_title = writable && crate::dlss::nr::epoch() != 0;
+    let fits = |copies: &InputCopies| {
+        copies.made_for == made_for && (copies.writable || !writable) && (copies.title_vectors.is_some() || !keep_title)
+    };
     let mut pool = current_inputs(&COPIES, &INPUT_EPOCH, epoch)?;
     if !wants_inputs() {
         return None;
     }
     // Arm before allocation, including reuse and failed or stale recordings.
     TRIM.store(true, Release);
-    let replace = match copy_slot(&pool, |copies| copies.made_for == made_for)? {
+    let replace = match copy_slot(&pool, fits)? {
         CopySlot::Reuse(index) => return Some(pool[index].clone()),
         CopySlot::Replace(index) => Some(index),
         CopySlot::New => None,
     };
     let made = Arc::new(InputCopies {
         depth: texture(&made_for[0], INPUT_REST)?,
-        vectors: texture(&made_for[1], INPUT_REST)?,
+        vectors: texture(
+            &D3D12_RESOURCE_DESC {
+                Flags: if writable { D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS } else { made_for[1].Flags },
+                ..made_for[1]
+            },
+            INPUT_REST,
+        )?,
+        title_vectors: if keep_title { Some(texture(&made_for[1], INPUT_REST)?) } else { None },
+        writable,
         made_for,
     });
     COPIES_MADE.fetch_add(1, Relaxed);
@@ -952,6 +975,16 @@ fn wants_inputs() -> bool {
 
 fn shared_inputs() -> bool {
     crate::xefg::presents() || crate::framewarp::wants_inputs() || crate::dlss::nr::epoch() != 0
+}
+
+/// Whether AMD's runtime is the generator that takes the inputs.
+fn amds_generates() -> bool {
+    running() == Some(Generator::Fsr) && !crate::xefg::presents()
+}
+
+/// Whether [`dispatched`] reads the colour it is given.
+pub(crate) fn reads_the_colour() -> bool {
+    crate::shadowmotion::wanted(generated_each() != 0, amds_generates())
 }
 
 fn capture_epoch() -> Option<u64> {
@@ -979,10 +1012,15 @@ fn guide_transitions(
     Some(())
 }
 
+/// The title's upscaler dispatches while their inputs are wanted, those that failed too: what `crate::shadowmotion` keeps
+/// of one is of use for the next only.
+static DISPATCHES: AtomicU64 = AtomicU64::new(0);
+
 /// The title's upscaler dispatch was answered on `list`, the host side of
 /// `title_list`: the frame's depth and motion vectors are copied where the
-/// dispatch stands, and its camera is read.
-pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
+/// dispatch stands, and its camera is read. Where `crate::shadowmotion` runs
+/// it records into `list` too, and leaves `state` to be set again.
+pub(crate) fn dispatched(list: &HostList, state: &mut crate::draw::State, title_list: This, d: &Dispatched) {
     // Low-end mode (AURA): the voxel grid is placed about the camera (`crate::rtproxy`).
     if crate::rt::proxy_wanted()
         && let Some(camera) = CAMERA_SOURCE.get().and_then(|read| read())
@@ -991,11 +1029,13 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     }
     let Some(epoch) = capture_epoch() else { return };
     let _zone = larp_tracy::zone!("frame generation: copy the frame's inputs");
+    let dispatch = DISPATCHES.fetch_add(1, Relaxed);
     let (Some(depth), Some(vectors)) = (crate::resource::host_copy(d.depth), crate::resource::host_copy(d.vectors)) else {
         missed_upscale_for(epoch, Some(title_list));
         return;
     };
-    let Some(copies) = input_copies(epoch, &depth.texture, &vectors.texture) else {
+    let shadows = reads_the_colour();
+    let Some(copies) = input_copies(epoch, &depth.texture, &vectors.texture, shadows) else {
         missed_upscale_for(epoch, Some(title_list));
         return;
     };
@@ -1038,8 +1078,36 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
             transition(&copies.depth, D3D12_RESOURCE_STATE_COPY_DEST, INPUT_REST),
             transition(&copies.vectors, D3D12_RESOURCE_STATE_COPY_DEST, INPUT_REST),
         ]);
+        if let Some(kept) = &copies.title_vectors {
+            list.list.ResourceBarrier(&[transition(kept, INPUT_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+            list.list.CopyResource(kept, &vectors.texture);
+            list.list.ResourceBarrier(&[transition(kept, D3D12_RESOURCE_STATE_COPY_DEST, INPUT_REST)]);
+        }
     }
     record_textures(&list.list, &restore);
+    // Also where the vectors' format cannot be written: it says so, once, and is off from then on.
+    if shadows {
+        crate::shadowmotion::record(
+            list,
+            state,
+            &crate::shadowmotion::Frame {
+                color: d.color,
+                vectors: &copies.vectors,
+                vectors_scale: d.vectors_scale,
+                vectors_at_output: d.vectors_at_output,
+                depth: Some(&copies.depth),
+                depth_inverted: d.depth_inverted,
+                render: d.render,
+                reset: d.reset,
+                jitter: if d.vectors_jittered { [0.0; 2] } else { d.jitter },
+                now: crate::shadowmotion::At {
+                    dispatch,
+                    frame: crate::frame::current(),
+                    presented: crate::queue::presented(),
+                },
+            },
+        );
+    }
     list.hold(Box::new(copies.clone()));
     COPIED.fetch_add(1, Relaxed);
     // COPIED resets at each diagnostics report and cannot identify a frame.
@@ -1074,6 +1142,7 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
 /// a previous submission, and a missing list publishes no queue entry.
 pub(crate) fn missed_upscale(title_list: Option<This>) {
     if let Some(epoch) = capture_epoch() {
+        DISPATCHES.fetch_add(1, Relaxed);
         missed_upscale_for(epoch, title_list);
     }
 }
@@ -1232,7 +1301,7 @@ pub(crate) fn peek_for_nr(epoch: u64) -> Option<NrInputs> {
         }
         Some(NrInputs {
             depth: i.copies.depth.clone(),
-            vectors: i.copies.vectors.clone(),
+            vectors: i.copies.title_vectors.as_ref().unwrap_or(&i.copies.vectors).clone(),
             render: i.render,
             vectors_size: i.vectors_size,
             vectors_scale: i.vectors_scale,
@@ -2363,6 +2432,9 @@ fn trim_copies<T>(pool: &Mutex<Vec<Arc<T>>>, retry: &AtomicBool, idle: impl FnOn
 }
 
 fn clean_idle_inputs() {
+    if generated_each() == 0 || !amds_generates() {
+        crate::shadowmotion::release();
+    }
     if generated_each() != 0 || shared_inputs() || wanted().1 != 0 {
         return;
     }
@@ -3033,6 +3105,8 @@ fn streamline_frame(
         SL_EACH.store(count, Relaxed);
         GENERATED_EACH.store(count, Relaxed);
         RUNNING.store(Generator::Dlss.index() as u32 + 1, Relaxed);
+        // From AMD's, whose vectors it corrected.
+        crate::shadowmotion::release();
         tracing::info!(
             generated_each = count,
             "DLSS frame generation: on, {count} generated to each frame of the title ({}x); Streamline presents \

@@ -137,6 +137,7 @@ pub mod shader_replace;
 pub mod sharpen;
 mod memory;
 mod shadow;
+mod shadowmotion;
 mod safecopy;
 mod staging;
 #[cfg(feature = "diagnostics")]

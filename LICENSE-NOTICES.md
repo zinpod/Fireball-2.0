@@ -93,6 +93,10 @@ All of the sources below are GPL-3.0 or GPL-3.0-or-later.
 - **AMD FidelityFX SDK** 1.1.4 (MIT, Copyright (C) 2024 Advanced Micro Devices, Inc.), `FrameInterpolationSwapchainDX12.cpp`: when frame generation's pictures are shown and the present queue of their own (`crates/larp-gpu/src/dlssfg.rs` and `host.rs`) follow its rules, written anew.
 - **deVIant 2** (DanShag/deVIant-2, `7cd5ef8`, GPL-3.0-or-later): queued barriers are recorded before FSR and DLSS record theirs, and an FSR dispatch with sizes or numbers the runtime cannot use is left out.
 
+## Fireball 0.9.9
+
+- **Suspect** (DKSus17/Suspect, `eb76851`, GPL-3.0-or-later): frame generation gives a moving shadow, such as the one under a car, the motion of what casts it (`crates/larp-gpu/src/shadowmotion.rs`, `shadowmotion.hlsl` and its tests, and what `dlssfg.rs` and `fsr.rs` hand it). It began as `fg_shadow_motion` of **LarpCity** (larpcity/larp `b38c5ee2`, `2531ab36`, `2ea96304`, GPL-3.0-or-later), in the form **Amelo32**'s larp gave it (`d3b3ea8c3f`, GPL-3.0-or-later). Changed for Fireball on 2026-12-28.
+
 ## Mesh records (RX 5000 and other cards without mesh shaders)
 
 Fireball 0.9.1 runs the game's mesh programs as a compute pass and a draw ("mesh records") on cards without mesh shaders. The design and the first implementation are from **gabztoo**'s **LumeGX-RDNA1** (GPL-3.0-or-later), https://github.com/gabztoo/LumeGX-RDNA1 (from `6a6555b`), adapted to Fireball's layer in `larp-shader` (`emit/mesh_records.rs`) and `larp-gpu` (`meshrecords.rs`).

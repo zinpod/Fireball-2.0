@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.9 - Less trail behind cars with frame generation
+
+> **Before you update:** nobody has played this version yet. The game can still crash with frame generation on, and we're still looking for the cause. If it crashes, turn frame generation **Off** first. If 0.9.9 is worse for you, open **Other versions** in the launcher and go back to 0.9.8.
+
+**Frame generation**
+
+- **Less of a dark trail behind moving cars** with FSR frame generation. The shadow under a car should now move with the car instead of dragging along the road behind it. Nobody has confirmed this in play yet.
+- Long shadows from a low sun improve only a little. Trails from the car's body or lights stay as they were.
+- It costs a little speed. To turn it off, set the environment variable `FIREBALL_FG_SHADOW_MOTION=0` before you start the launcher.
+
+**Known problems**
+
+- The game can still crash with frame generation on. After a run in which the graphics card stopped responding, the next one starts with frame generation off. **F10** tells you when that happens.
+- The black flicker with frame generation and the red flashes on walls should be better since 0.9.7, but nobody has confirmed either yet.
+- If something goes wrong, use **Save report** in the launcher and send us the file.
+
+**Your shader cache:** keep it. The first start may check it once.
+
 ## 0.9.8 - Frame generation stays on
 
 > **Before you update:** nobody has played this version yet. The game can still crash with frame generation on, and we're still looking for the cause. If it crashes, turn frame generation **Off** first. If 0.9.8 is worse for you, open **Other versions** in the launcher and go back to 0.9.7.

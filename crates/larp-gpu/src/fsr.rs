@@ -510,6 +510,10 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             return;
         }
         let named = title.resources.map(|r| r.resource as This);
+        // Frame generation reads the colour too (`crate::shadowmotion`): FSR's own copy of it, which stays readable until
+        // then, or else the title's.
+        let colour_read = crate::dlssfg::reads_the_colour();
+        let mut colour_copy = None;
         let result = with_dispatch_resources(
             title.resources.map(|r| r.state),
             |i| match i {
@@ -555,8 +559,12 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                         unsafe { (api.dispatch)(handle, &d.header) }
                     });
                     drop(context);
-                    if let Some((_, back)) = firefly {
-                        crate::barriers::record_textures(&list.list, &[back]);
+                    if let Some((copy, back)) = firefly {
+                        if colour_read && result.0 == ffx::OK {
+                            colour_copy = Some((copy, back));
+                        } else {
+                            crate::barriers::record_textures(&list.list, &[back]);
+                        }
                     }
                     // Write the real UAV before with_dispatch_resources restores its layout.
                     if result.0 == ffx::OK && let Some((src, strength, mode)) = external {
@@ -595,12 +603,31 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         code = ffx::OK;
         // The frame's depth, motion vectors and camera, for the frame
         // generated at its present.
+        let title_colour = named[0];
+        let state_of_colour = title.resources[0].state;
+        let readable = state_of_colour & ffx::STATE_COMPUTE_READ != 0;
+        // Not where the title has it upscaled in place: it is written over.
+        let host_colour = (colour_read && colour_copy.is_none() && title_colour != named[OUTPUT])
+            .then(|| crate::resource::host_resource(title_colour))
+            .flatten()
+            .filter(|_| readable || crate::resource::host_side(title_colour).is_some());
+        let moved = host_colour.is_some() && !readable;
+        let move_colour = |from: u32, to: u32| {
+            if moved {
+                let (from, to) = (ffx::legacy_state(from), ffx::legacy_state(to));
+                crate::barriers::title_transition(list, title_colour as usize, u32::MAX, from, to);
+                list.flush_pending_barriers();
+            }
+        };
+        move_colour(state_of_colour, ffx::STATE_COMPUTE_READ);
         crate::dlssfg::dispatched(
             list,
+            state,
             title_list,
             &crate::dlssfg::Dispatched {
                 depth: named[1],
                 vectors: named[2],
+                color: colour_copy.as_ref().map(|(copy, _)| copy).or(host_colour),
                 render: title.render,
                 upscale: title.upscale,
                 vectors_scale: title.vectors_scale,
@@ -613,6 +640,10 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 vectors_at_output: ctx_flags & DISPLAY_RESOLUTION_MV != 0,
             },
         );
+        move_colour(ffx::STATE_COMPUTE_READ, state_of_colour);
+        if let Some((_, back)) = colour_copy {
+            crate::barriers::record_textures(&list.list, &[back]);
+        }
     });
     if !ran {
         if let Some(runtime) = &ctx.runtime {
