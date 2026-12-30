@@ -7112,6 +7112,39 @@ struct Deferred {
     /// for (`crate::list`'s cut at such a write): its submission signals
     /// the host queue's fence right behind it ([`Host::submit`]).
     ends_at_write: bool,
+    /// Work run once the list's submission has signalled its queue's
+    /// fence, given that fence value ([`HostList::after_signal`]).
+    after_signal: Vec<AfterSignal>,
+}
+
+/// A queue's fence value: work that reached it has completed on the GPU.
+/// Adapted from larp-more-better v0.8.1 (Beer, GPL-3.0-or-later).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct QueueFence {
+    pub(crate) queue: usize,
+    pub(crate) value: u64,
+}
+
+impl QueueFence {
+    /// Whether `completed` (the queue's completed fence value) reached it;
+    /// a lost device (`u64::MAX`) reaches nothing.
+    pub(crate) fn reached(self, completed: impl FnOnce(usize) -> u64) -> bool {
+        let done = completed(self.queue);
+        done != u64::MAX && done >= self.value
+    }
+
+    /// Whether the GPU has completed the work behind it.
+    pub(crate) fn is_complete(self) -> bool {
+        self.reached(capture_completed)
+    }
+}
+
+/// Work a list's submission runs after its signal.
+pub(crate) type AfterSignal = Box<dyn FnOnce(QueueFence) + Send>;
+
+/// The completed fence value of `queue` (0 before the host exists).
+pub(crate) fn capture_completed(queue: usize) -> u64 {
+    host().map_or(0, |h| unsafe { h.fences[queue].GetCompletedValue() })
 }
 
 /// Batched handle for deferring multiple buffer refreshes / owned holds under one
@@ -7217,6 +7250,7 @@ impl Deferred {
             #[cfg(feature = "diagnostics")]
             fed_reads,
             ends_at_write,
+            after_signal,
         } = self;
         ALIVE[6].fetch_sub(uploads.len() as u64, Ordering::Relaxed);
         ALIVE[7].fetch_sub(*upload_bytes, Ordering::Relaxed);
@@ -7246,6 +7280,7 @@ impl Deferred {
         #[cfg(feature = "diagnostics")]
         fed_reads.reuse();
         *ends_at_write = false;
+        after_signal.reuse();
     }
 }
 
@@ -7716,6 +7751,9 @@ struct Flight {
     layers: Vec<crate::cardzones::Layer>,
     /// As [`Sent`]'s.
     sent_at: crate::cardzones::Sending,
+    /// When it went to the card, but for the moment it takes to get here
+    /// ([`crate::tickhold`]).
+    at: std::time::Instant,
 }
 
 impl Flight {
@@ -8066,6 +8104,16 @@ fn untold(t: &Touch, newest: &Touch) -> u32 {
 fn bracketed(t: &Touch, f: &Touch, floor: u64) -> u32 {
     let into = floor > f.from;
     f.textures.iter().filter(|(k, u)| u.bracket && (into || !u.write) && !t.textures.contains_key(*k)).count() as u32
+}
+
+/// The compute queue's fence value a list of frame generation's that touches
+/// `own` runs behind ([`Host::behind_picture`]): that of the newest of
+/// `flights` (oldest first) that shares something with it ([`meet`]) or of
+/// which it is not known what it touches; 0 if there is none, which asks for
+/// no wait. Not [`across`], which also waits for flights that name none of
+/// these textures: this list names all it uses.
+fn own_behind(own: &Touch, flights: &[(u64, Option<&Touch>)]) -> u64 {
+    flights.iter().rev().find(|(_, other)| other.is_none_or(|other| meet(own, other).order)).map_or(0, |&(fence, _)| fence)
 }
 
 /// [`Host::graphics_lists`] and [`Host::compute_lists`]: submission `t` to
@@ -13069,6 +13117,11 @@ impl Host {
             match item {
                 Late::Run(mut flight) => {
                     last = flight.number;
+                    // The other queue's work is not what a frame waits in
+                    // line behind.
+                    if flight.queue == crate::queues::GRAPHICS {
+                        crate::tickhold::landed(flight.number, flight.at, landing);
+                    }
                     for (run, &i) in flight.order.iter().enumerate() {
                         crate::cardzones::layers_landed(&mut flight.layers, run, flight.sent_at);
                         read_backs(flight.lists[i].host());
@@ -13260,6 +13313,15 @@ impl Host {
             crate::copystat::compared(from, to - from, written);
             let _ = (from, to);
         }
+    }
+
+    /// Tests: runs closed lists, waits for them (`execute` is synchronous)
+    /// and checks the device stayed live.
+    #[cfg(test)]
+    pub(crate) fn wait_for_t4_test(&self, runs: &[&HostList]) {
+        self.execute(runs);
+        // SAFETY: a plain query of this host's device.
+        unsafe { self.device.GetDeviceRemovedReason() }.expect("test device stayed live");
     }
 
     /// Runs closed lists and waits for them, and with [`late`] for
@@ -13762,6 +13824,7 @@ impl Host {
                 touch: sent.touch,
                 layers: sent.layers,
                 sent_at: sent.sent_at,
+                at: std::time::Instant::now(),
             }));
             items.extend(sent.writes.into_iter().map(|(at, what, bytes, mark)| Late::Write(at, what, bytes, mark)));
             *flying >= LATE_MOST
@@ -13779,6 +13842,30 @@ impl Host {
         // landing wakes: not here, on the thread the frame waits for, nor
         // on the relay, whose landings every settle waits for.)
         Some(submitted)
+    }
+
+    /// Before a list of frame generation's that reads the title's `textures`
+    /// (by host copy): the graphics queue goes behind the compute flights in
+    /// the air that touch one of them ([`own_behind`]), and behind no other.
+    /// Without it the list could copy the shown picture, or a plane of the
+    /// interface over it, before the card had finished writing it. Compute
+    /// work sent later does not wait for the list: the title writes a
+    /// picture again only frames after it was shown. (After Suspect's
+    /// `behind_own`, GPL-3.0-or-later.)
+    pub(crate) fn behind_picture(&self, textures: impl IntoIterator<Item = usize>) {
+        use crate::queues::{COMPUTE, GRAPHICS, WHY_SHARED};
+        let mut touch = Touch::default();
+        for key in textures {
+            touch.textures.insert(key, TexUse { write: false, bracket: true });
+        }
+        // (`None`: the card has run all that was sent to the compute queue.)
+        let behind = self.flights(COMPUTE, 0, |flights, _| own_behind(&touch, flights)).unwrap_or(0);
+        if self.order(GRAPHICS, behind, WHY_SHARED) {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::Relaxed) {
+                tracing::info!("frame generation: waited for compute work that was still on the shown picture (said once)");
+            }
+        }
     }
 
     /// Runs `list`, a closed list of frame generation's
@@ -13873,6 +13960,7 @@ impl Host {
                 touch: sent.touch,
                 layers: sent.layers,
                 sent_at: sent.sent_at,
+                at: std::time::Instant::now(),
             }));
             items.extend(sent.writes.into_iter().map(|(at, what, bytes, mark)| Late::Write(at, what, bytes, mark)));
         }
@@ -14183,6 +14271,9 @@ impl Host {
         }
         crate::vmcalls::set(crate::vmcalls::Phase::Refresh);
         let mut noted = PreludeNotes::default();
+        // Only the raw reflection passes ask to be told of a signal.
+        let raw_reflections = cfg!(test) || crate::rrraw::armed();
+        let mut signalled_work: Vec<AfterSignal> = Vec::new();
         // Where groups of `lists` end ([`Host::send_groups`]).
         let mut ends = SUBMIT_ENDS.take();
         ends.clear();
@@ -14271,6 +14362,9 @@ impl Host {
                 // leave are the textures' from here.
                 list.layouts_submitted();
                 lists.push(Some((*list.list).clone()));
+                if raw_reflections {
+                    list.take_after_signal(&mut signalled_work);
+                }
                 crate::hudless::submitted(list.take_hudless());
             }
             if send_title_list && can_append_prelude(unique && fold_barriers, write_mark, separate) && list.pending_close() {
@@ -14541,6 +14635,9 @@ impl Host {
                 |details| finish_failure(Some(self), details),
             );
             self.card_sent_at(queue, fence);
+            for work in signalled_work.drain(..) {
+                work(QueueFence { queue, value: fence });
+            }
             let (mark, marks) = submission_marks(&marks, fence, split_prelude);
             if let Some(ref mut prelude) = prelude_sends {
                 prelude.finish(mark);
@@ -14714,6 +14811,11 @@ impl Host {
         cut_executed.fire();
         crate::cardzones::layers_unread();
         FINISHED.store(this_submission, Ordering::Release);
+        // The lists have run: any value the queue's fence has passed serves.
+        let value = capture_completed(crate::queues::GRAPHICS);
+        for work in signalled_work.drain(..) {
+            work(QueueFence { queue: crate::queues::GRAPHICS, value });
+        }
         let gpu = prepared.elapsed();
         let prep_us = (prepared - started).as_micros() as u64;
         let gpu_us = gpu.as_micros() as u64;
@@ -15806,7 +15908,19 @@ impl HostList {
         copy: &std::sync::Arc<crate::resource::HostTexture>,
         subresource: u32,
     ) -> Option<u32> {
-        let initial = copy.layout_of(subresource)?;
+        self.layout_from(copy, subresource, None)
+    }
+
+    /// As [`HostList::layout_of_now`], from layout `prefix` in place of the
+    /// submitted one where given. Adapted from larp-more-better v0.8.1
+    /// (Beer, GPL-3.0-or-later), as are the raw reflection helpers below.
+    pub(crate) fn layout_from(
+        &self,
+        copy: &std::sync::Arc<crate::resource::HostTexture>,
+        subresource: u32,
+        prefix: Option<u32>,
+    ) -> Option<u32> {
+        let initial = prefix.or_else(|| copy.layout_of(subresource))?;
         if !self.has_dirty(DIRTY_ENTRIES) {
             return Some(initial);
         }
@@ -15817,6 +15931,101 @@ impl HostList {
             });
             crate::barriers::resolve_subresource_layout(shape, initial, relevant, subresource)
         })
+    }
+
+    /// A concrete subresource-0 layout from this recording or its ordered
+    /// submission prefix (`crate::rrraw`). A pooled copy needs a local
+    /// transition.
+    pub(crate) fn ordered_layout0(
+        &self,
+        copy: &std::sync::Arc<crate::resource::HostTexture>,
+        prefix: Option<u32>,
+    ) -> Option<u32> {
+        use crate::barriers::LAYOUT_KEEP;
+        let initial = if copy.pooled() { LAYOUT_KEEP } else { prefix.unwrap_or(LAYOUT_KEEP) };
+        self.layout_from(copy, 0, Some(initial)).filter(|&layout| layout != LAYOUT_KEEP)
+    }
+
+    /// Notes barrier entries `textures` of `copies` as the title's reader
+    /// would ([`HostList::stated`]); `refine` is kept for the tests' shape.
+    /// The number of entries before them.
+    #[cfg(test)]
+    pub(crate) fn stated_all(
+        &self,
+        copies: &[std::sync::Arc<crate::resource::HostTexture>],
+        textures: &[crate::barriers::Texture],
+        says: &[(usize, bool)],
+        refine: bool,
+    ) -> usize {
+        let _ = refine;
+        let base = self.record.session().entries(|entries| entries.len());
+        for (texture, &(at, written)) in textures.iter().zip(says) {
+            let stated = crate::barriers::stated_layout(texture.layout);
+            copies[at].note_stated_layout0(texture.sub, stated);
+            if stated != crate::barriers::LAYOUT_KEEP {
+                self.stated(&copies[at], texture.sub, stated, written);
+            }
+        }
+        base
+    }
+
+    /// Overlays the layouts left by this closed predecessor in the same
+    /// submission (`crate::rrraw`).
+    #[cfg(test)]
+    pub(crate) fn raw_surface_prefix_layouts(&self, views: &mut crate::rrraw::guides::surfaces::PrefixLayouts) {
+        self.record.session().entries(|entries| {
+            for (copy, sub, layout) in entries.iter() {
+                if *layout == crate::barriers::LAYOUT_KEEP || !crate::barriers::subresource_in_range(copy.shape(), *sub, 0) {
+                    continue;
+                }
+                for (view, prior) in &mut *views {
+                    if std::sync::Arc::ptr_eq(view, copy) {
+                        *prior = Some(*layout);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Like [`HostList::layout_of_now`], but for unpooled DLSS-RR guide
+    /// targets (`crate::rrraw`): if this list has no barrier entry for
+    /// `copy` yet and its submitted layout is still `LAYOUT_UNDEFINED`
+    /// (an earlier list recorded barriers without submitting yet), the
+    /// latest subresource-0 layout recorded across open lists.
+    pub(crate) fn guide_layout_of_now(
+        &self,
+        copy: &std::sync::Arc<crate::resource::HostTexture>,
+        subresource: u32,
+    ) -> Option<u32> {
+        let initial = copy.layout_of(subresource)?;
+        let shape = copy.shape();
+        let mut has_own = false;
+        let resolved = if self.has_dirty(DIRTY_ENTRIES) {
+            self.record.session().entries(|entries| {
+                let relevant = entries.iter().filter_map(|(held, sub, stated)| {
+                    std::sync::Arc::ptr_eq(held, copy).then(|| {
+                        has_own = true;
+                        (*sub, *stated)
+                    })
+                });
+                crate::barriers::resolve_subresource_layout(shape, initial, relevant, subresource)
+            })?
+        } else {
+            crate::barriers::resolve_subresource_layout(shape, initial, [], subresource)?
+        };
+        if subresource == 0 && !has_own && !copy.pooled() && resolved == crate::barriers::LAYOUT_UNDEFINED {
+            let recorded = copy.recorded_layout0();
+            if recorded != crate::barriers::LAYOUT_UNDEFINED {
+                return Some(recorded);
+            }
+        }
+        Some(resolved)
+    }
+
+    /// A GPU work command was recorded on this list (`crate::rrraw`).
+    #[inline]
+    pub(crate) fn mark_work(&self) {
+        self.note_gpu_work();
     }
 
     /// A texture of the layer's own (`crate::resource::HostTexture::rest`)
@@ -17094,6 +17303,17 @@ impl HostList {
     /// As [`HostList::defer`], for work that writes only host memory.
     pub(crate) fn defer_host(&self, work: impl Fn() + Send + 'static) {
         self.deferred().copies.push(Step::Host(Box::new(work)));
+    }
+
+    /// Runs `work` once this list's submission has signalled its queue's
+    /// fence, with that fence value (the work it recorded completes there).
+    pub(crate) fn after_signal(&self, work: impl FnOnce(QueueFence) + Send + 'static) {
+        self.deferred().after_signal.push(Box::new(work));
+    }
+
+    /// Moves the list's after-signal work into `work`.
+    fn take_after_signal(&self, work: &mut Vec<AfterSignal>) {
+        work.append(&mut self.deferred().after_signal);
     }
 
     /// As [`HostList::defer_host`], recording the title-memory range
@@ -18720,6 +18940,7 @@ impl Meter {
         if let Some(before) = self.presented.replace(now) {
             let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
             self.intervals.push(dt_us);
+            crate::cardawake::frame(frame_draws);
             crate::reflex::frame_load(crate::reflex::Load {
                 gpu_wait_us: h_us[HITCH_GPU_WAIT],
                 present_us: h_us[HITCH_PRESENT],
@@ -18993,6 +19214,7 @@ impl Meter {
             crate::dlssfg::line();
             crate::submitahead::line(frames);
             crate::reflex::line();
+            crate::tickhold::line();
             #[cfg(feature = "diagnostics")]
             crate::descriptor::makings_line();
             #[cfg(feature = "diagnostics")]
@@ -19445,6 +19667,8 @@ impl Host {
             if state != D3D12_RESOURCE_STATE_PRESENT {
                 list.ResourceBarrier(&[transition(&back, state, D3D12_RESOURCE_STATE_PRESENT)]);
             }
+            // The raw reflections' per-present reports; nothing unarmed.
+            crate::rrraw::present(copy);
             crate::cardzones::layer_close(list);
             copy.close();
             self.before_drawing_the_picture();
@@ -19452,6 +19676,7 @@ impl Host {
                 Some(i) => {
                     let flown = self.execute_own(copy);
                     p.ahead[i].1 = flown;
+                    crate::tickhold::presented(crate::reflex::presenting_frame(), flown);
                     flown
                 }
                 None => {
@@ -19491,8 +19716,10 @@ impl Host {
                 let hr = p.swap_chain.Present(sync_interval, flags);
                 self.presented_on_screen();
                 crate::reflex::present_call_end(reflex_frame);
+                let present_us = present_t0.elapsed().as_micros() as u64;
                 presented(hr);
-                note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
+                note_hitch_us(HITCH_PRESENT, present_us);
+                crate::tickhold::blocked(reflex_frame, present_us);
                 if xefg {
                     crate::xefg::after_present();
                 }
@@ -22985,6 +23212,24 @@ mod lazy_touch_and_submit_tests {
                 assert_eq!(dirty.swap(0, Ordering::Relaxed), DIRTY_SCRATCH | a | b);
             }
         }
+    }
+
+    #[test]
+    fn frame_generation_waits_for_the_newest_compute_work_on_its_picture() {
+        let using = |key: usize, write: bool| {
+            let mut t = Touch::default();
+            t.textures.insert(key, TexUse { write, bracket: false });
+            t
+        };
+        let mut own = Touch::default();
+        own.textures.insert(1, TexUse { write: false, bracket: true });
+        let (writes, reads, other) = (using(1, true), using(1, false), using(2, true));
+        assert_eq!(own_behind(&own, &[]), 0);
+        assert_eq!(own_behind(&own, &[(3, Some(&other))]), 0, "work on another texture is not waited for");
+        assert_eq!(own_behind(&own, &[(3, Some(&writes)), (4, Some(&writes)), (5, Some(&other))]), 4);
+        // Our list takes the picture to a copy layout and back, which a reader must not meet either.
+        assert_eq!(own_behind(&own, &[(3, Some(&reads))]), 3);
+        assert_eq!(own_behind(&own, &[(3, Some(&writes)), (4, None)]), 4, "what is not known is waited for");
     }
 
     #[test]

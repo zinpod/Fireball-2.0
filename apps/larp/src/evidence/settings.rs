@@ -59,6 +59,7 @@ fn override_value(s: &Setting, text: &str) -> Option<f64> {
         }
         Target::TextureSharpness => larp_gpu::parse_texture_sharpness(t).map(f64::from),
         Target::RayReconstruction
+        | Target::RtxReflections
         | Target::ScreenEffect(_)
         | Target::Hdr
         | Target::FramePacing
@@ -92,6 +93,10 @@ fn override_value(s: &Setting, text: &str) -> Option<f64> {
                 0.0
             };
             (min..=1.5).contains(&n).then_some(n)
+        }
+        Target::YellowTint => {
+            let n = if let Some(p) = t.strip_suffix('%') { p.trim().parse::<f64>().ok()? / 100.0 } else { num()? };
+            (0.0..=1.0).contains(&n).then_some(n)
         }
         Target::HdrPaperWhite => larp_gpu::hdr::parse_paper_white(t).map(f64::from),
         _ => choice(s, t),

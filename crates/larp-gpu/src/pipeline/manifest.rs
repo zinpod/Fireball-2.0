@@ -62,6 +62,8 @@ const RECORD: usize = 32;
 const RUNTIME_ONLY: &[&str] = &[
     // Guards in the title's own code (`apps/larp` `title_guards`, `larp-loader`): nothing of the card's side.
     "LARP_SCRIPT_GUARD",
+    "LARP_EXPOSURE_WAIT",
+    "LARP_YELLOW_TINT",
     "LARP_SCRIPT_NULL",
     "LARP_KIND_LOOKUP_GUARD",
     "LARP_MODEL_NONE_GUARD",
@@ -342,6 +344,16 @@ const RUNTIME_ONLY: &[&str] = &[
     // Serializes a PSO's first bind at run time. Pipelines and blobs are unchanged (#2624).
     "LARP_PSO_FIRST_BIND_LOCK",
     "LARP_PSO_BIND_LOCK",
+    // The card's clocks behind menus and black screens (`crate::cardawake`).
+    "LARP_CARD_AWAKE",
+    // When the game's ticks begin (`crate::tickhold`).
+    "LARP_TICK_HOLD_USEFUL",
+    "LARP_TICK_HOLD_MARGIN_US",
+    "LARP_TICK_HOLD_KEEP",
+    "LARP_TICK_HOLD_BY_FRAME",
+    "LARP_TICK_HOLD_STEADY",
+    "LARP_TICK_HOLD_TURN",
+    "LARP_TICK_HOLD_TIMES",
     // CPU scheduling, audio, streaming and promoted-stage cache knobs.
     "LARP_DISABLE_ECOQOS",
     "LARP_PROMOTED_STAGE_CACHE",
@@ -1217,7 +1229,9 @@ mod tests {
             "LARP_INSTANCE_LIST_GUARD", "LARP_RECORD_POOL", "LARP_NR_DIRECT_LEGACY",
             "LARP_LIGHTING_SPLIT", "LARP_P11_SPLIT", "LARP_FRAME_CATCH_UP",
             "LARP_RT_HITS_KEEP", "LARP_MIRROR_RESTORE",
-            "LARP_WINDOW_FENCE", "LARP_PSO_FIRST_BIND_LOCK", "LARP_PSO_BIND_LOCK", "LARP_DSTORAGE_BARRIER_PRIO", "LARP_DSTORAGE_LAND_PROTECT",
+            "LARP_WINDOW_FENCE", "LARP_PSO_FIRST_BIND_LOCK", "LARP_PSO_BIND_LOCK", "LARP_CARD_AWAKE",
+            "LARP_TICK_HOLD_USEFUL", "LARP_TICK_HOLD_MARGIN_US", "LARP_TICK_HOLD_KEEP", "LARP_TICK_HOLD_BY_FRAME", "LARP_TICK_HOLD_STEADY", "LARP_TICK_HOLD_TURN", "LARP_TICK_HOLD_TIMES",
+            "LARP_DSTORAGE_BARRIER_PRIO", "LARP_DSTORAGE_LAND_PROTECT",
             "LARP_TEXEVENTS_DEFER_BLOCKED", "LARP_THIN_TAIL_BOOST", "LARP_THIN_EARLY_LARGE",
             "LARP_CARRY_STREAM_ISOLATE", "LARP_DEPTH_READ_STICKY",
             "LARP_TRANSIENT_KEEP_ON_STREAM", "LARP_STAND_PREFETCH", "LARP_DESCRIPTOR_COARSE_STRIPES", "LARP_FRAME_PACING", "LARP_FRAME_WAITABLE_TIMER", "LARP_FRAME_FLIP_CAP_ONLY", "LARP_PSO_FIRST_BIND_LOCK",

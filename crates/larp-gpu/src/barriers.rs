@@ -131,6 +131,14 @@ const ACCESS_NO_ACCESS: u32 = 0x8000_0000;
 // D3D12_BARRIER_LAYOUT values; 31 is the console's for a back buffer handed
 // to the display.
 pub(crate) const LAYOUT_UNDEFINED: u32 = u32::MAX;
+/// Raw reflections: a barrier entry that leaves a layout as it was
+/// (from larp-more-better v0.8.1, GPL-3.0-or-later).
+pub(crate) const LAYOUT_KEEP: u32 = u32::MAX - 1;
+/// The layout a barrier leaves its subresources in, `LAYOUT_KEEP` for one
+/// from and to `LAYOUT_UNDEFINED`.
+pub(crate) fn stated_layout(layout: [u32; 2]) -> u32 {
+    if layout == [LAYOUT_UNDEFINED, LAYOUT_UNDEFINED] { LAYOUT_KEEP } else { layout[1] }
+}
 pub(crate) const LAYOUT_COMMON: u32 = 0;
 const LAYOUT_GENERIC_READ: u32 = 1;
 const LAYOUT_RENDER_TARGET: u32 = 2;
@@ -220,12 +228,18 @@ const _: () = assert!(size_of::<Texture>() == size_of::<TextureRecord>());
 /// D3D12 Enhanced Barriers requires for buffer barriers).
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Buffer {
+pub(crate) struct Buffer {
     sync: [u32; 2],
     access: [u32; 2],
     resource: *mut core::ffi::c_void,
     offset: u64,
     size: u64,
+}
+
+impl Buffer {
+    pub(crate) fn whole(sync: [u32; 2], access: [u32; 2], resource: &ID3D12Resource) -> Self {
+        Self { sync, access, resource: resource.as_raw(), offset: 0, size: u64::MAX }
+    }
 }
 
 /// A texture barrier on a host texture (`D3D12_TEXTURE_BARRIER`'s layout):
@@ -242,6 +256,13 @@ pub(crate) struct Texture {
     resource: *mut core::ffi::c_void,
     pub(crate) sub: [u32; 6],
     flags: u32,
+}
+
+#[cfg(test)]
+impl Texture {
+    pub(crate) fn resource(&self) -> *mut core::ffi::c_void {
+        self.resource
+    }
 }
 
 /// Every subresource of a texture, as a barrier's range.
@@ -1545,7 +1566,7 @@ pub(crate) fn records(list: &HostList, buffer: &ID3D12Resource, written: bool) {
     record_buffers(list, &[barrier]);
 }
 
-fn record_buffers(list: &HostList, barriers: &[Buffer]) {
+pub(crate) fn record_buffers(list: &HostList, barriers: &[Buffer]) {
     let group = D3D12_BARRIER_GROUP {
         Type: D3D12_BARRIER_TYPE_BUFFER,
         NumBarriers: barriers.len() as u32,
@@ -2005,6 +2026,19 @@ fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Te
     });
 }
 
+/// Records `barriers` on an already held `ID3D12GraphicsCommandList7`.
+pub(crate) fn record_textures7(list7: &ID3D12GraphicsCommandList7, barriers: &[Texture]) {
+    if !barriers.is_empty() {
+        record(list7, &[], barriers);
+    }
+}
+
+/// Flushes the barriers buffered on `list` before a pass of the layer's own.
+#[inline]
+pub(crate) fn flush(list: &HostList) {
+    list.flush_pending_barriers();
+}
+
 /// D3D12 Enhanced Barriers, "Barrier Ordering": group indices are part of
 /// queue order. Keep a texture prefix *before* a subsequent global, even
 /// when both calls can share one Barrier. Compact each texture run alone.
@@ -2246,6 +2280,11 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         let invalidates_twin = read.publish_layouts(|at, sub, layout, written| {
             list.stated(&read.copies[at], sub, layout, written);
         });
+        if crate::rrraw::state::armed() {
+            for (at, texture, _) in read.statements() {
+                read.copies[at].note_stated_layout0(texture.sub, stated_layout(texture.layout));
+            }
+        }
         if invalidates_twin {
             list.invalidate_twin_contents();
         }
@@ -2333,6 +2372,20 @@ pub(crate) fn sync_wait(list: &HostList) {
     #[cfg(feature = "diagnostics")]
     recorded(list, stats::SITE_SYNC);
 }
+
+/// Makes the next dispatch on `list` see what the dispatches before it wrote, where the title asks for no
+/// wait of its own (`crate::draw`, `EXPOSURE_SUMS`).
+pub(crate) fn compute_wait(list: &HostList) {
+    list.flush_pending_barriers();
+    list.note_barriers(&[COMPUTE_WRITES], &[]);
+    list.bump_indirect_epoch();
+    record(&list.list7, &[COMPUTE_WRITES], &[]);
+}
+
+const COMPUTE_WRITES: Global = Global {
+    sync: [SYNC_COMPUTE_SHADING; 2],
+    access: [ACCESS_UNORDERED_ACCESS; 2],
+};
 
 /// The title's wait for earlier work as [`sync_wait`] records it.
 pub(crate) fn sync_on(list: &ID3D12GraphicsCommandList7) {

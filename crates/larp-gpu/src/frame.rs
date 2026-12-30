@@ -200,6 +200,13 @@ fn wait_for_deadline(deadline: Instant) -> (Duration, Duration) {
     wait_until(deadline, Instant::now, std::thread::sleep)
 }
 
+/// Sleeps for `wait`, as exactly as the frame events do (`crate::tickhold`).
+pub(crate) fn sleep_precise(wait: Duration) {
+    if !wait.is_zero() {
+        wait_for_deadline(Instant::now() + wait);
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Clock {
     start: Instant,

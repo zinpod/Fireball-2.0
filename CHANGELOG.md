@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.9.10 - RTX reflections, faster shaders, less trailing under cars
+
+> **Before you update:** nobody has played this version yet. The game can still crash with frame generation on, and we're still looking for the cause. If it crashes, turn frame generation **Off** first. If 0.9.10 is worse for you, open **Other versions** in the launcher and go back to 0.9.9.
+
+**New: RTX reflections (off by default)**
+
+- Sharper reflections in water, wet roads, glass and cars, cleaned up by Ray Reconstruction itself. Turn it on in the launcher or in **F10**, then restart the game.
+- You need an RTX card with **DLSS** and **Ray Reconstruction** on. 12 GB of video memory is advised, and it takes about 10 to 15% more of your graphics card. If something looks wrong, turn it off again.
+
+**Speed**
+
+- **Faster shaders:** 55 of the game's fog, cloud, lamp and image-smoothing programs now have a leaner version. The gain depends on your card and the scene, and we haven't measured it. If the picture looks wrong, set the environment variable `FIREBALL_NEW_SHADERS=0` before you start the launcher.
+- **Less work for your processor** in a few busy places of the game's own code.
+- **Draw distance now works on objects too.** Until now it only changed the grass. If you play below 100%, far-away objects now lose detail sooner, which takes work off your processor. Above 100% they keep it longer and cost more.
+
+**Picture**
+
+- **Ray Reconstruction** should look steadier, with less grain when you stand still.
+- **DLSS, FSR and XeSS** no longer get broken pixels to work with. Those could turn into small black squares that fade over a few frames.
+- **Trees** set to High or Ultra no longer vanish at a distance.
+- **Hair** no longer glows in the sun when ray-traced local shadows are on Low.
+- **Power cables** should look less frayed.
+
+**Frame generation**
+
+- **Less trailing under and behind cars** with FSR frame generation. 0.9.9 missed the faint shading under a car and most longer shadows. Both should now stay with the car.
+- The shadow fix now gets ready as soon as frame generation turns on. In 0.9.9 it could take more than a minute to start working.
+- Frame generation now waits until the picture is finished before it uses it. This may help with flicker.
+
+**Sun and colours**
+
+- **The sun and warm lights should look less yellow**, most of all with HDR on. If you never picked an HDR peak brightness, Fireball now chooses a slightly lower one that fits your screen. If you did pick one, set it back to **Default** to get this. **F10** warns you when your number is too high for your screen.
+- **New setting: Yellow tint**, in the launcher and in **F10**. Lower it for a cooler picture. 100% is the game's own look and the default.
+
+**Smoothness and stability**
+
+- **RTX cards:** Fireball now times the start of each frame itself when Reflex is on, V-Sync is off, and frame generation is off or set to DLSS 2x. This should give more FPS. If it feels worse, set the environment variable `FIREBALL_SL_REFLEX_SLEEP=always` before you start the launcher.
+- **Graphics cards stay awake in menus and on loading screens**, so the first moments back in the game should stutter less. NVIDIA cards gain the most. Your card uses a bit more power there. `FIREBALL_CARD_AWAKE=0` turns it off.
+- **NVIDIA cards:** a guard against one kind of driver crash. We don't know yet if it stops the crashes you've had. If you lose FPS, try `FIREBALL_PSO_BIND_LOCK=first`.
+- **Guards against three freezes** in which the game stops for good and closes itself half a minute later.
+
+**Known problems**
+
+- RTX reflections and the faster shaders haven't been tried in the game yet. Tell us if you see wrong colours, blocks or flicker.
+- The game can still crash with frame generation on. After a run in which the graphics card stopped responding, the next one starts with frame generation off. **F10** tells you when that happens.
+- Cars can still trail a little when their shadow crosses other shadows, such as those of trees. Doubled edges beside a car aren't fixed.
+- The black flicker with frame generation and the red flashes on walls should be better since 0.9.7, but nobody has confirmed either yet.
+- If something goes wrong, use **Save report** in the launcher and send us the file.
+
+**Your shader cache:** keep it. Fireball prepares the game's shaders again once after this update, so the first start takes longer than usual.
+
 ## 0.9.9 - Less trail behind cars with frame generation
 
 > **Before you update:** nobody has played this version yet. The game can still crash with frame generation on, and we're still looking for the cause. If it crashes, turn frame generation **Off** first. If 0.9.9 is worse for you, open **Other versions** in the launcher and go back to 0.9.8.

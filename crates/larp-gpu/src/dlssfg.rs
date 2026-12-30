@@ -641,6 +641,41 @@ pub fn set_camera_source(source: fn() -> Option<Camera>) {
     let _ = CAMERA_SOURCE.set(source);
 }
 
+/// The title's viewport camera on the thread that records its upscaler dispatch, as the raw reflections'
+/// fallback pose: world-to-view rotation (right-handed, `-Z` forward), position and lens scale.
+/// `None` where there is no record, or it is of another lens than the dispatch's.
+pub(crate) fn viewport_pose(planes: [f32; 2], fov: f32) -> Option<([[f32; 4]; 4], [f32; 3], [f32; 2])> {
+    pose_of(&CAMERA_SOURCE.get().and_then(|read| read())?, planes, fov)
+}
+
+fn pose_of(camera: &Camera, planes: [f32; 2], fov: f32) -> Option<([[f32; 4]; 4], [f32; 3], [f32; 2])> {
+    let m = camera.matrix;
+    if !m.iter().flatten().all(|v| v.is_finite()) {
+        return None;
+    }
+    let dot = |a: usize, b: usize| (0..3).map(|k| m[a][k] * m[b][k]).sum::<f32>();
+    if !(0..3).all(|i| (0..3).all(|j| (dot(i, j) - f32::from(u8::from(i == j))).abs() < 0.02)) {
+        return None;
+    }
+    let close = |a: f32, b: f32| (a - b).abs() <= 1e-3 * a.abs().max(b.abs());
+    let camera_fov = camera.fov_degrees.to_radians();
+    if !(close(camera.near.min(camera.far), planes[0].min(planes[1]))
+        && close(camera.near.max(camera.far), planes[0].max(planes[1]))
+        && close(camera_fov, fov)
+        && camera.aspect > 0.1
+        && camera.aspect < 10.0)
+    {
+        return None;
+    }
+    let mut rotation = [[0.0; 4]; 4];
+    for (r, row) in rotation.iter_mut().take(3).enumerate() {
+        *row = [m[0][r], m[1][r], m[2][r], 0.0];
+    }
+    rotation[3][3] = 1.0;
+    let sy = 1.0 / (camera_fov * 0.5).tan();
+    Some((rotation, [m[3][0], m[3][1], m[3][2]], [sy / camera.aspect, sy]))
+}
+
 /// Asks each generator whether it is there, and keeps the answers for
 /// [`offered`]: Streamline, set up when the host device was made, and AMD's
 /// runtime, once [`crate::ffx::prepare`] loaded it. The lines to print:
@@ -2579,6 +2614,7 @@ fn switch(
     invalidate_inputs(true);
     GENERATED_EACH.store(wanted, Relaxed);
     RUNNING.store(generator.index() as u32 + 1, Relaxed);
+    crate::shadowmotion::prepare(generator == Generator::Fsr);
     tracing::info!(
         generated_each = wanted,
         own_present_queue = crate::host::own_present_queue(),
@@ -2781,6 +2817,7 @@ pub(crate) fn present(
     let mut failure: Option<String> = None;
     let swap_chain = p.swap_chain.as_raw();
     let frame_ms = step.as_secs_f32() * 1000.0;
+    host.behind_picture(std::iter::once(&**shown).chain(over.iter().map(|plane| plane.0)).map(|t| std::ptr::from_ref(t) as usize));
     // A faulted FidelityFX call may have left our list half recorded: it is
     // not submitted (`crate::ffx::guarded`).
     let ran = p.run_if(host, |list| {
@@ -3236,6 +3273,8 @@ fn streamline_frame(
     let mut field = p.warp_field.take();
     let mut field_recorded = false;
     let mut field_failed = false;
+    // (The layer's interface planes are not in this list.)
+    host.behind_picture([Arc::as_ptr(shown) as usize]);
     let ran = p.run(host, |list| {
         // SAFETY: an open list of ours; the title's picture read where its
         // layout holds a copy's read or bracketed to where one does; our
@@ -3862,6 +3901,27 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn viewport_pose_puts_the_eye_at_the_origin_and_forward_on_positive_z() {
+        let (sin, cos) = 0.6f32.sin_cos();
+        let camera = super::Camera {
+            matrix: [[cos, sin, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [sin, -cos, 0.0, 0.0], [10.0, -20.0, 5.0, 1.0]],
+            near: 0.1, far: 5000.0, fov_degrees: 50.0, aspect: 2.4,
+        };
+        let fov = 50f32.to_radians();
+        let (rotation, position, scale) = super::pose_of(&camera, [5000.0, 0.1], fov).unwrap();
+        let lh = crate::rrhit::GpuCamera::from_rh_pose(rotation, position, scale).unwrap().world_to_view_lh;
+        let at = |p: [f32; 3]| -> [f32; 3] { std::array::from_fn(|j| (0..3).map(|i| p[i] * lh[i][j]).sum::<f32>() + lh[3][j]) };
+        assert!(at(position).iter().all(|v| v.abs() < 1e-4));
+        // One unit ahead is against the record's `back` row; one unit right is along its first.
+        let ahead = at([10.0 - sin, -20.0 + cos, 5.0]);
+        assert!(ahead[0].abs() < 1e-4 && ahead[1].abs() < 1e-4 && (ahead[2] - 1.0).abs() < 1e-4, "{ahead:?}");
+        let right = at([10.0 + cos, -20.0 + sin, 5.0]);
+        assert!((right[0] - 1.0).abs() < 1e-4 && right[2].abs() < 1e-4, "{right:?}");
+        assert!((scale[1] / scale[0] - 2.4).abs() < 1e-4);
+        assert!(super::pose_of(&camera, [5000.0, 0.1], fov * 1.1).is_none(), "another lens");
+    }
+
     #[test]
     fn only_pausing_dlss_keeps_streamline_resources() {
         use super::{Generator, retain_when_off};

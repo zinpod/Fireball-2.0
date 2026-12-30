@@ -39,6 +39,9 @@ mod water;
 /// instead drop the bind so the next draw can retry it.
 type Lookup<T> = Result<Option<T>, UploadUnavailable>;
 
+/// The raw token a compute bind chose and the frame it ran for (`crate::rrraw`).
+type RawBinding = (crate::rrraw::state::Token, Option<crate::rrraw::state::BootFrame>);
+
 /// A root argument as the title set it.
 #[derive(Debug, Clone, Default)]
 enum Root {
@@ -269,6 +272,25 @@ fn quad_report(frames: f64) {
 pub(crate) fn opt_flag(name: &str) -> bool {
     std::env::var(name).map_or(true, |v| {
         !matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false")
+    })
+}
+
+/// The program that sums up the picture's brightness for the title's automatic exposure. It works on a
+/// histogram that the dispatch right before it empties, and the title asks for no wait between the two:
+/// a card that runs both at once measures a wrong brightness, and the picture is too bright or too golden.
+/// From recompdev/tequila dc9231d (`draw.rs`), there from larp-more-better v0.6.1, GPL-3.0-or-later.
+const EXPOSURE_SUMS: &str = "214cae4f6e1ef745";
+
+fn waits_for_histogram(on: bool, compute: bool, hash: &str) -> bool {
+    on && compute && hash == EXPOSURE_SUMS
+}
+
+/// Whether a dispatch of `p` is ordered after the ones before it ([`EXPOSURE_SUMS`]);
+/// `LARP_EXPOSURE_WAIT=0`: never.
+fn exposure_waits(p: &crate::pipeline::host::HostPipeline) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    p.stages.first().is_some_and(|s| {
+        waits_for_histogram(*ON.get_or_init(|| opt_flag("LARP_EXPOSURE_WAIT")), p.compute, s.shader.hash.as_str())
     })
 }
 
@@ -766,6 +788,9 @@ pub(crate) struct State {
     noted_pipelines: crate::host::FastSet<usize>,
     /// Buffered free-threaded `IUnknown` holds flushed via `HostList::keep_batch`.
     kept_unk: Vec<KeptUnk>,
+    /// Raw reflections: the raw token of the bound compute program, taken by
+    /// its dispatch; none until a raw boot binds one (`crate::rrraw`).
+    raw_binding: Option<Box<RawBinding>>,
     /// Recording, title refresh epoch and buffer sequence.
     cbv_cache_key: (u64, u64, u64),
     cbv_epoch: u64,
@@ -6237,6 +6262,7 @@ impl State {
             kept_ptrs,
             noted_pipelines,
             kept_unk,
+            raw_binding,
             cbv_cache_key,
             cbv_epoch,
             cbv_gpu_cache,
@@ -6353,6 +6379,7 @@ impl State {
         kept_ptrs.clear();
         noted_pipelines.clear();
         kept_unk.reuse();
+        *raw_binding = None;
         *cbv_cache_key = Default::default();
         *cbv_epoch = 0;
         cbv_gpu_cache.clear();
@@ -7544,7 +7571,12 @@ impl State {
         }
         // By host object: a title pipeline released and another made at its
         // address is another host pipeline (the list keeps the old one).
-        if self.host_pipeline != p.pso.as_raw() as usize {
+        // Raw reflections: a raw token runs the program's raw sibling (same
+        // root signature) where one was made; one relaxed load on a stock boot.
+        let raw_token = self.raw_bind_token(p, compute);
+        let pso = if raw_token == crate::rrraw::state::Token::STOCK { &p.pso } else { p.bound_pso(raw_token) };
+        let stock = pso.as_raw() == p.pso.as_raw();
+        if self.host_pipeline != pso.as_raw() as usize {
             let list_id = list.id();
             if self.kept_list != list_id {
                 self.kept_list = list_id;
@@ -7555,7 +7587,8 @@ impl State {
             // SAFETY: an open list and a live pipeline. A PSO's first bind is
             // not run on two threads at once (`FirstBind`, #2624).
             let set_pipeline = || {
-                p.first_bind.run(p.pso.as_raw() as usize, || unsafe { l.SetPipelineState(&p.pso) })
+                let turn = if stock { &p.first_bind } else { p.first_bind_of(pso) };
+                turn.run(pso.as_raw() as usize, || unsafe { l.SetPipelineState(pso) })
             };
             if let Some(trace) = &p.bind_trace {
                 let (bind, elapsed_us) = if compute {
@@ -7579,12 +7612,12 @@ impl State {
             } else {
                 set_pipeline();
             }
-            self.host_pipeline = p.pso.as_raw() as usize;
+            self.host_pipeline = pso.as_raw() as usize;
             if self.noted_pipelines.insert(self.host_pipeline) {
                 list.used_pipeline(&p.name);
             }
             // The title may release the pipeline before it submits the list.
-            self.keep_unk(list, self.host_pipeline, p.pso_unk.as_ref());
+            self.keep_unk(list, self.host_pipeline, if stock { p.pso_unk.as_ref() } else { None });
         }
         // Hoist per-draw invariant view-heap, live-serial, and epoch setup once
         // across all stages (VS/MS + PS) instead of repeating it 2-3 times per draw.
@@ -9048,7 +9081,7 @@ impl State {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        self.observe_rr_dispatch(p);
+        self.observe_rr_dispatch(list, p);
         let asked = [x, y, z];
         let groups = if threads { groups_of(p, asked) } else { asked };
         let ([x, y, z], clamped) = clamp_direct_dispatch(groups, p.group_base.is_some());
@@ -9085,6 +9118,9 @@ impl State {
             self.rect_indirect_cache = None;
             list.bump_indirect_epoch();
         }
+        if exposure_waits(p) {
+            crate::barriers::compute_wait(list);
+        }
         match p.group_base {
             Some((param, dword)) if x > crate::indirect::PART => {
                 // More than the host runs in one dimension: in parts.
@@ -9108,6 +9144,9 @@ impl State {
         self.note_views(list, true, None);
         inc_dispatched();
         crate::pipeline::note_primary_gather_neutral_dispatch(p, "direct");
+        if crate::rrraw::armed() && ![x, y, z].contains(&0) {
+            self.raw_dispatched(list, p);
+        }
         // Low-end mode: the stand-ins for traced light after the programs they follow (`lighting`).
         if let Some(role) = p.stages.first().and_then(|s| s.shader.lighting.ambient)
             && ![x, y, z].contains(&0)
@@ -10257,11 +10296,125 @@ impl State {
         }
     }
 
-    fn observe_rr_dispatch(&self, p: &HostPipeline) {
+    fn view_heap(&self) -> Option<(usize, &'static crate::descriptor::Heap)> {
+        self.heaps
+            .iter()
+            .filter(|&&h| h != 0)
+            .map(|&h| (h, crate::descriptor::heap(h as This)))
+            .find(|(_, h)| !h.samplers())
+    }
+
+    /// Raw reflections: the view at dword `dwords` of root table `slot` of the bound view heap, as the
+    /// raw chain reads it (a placed texture as the resource made for its memory).
+    fn raw_view_at(&self, compute: bool, slot: usize, dwords: u64) -> Option<View> {
+        let (_, heap) = self.view_heap()?;
+        heap.host()?;
+        let &Root::Table(base) = self.roots_ref(compute).get(slot)? else { return None };
+        let handle = crate::rrhit::checked_descriptor_handle(base, dwords, heap.start, heap.end())?;
+        // Placed heaps can have unreadable backing. Probe before the
+        // descriptor module's stripe-coherent read of the live record.
+        if !crate::host::read_title(handle as *const u8, &mut [0; 16]) {
+            return None;
+        }
+        let view = crate::descriptor::view(handle)?;
+        Some(crate::descriptor::host::placed_texture(&view).unwrap_or(view))
+    }
+
+    /// Raw reflections: the raw token a compute bind of `p` runs under; stock on an unarmed boot.
+    fn raw_bind_token(&mut self, p: &HostPipeline, compute: bool) -> crate::rrraw::state::Token {
+        use crate::rrraw::state::{self, Token};
+        if !compute || !crate::rrraw::armed() {
+            return Token::STOCK;
+        }
+        let program = p.raw_program();
+        let boot = program.filter(|program| state::role_of(*program).is_some()).and_then(|_| state::boot_frame());
+        let token = match program.filter(|program| state::program_bit(*program) != 0) {
+            Some(program) => boot.map_or_else(
+                || crate::rrraw::bind_token(program, &|slot, dwords| self.raw_view_at(true, slot, dwords)),
+                |frame| frame.token,
+            ),
+            None => Token::STOCK,
+        };
+        if let Some(binding) = self.raw_binding.as_deref_mut() {
+            *binding = (token, boot);
+        } else if token != Token::STOCK || boot.is_some() {
+            self.raw_binding = Some(Box::new((token, boot)));
+        }
+        p.prepare_raw_frame();
+        token
+    }
+
+    fn take_raw_binding(&mut self) -> RawBinding {
+        let stock = (crate::rrraw::state::Token::STOCK, None);
+        self.raw_binding.as_deref_mut().map_or(stock, |binding| std::mem::replace(binding, stock))
+    }
+
+    /// Raw reflections: notes what a dispatch of `p` ran and lets the raw chain record after it.
+    fn raw_dispatched(&mut self, list: &HostList, p: &HostPipeline) {
+        let Some(program) = p.raw_program() else {
+            return;
+        };
+        let (token, boot) = self.take_raw_binding();
+        if crate::rrraw::state::program_bit(program) != 0 {
+            p.raw_executed(list, program, token, boot, self.host_pipeline);
+        }
+        if crate::rrraw::dispatched(list, program, &|slot, dwords| self.raw_view_at(true, slot, dwords), boot) {
+            self.after_foreign(list);
+        }
+    }
+
+    /// Raw reflections: a full-screen draw of the title's trace pass gives the raw chain its views.
+    fn raw_trace_drawn(&self, list: &HostList, p: &HostPipeline) {
+        if crate::rrraw::trace_stages(p.raw_programs()) {
+            crate::rrraw::trace_drawn(list, self.viewports.first().map(|v| [v.TopLeftX, v.TopLeftY, v.Width, v.Height]), &|slot, dwords| {
+                self.raw_view_at(false, slot, dwords)
+            });
+        }
+    }
+
+    /// Read the resolve's two compute tables from the bound view heap.
+    /// Only the SRV is required. rrhit decides whether a missing size is
+    /// unambiguous for this texture and the current rendering resolution.
+    fn rr_resolve_lookup(&self) -> Option<(usize, Option<[f32; 2]>)> {
+        let (_, heap) = self.view_heap()?;
+        // Only shader-visible heaps have a host. Use the title's extent,
+        // excluding the dynamic slots the host adds to the heap.
+        heap.host()?;
+        self.rr_resolve_views(heap.start, heap.end())
+    }
+
+    fn rr_resolve_views(&self, start: u64, end: u64) -> Option<(usize, Option<[f32; 2]>)> {
+        let view = |(slot, dwords): (usize, u64)| {
+            let &Root::Table(base) = self.compute.get(slot)? else { return None };
+            let handle = crate::rrhit::checked_descriptor_handle(base, dwords, start, end)?;
+            // Placed heaps can have unreadable backing. Probe before the
+            // descriptor module's stripe-coherent read of the live record.
+            if !crate::host::read_title(handle as *const u8, &mut [0; 16]) {
+                return None;
+            }
+            crate::descriptor::view(handle)
+        };
+        let View::Shader(source, _) = view(crate::rrhit::VIEW)? else { return None };
+        let size = match view(crate::rrhit::REFL_CBV) {
+            Some(View::Constant(addr, bytes)) => crate::rrhit::read_cbv_refl_size(addr, bytes),
+            _ => None,
+        };
+        Some((source, size))
+    }
+
+    fn observe_rr_dispatch(&self, list: &HostList, p: &HostPipeline) {
         if !crate::rr::ready() {
             return;
         }
-        if p.stages.iter().any(|s| s.shader.hash == "71883e40620a567a") {
+        if p.stages.iter().any(|s| s.shader.hash == crate::rrhit::RESOLVE) {
+            if crate::rrhit::wanted() {
+                let frame = crate::rrhit::current_frame();
+                if let Some((resource, cbv_refl_size)) = self.rr_resolve_lookup() {
+                    crate::rrhit::snapshot(list, resource, cbv_refl_size, frame);
+                } else {
+                    crate::rrhit::invalidate_for_frame(frame);
+                }
+            }
             let words = self.probe_view_words(true, 1, 152, 0, 120);
             if !words.is_empty() {
                 crate::rr::note_view(&words);
@@ -10273,6 +10426,7 @@ impl State {
             crate::rr::note_hit_distance(resource);
         }
     }
+
     /// The host slot of the title's slot that the table entry `u` names,
     /// made from the title's record, and the memory of its view made
     /// readable for the draw.
@@ -13799,6 +13953,13 @@ impl State {
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
             inc_drawn();
+            if crate::rrraw::armed()
+                && vertices == 3
+                && instances == 1
+                && let Some(p) = crate::pipeline::peek_host_pipeline(self.pipeline as This)
+            {
+                self.raw_trace_drawn(list, p);
+            }
         }
         self.queried(list, ran);
         if !ran {
@@ -14454,7 +14615,7 @@ impl State {
             return false;
         }
         if exec_kind == DISPATCH {
-            self.observe_rr_dispatch(p);
+            self.observe_rr_dispatch(list, p);
         }
         // Only buffer-storing or replaced pipelines can modify buffers read by
         // subsequent draws. For graphics/mesh draws `bind` already bumped
@@ -14502,6 +14663,26 @@ impl State {
         // SAFETY: an open list with everything set; the scratch buffer and
         // host copies are kept alive by the list, and the signature is cached on `self.last_sig`.
         let signature = &self.last_sig.2.as_ref().unwrap().0;
+        if kind == DISPATCH && exposure_waits(p) {
+            crate::barriers::compute_wait(list);
+        }
+        // Raw reflections: a raw program's counted dispatch runs behind a gate of its own count.
+        let raw_gate = if kind == DISPATCH && crate::rrraw::armed() {
+            counter.as_ref().zip(p.raw_program()).and_then(|((counter, address), program)| {
+                crate::rrraw::state::role_of(program)?;
+                Some(if crate::rrraw::indirect::supported(program) {
+                    crate::rrraw::indirect::prepare(list, &counter.buffer, counter.offset(*address))
+                } else {
+                    Err("the raw indirect program requires a known dispatch count")
+                })
+            })
+        } else {
+            None
+        };
+        let (count_resource, count_offset) = match raw_gate.as_ref() {
+            Some(Ok(gate)) => (Some(gate.buffer()), 0),
+            _ => (counter.as_ref().map(|(s, _)| &s.buffer), counter.as_ref().map_or(0, |(s, at)| s.offset(*at))),
+        };
         if let Some((param, dword)) = parts {
             unsafe {
                 for part in 0..active_parts {
@@ -14519,8 +14700,8 @@ impl State {
                     max,
                     bounded,
                     at,
-                    counter.as_ref().map(|(s, _)| &s.buffer),
-                    counter.as_ref().map_or(0, |(s, at)| s.offset(*at)),
+                    count_resource,
+                    count_offset,
                 )
             }
         }
@@ -14533,6 +14714,18 @@ impl State {
         if kind == DISPATCH {
             inc_dispatched();
             crate::pipeline::note_primary_gather_neutral_dispatch(p, "indirect");
+            if crate::rrraw::armed() {
+                match raw_gate {
+                    Some(Ok(gate)) => gate.run(list, || self.raw_dispatched(list, p)),
+                    Some(Err(why)) => {
+                        if let (_, Some(frame)) = self.take_raw_binding() {
+                            crate::rrraw::state::boot_refused(frame, why);
+                        }
+                    }
+                    None if counter.is_none() => self.raw_dispatched(list, p),
+                    None => {}
+                }
+            }
             // Low-end mode: the stand-in for reflections after the sky miss program (`lighting`).
             if let Some(role @ (crate::ambient::Role::Miss | crate::ambient::Role::Alpha)) =
                 p.stages.first().and_then(|s| s.shader.lighting.ambient)
@@ -17426,6 +17619,16 @@ mod tests {
         assert!(slots.needs_byte_views(&[64]));
         assert!(!Reads { slot_bits: Some(&[1, 2]), ..reads }.needs_byte_views(&[63, 64]));
         assert!(!slots.needs_byte_views(&[65, 128]));
+    }
+
+    #[test]
+    fn only_the_exposures_sums_wait_for_the_histogram() {
+        assert!(waits_for_histogram(true, true, "214cae4f6e1ef745"));
+        assert!(!waits_for_histogram(false, true, "214cae4f6e1ef745"));
+        assert!(!waits_for_histogram(true, false, "214cae4f6e1ef745"));
+        for other in ["", "214cae4f6e1ef74", "214cae4f6e1ef7450", "7c649c422f6208e4"] {
+            assert!(!waits_for_histogram(true, true, other), "{other}");
+        }
     }
 
     #[test]

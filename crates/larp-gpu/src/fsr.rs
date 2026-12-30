@@ -537,6 +537,23 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                             _ => ffx::Resource::NONE,
                         };
                     }
+                    // The colour (where the pass above left it) and the motion vectors without
+                    // their broken texels: FSR makes those black and keeps them in its history.
+                    let readable = |i: usize| stated[i] & ffx::STATE_COMPUTE_READ != 0;
+                    if let [Some(color), _, Some(vectors), ..] = &host
+                        && readable(0)
+                        && readable(2)
+                    {
+                        let color = if firefly.is_some() { None } else { Some(*color) };
+                        let cleaned = crate::dlss::cleaned_inputs(
+                            list, state, ctx_flags, color, vectors, title.render, title.upscale,
+                        );
+                        for (slot, copy) in [0, 2].into_iter().zip(&cleaned) {
+                            if let Some(copy) = copy {
+                                d.resources[slot] = ffx::resource(copy, ffx::STATE_COMPUTE_READ);
+                            }
+                        }
+                    }
                     let output = d.resources[OUTPUT].resource;
                     let hdr = ctx_flags & HIGH_DYNAMIC_RANGE != 0;
                     let mode = crate::sharpen::mode();

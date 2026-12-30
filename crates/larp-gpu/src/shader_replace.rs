@@ -182,10 +182,53 @@ macro_rules! promotion_contract {
 }
 
 const PROMOTIONS: &[(&str, [&str; 4])] = &[
+    promotion_contract!("0184869d6e47e5fa.compute"),
+    promotion_contract!("037ba4fa5aecbf89.compute"),
+    promotion_contract!("0a4eca09cad151c0.compute"),
+    promotion_contract!("117143a278e9a631.compute"),
+    promotion_contract!("26cf79a814c4a7c8.compute"),
+    promotion_contract!("2862e80ae0bfbd1f.compute"),
+    promotion_contract!("2da4beb386509b77.compute"),
     promotion_contract!("2dc364df5d3278b8.compute"),
+    promotion_contract!("34992f2b65a789a5.compute"),
     promotion_contract!("34fb51b8a0312e82.compute"),
+    promotion_contract!("481d8caa494c661c.compute"),
+    promotion_contract!("488b12f581b37bfc.compute"),
+    promotion_contract!("577248728544d74b.compute"),
+    promotion_contract!("5d31643ffcd84085.compute"),
+    promotion_contract!("5e197ce95da2d6ad.compute"),
+    promotion_contract!("731a39171b568298.compute"),
+    promotion_contract!("756fa3f4e4b4e935.compute"),
+    promotion_contract!("776d835da5ffa646.compute"),
+    promotion_contract!("84eafa50504bc9ef.compute"),
+    promotion_contract!("85f8e9aba7fde2a6.compute"),
+    promotion_contract!("87df99711607dd60.compute"),
+    promotion_contract!("8a7b68076089f7a8.compute"),
+    promotion_contract!("8bbcbda6008eaa37.compute"),
+    promotion_contract!("90f66a7ce8cd6085.compute"),
+    promotion_contract!("915ed81ea580a276.compute"),
+    promotion_contract!("919bafe017d59512.compute"),
     promotion_contract!("940c2635dc1312f4.compute"),
+    promotion_contract!("982f3cccd5c04294.compute"),
+    promotion_contract!("9c6637ef8c1f1d96.compute"),
+    promotion_contract!("a76402b7158613cf.compute"),
+    promotion_contract!("b2b1ea29bc3987db.compute"),
+    promotion_contract!("b3077d23eaff71b8.compute"),
+    promotion_contract!("b4939788e50c1ed7.compute"),
+    promotion_contract!("bba90b2f0ff2eada.compute"),
+    promotion_contract!("bc6ca78d5425c179.compute"),
+    promotion_contract!("c33149466b5352ed.compute"),
+    promotion_contract!("c7feccae4e01e454.compute"),
+    promotion_contract!("ce30cb330ef34306.compute"),
+    promotion_contract!("d9978c76c746d809.compute"),
+    promotion_contract!("db18772fff8e2c62.compute"),
+    promotion_contract!("dd1a1a8167ae636e.compute"),
+    promotion_contract!("df11dcd012cd7382.compute"),
+    promotion_contract!("df3aef23e6df0b24.compute"),
+    promotion_contract!("e5008781a83e9e6d.compute"),
+    promotion_contract!("ede59e0c382bd4d9.compute"),
     promotion_contract!("f0c91b4d2578f5bf.compute"),
+    promotion_contract!("fd46520032208bed.compute"),
 ];
 
 /// A usable file of the folder.
@@ -344,6 +387,9 @@ impl File {
 // system memory on Blackwell with the 616-620 Windows drivers (#552, #576).
 const SHADOW: ReplacementKey = (ReplacementHash(0x191e_caed_66ee_a3b1), "compute");
 
+/// `CS_GenerateMaterialMasks`.
+const MATERIAL_MASKS: ReplacementKey = (ReplacementHash(0xf0c9_1b4d_2578_f5bf), "compute");
+
 // iws322112 via lucasreis1 (vodka-rdna #51) and m0rsec (VODKA #1192,
 // RX 7900 GRE on RADV). The portable CS_FormulaOperation uses the
 // null slot and shared constant-buffer view from view_heap_layout.hlsli.
@@ -351,6 +397,193 @@ const FACE_RIG: ReplacementKey = (ReplacementHash(0x0aa7_9340_9479_4dbf), "compu
 
 fn face_rig_supported(amd: bool, wine: bool, wave: u32, null: u32, heap_view: u32) -> bool {
     amd && wine && wave == 64 && null == 999_999 && heap_view == 606_783
+}
+
+/// The programs written for Tequila that came with 0.9.10: fog, clouds, lamps,
+/// tiled lighting, the exposure grid and the temporal passes. Nobody had played
+/// with them here, so `LARP_NEW_SHADERS=0` runs their translations instead.
+const ADDED: &[u64] = &[
+    0x0184_869d_6e47_e5fa,
+    0x037b_a4fa_5aec_bf89,
+    0x0a4e_ca09_cad1_51c0,
+    0x1171_43a2_78e9_a631,
+    0x11bb_ed94_ee7a_3243,
+    0x19ac_d330_dacc_8f32,
+    0x1cd9_bc63_4417_a981,
+    0x26cf_79a8_14c4_a7c8,
+    0x2809_db6c_31de_483d,
+    0x2862_e80a_e0bf_bd1f,
+    0x2af1_5279_e972_b948,
+    0x2da4_beb3_8650_9b77,
+    0x3499_2f2b_65a7_89a5,
+    0x481d_8caa_494c_661c,
+    0x488b_12f5_81b3_7bfc,
+    0x48e7_4d16_cbfa_45e3,
+    0x5630_e9f8_8a7b_f24d,
+    0x5772_4872_8544_d74b,
+    0x5d31_643f_fcd8_4085,
+    0x5e19_7ce9_5da2_d6ad,
+    0x6318_f669_e4f1_7d65,
+    0x731a_3917_1b56_8298,
+    0x756f_a3f4_e4b4_e935,
+    0x776d_835d_a5ff_a646,
+    0x7e39_ed4b_9938_3eeb,
+    0x84ea_fa50_504b_c9ef,
+    0x85f8_e9ab_a7fd_e2a6,
+    0x87df_9971_1607_dd60,
+    0x8a7b_6807_6089_f7a8,
+    0x8bbc_bda6_008e_aa37,
+    0x90f6_6a7c_e8cd_6085,
+    0x915e_d81e_a580_a276,
+    0x919b_afe0_17d5_9512,
+    0x982f_3ccc_d5c0_4294,
+    0x9c66_37ef_8c1f_1d96,
+    0x9d1d_228b_02e5_6a96,
+    0xa764_02b7_1586_13cf,
+    0xa9a0_b814_cd93_8ec0,
+    0xb2b1_ea29_bc39_87db,
+    0xb307_7d23_eaff_71b8,
+    0xb493_9788_e50c_1ed7,
+    0xbba9_0b2f_0ff2_eada,
+    0xbc6c_a78d_5425_c179,
+    0xc331_4946_6b53_52ed,
+    0xc7fe_ccae_4e01_e454,
+    0xce30_cb33_0ef3_4306,
+    0xd997_8c76_c746_d809,
+    0xd9fc_b8a4_425f_c59b,
+    0xdb18_772f_ff8e_2c62,
+    0xdd1a_1a81_67ae_636e,
+    0xdf11_dcd0_12cd_7382,
+    0xdf3a_ef23_e6df_0b24,
+    0xe500_8781_a83e_9e6d,
+    0xede5_9e0c_382b_d4d9,
+    0xfd46_5200_3220_8bed,
+];
+
+fn added_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = crate::enabled_by_default("LARP_NEW_SHADERS");
+        if !on {
+            tracing::info!("shader replacement: the 0.9.10 programs are left out (FIREBALL_NEW_SHADERS=0)");
+        }
+        on
+    })
+}
+
+/// The compute replacement of the volumetric upsample, written and measured for
+/// NVIDIA only (Tequila 0.4.0). Its translation runs everywhere else.
+const NVIDIA_ONLY: u64 = 0x5772_4872_8544_d74b;
+
+/// The replacements that declare `[WaveSize(32)]`. A card whose largest wave is
+/// narrower (some Intel Arc drivers report 8 to 16 lanes) cannot make their
+/// pipelines, so their translations run there.
+const WAVE32_ONLY: &[u64] = &[
+    0x002e_93a6_cc2a_a355,
+    0x0273_7aba_304c_298a,
+    0x07c9_3bfb_77fe_cebb,
+    0x0873_f80d_d84a_3c5c,
+    0x08e5_0a38_1bf0_a55d,
+    0x0908_c3a8_5098_c08c,
+    0x0e64_f14f_ae06_0d04,
+    0x0f93_82de_7390_1605,
+    0x0fa0_a1fc_b90a_8d21,
+    0x1171_43a2_78e9_a631,
+    0x11bb_ed94_ee7a_3243,
+    0x1250_dc06_56b3_c091,
+    0x1782_9ac7_1aab_4e8d,
+    0x2219_25bf_9ed4_e06e,
+    0x22f3_f0f7_4693_bff9,
+    0x2561_af95_77c4_7289,
+    0x2dc3_64df_5d32_78b8,
+    0x306e_8053_bb5c_7b83,
+    0x32ed_072b_9f84_5048,
+    0x34fb_51b8_a031_2e82,
+    0x3592_426e_3e91_42d8,
+    0x36f0_4a4e_d0ad_1d9b,
+    0x381e_f164_94cc_782d,
+    0x3adb_6fc8_6da1_1a5b,
+    0x3d12_1c93_c7f9_a057,
+    0x41d9_4341_5588_0e8a,
+    0x43ce_3255_529b_200a,
+    0x47c4_6db3_87f3_0d7e,
+    0x488b_12f5_81b3_7bfc,
+    0x4e81_6e1e_f600_ddcf,
+    0x51ad_a146_938b_49a2,
+    0x534b_3645_dd34_4ab2,
+    0x559d_9f01_84e1_5fe3,
+    0x5772_4872_8544_d74b,
+    0x5e19_7ce9_5da2_d6ad,
+    0x5f13_c955_0dc4_ab39,
+    0x645f_9200_02a6_a43f,
+    0x693d_1d78_7d4a_22eb,
+    0x6d7f_e774_5ab9_c6d8,
+    0x731a_3917_1b56_8298,
+    0x776d_835d_a5ff_a646,
+    0x7ec1_22fc_9eed_f367,
+    0x8137_8347_8ebb_80e6,
+    0x8816_46f6_29ed_5b13,
+    0x8e5d_070d_8d47_93ea,
+    0x940c_2635_dc13_12f4,
+    0x96cc_b14e_f981_fd85,
+    0x9701_445d_b7a7_e2f9,
+    0x9ac4_b1d1_24bf_5473,
+    0x9ad3_5778_22ed_8af2,
+    0xa1b2_0bc4_7e3c_9597,
+    0xa25e_d0e3_d4d5_21ba,
+    0xa41f_0b55_3a07_e79d,
+    0xa74a_0746_279f_960d,
+    0xa96b_b7e1_9625_fc8d,
+    0xaeb9_3e08_8825_0bd3,
+    0xafee_a48b_bb99_13ad,
+    0xb0f7_1128_0e29_8008,
+    0xb1e1_f8b5_8b12_a8bb,
+    0xb1eb_5db3_61c1_0621,
+    0xb58e_b3ca_6ee4_6427,
+    0xb8f3_f797_9d6b_bc50,
+    0xbe1e_7049_f0bd_75d0,
+    0xbe59_cd59_3738_e557,
+    0xc078_2359_1d4c_66c0,
+    0xc2d3_fdef_fa83_9418,
+    0xc446_97c4_f620_d86e,
+    0xca91_c139_2fd0_98a4,
+    0xcaf9_6a32_2914_5fa6,
+    0xd50c_03da_6d93_5d87,
+    0xd5f6_125b_5272_3fc9,
+    0xdbdb_f362_9872_7135,
+    0xdf11_dcd0_12cd_7382,
+    0xe8c9_6235_8d86_2e3f,
+    0xe9c3_9e7e_fe3c_508d,
+    0xeae3_498e_6553_afa8,
+    0xf0c9_1b4d_2578_f5bf,
+    0xf22a_76fc_b967_ee59,
+    0xf607_780a_a8e5_02d0,
+    0xf656_e96a_62bb_116b,
+    0xf76a_be01_1ea6_78b3,
+    0xfb51_5ca9_5d69_4c18,
+    0xffd9_788b_a9fe_c033,
+];
+
+/// Whether the card can run replacement `hash`: [`NVIDIA_ONLY`] needs NVIDIA,
+/// and the [`WAVE32_ONLY`] programs a largest wave of at least 32 lanes (0: not
+/// known, and they run as they always did).
+fn host_allows(hash: u64, nvidia: bool, max_wave: u32) -> bool {
+    (hash != NVIDIA_ONLY || nvidia) && (max_wave == 0 || max_wave >= 32 || !WAVE32_ONLY.contains(&hash))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The `(nvidia, max_wave)` card [`card`] reports to the tests of this
+    /// thread. Unset, an NVIDIA card with 32 lanes, which runs every replacement.
+    static TEST_CARD: std::cell::Cell<Option<(bool, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// The card as [`host_allows`] reads it.
+fn card() -> (bool, u32) {
+    #[cfg(test)]
+    return TEST_CARD.get().unwrap_or((true, 32));
+    #[cfg(not(test))]
+    (crate::vendor::nvidia(), larp_shader::emit::host_max_wave())
 }
 
 // #939 (ly05010419, LarpCity #5603): only bypass the Blackwell workaround
@@ -479,6 +712,18 @@ impl Replacements {
     fn active(&self, key: ReplacementKey, use_od: bool) -> Option<&File> {
         let base = self.files.get(&key)?;
         if base.uses_promoted_bindings() && !larp_shader::emit::promote_bindings_enabled() {
+            return None;
+        }
+        // Raw reflections bind a raw sibling of this program's own translation,
+        // so its replacement (a speed-up only) steps aside.
+        if key == MATERIAL_MASKS && crate::rrraw::state::requested() {
+            return None;
+        }
+        if ADDED.contains(&key.0.0) && !added_on() {
+            return None;
+        }
+        let (nvidia, max_wave) = card();
+        if !host_allows(key.0.0, nvidia, max_wave) {
             return None;
         }
         if key == FACE_RIG && !face_rig_supported(
@@ -1774,6 +2019,37 @@ mod tests {
     use std::sync::OnceLock;
 
     #[test]
+    fn a_replacement_runs_only_on_a_card_that_can_make_it() {
+        use super::{NVIDIA_ONLY, WAVE32_ONLY, host_allows};
+        assert!(host_allows(NVIDIA_ONLY, true, 32) && !host_allows(NVIDIA_ONLY, false, 64));
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../shaders/replace");
+        for hash in super::ADDED {
+            let there = |stage: &str| std::path::Path::new(folder).join(format!("{hash:016x}.{stage}.hlsl")).exists();
+            assert!(there("compute") || there("pixel"), "{hash:016x}");
+        }
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "hlsl") {
+                continue;
+            }
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let hash = ReplacementHash::parse(name.split('.').next().unwrap()).unwrap().0;
+            let asks = std::fs::read_to_string(&path).unwrap().lines().any(|l| l.trim_start().starts_with("[WaveSize(32)]"));
+            assert_eq!(WAVE32_ONLY.contains(&hash), asks, "{name}");
+            for wave in [8, 16] {
+                assert_eq!(host_allows(hash, true, wave), !asks, "{name}");
+            }
+            assert!([0, 32, 64].into_iter().all(|wave| host_allows(hash, true, wave)), "{name}");
+        }
+        let key = (ReplacementHash(WAVE32_ONLY[0]), "compute");
+        let folder = Replacements { files: [(key, test_file(1))].into(), shadow_od: std::sync::OnceLock::new() };
+        assert!(folder.active(key, false).is_some());
+        super::TEST_CARD.set(Some((true, 16)));
+        assert!(folder.active(key, false).is_none());
+        super::TEST_CARD.set(None);
+    }
+
+    #[test]
     fn facial_rig_requires_wave64_on_wine_and_the_portable_heap_layout() {
         use super::face_rig_supported;
         assert!(face_rig_supported(true, true, 64, 999_999, 606_783));
@@ -1794,6 +2070,25 @@ mod tests {
         std::env::var_os("LARP_SHADER_REPLACE").map(std::path::PathBuf::from).unwrap_or_else(|| {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/Fireball-win64/shader-replace")
         })
+    }
+
+    #[test]
+    #[ignore = "requires the unpacked release or FIREBALL_SHADER_REPLACE"]
+    fn packaged_replacements_are_all_usable() {
+        let dir = packaged_dir();
+        let replacements = super::read(&dir, true).expect("read packaged shader replacements");
+        let mut refused = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if name.ends_with(".dxil")
+                && !super::retired(name)
+                && !replacements.files.values().any(|file| file.path == path)
+            {
+                refused.push(format!("{name}: {:?}", super::load_file(&path, true).err()));
+            }
+        }
+        assert!(refused.is_empty(), "{refused:?}");
     }
 
     // #1107: verify the actual DXIL and its fixed bindings even on a

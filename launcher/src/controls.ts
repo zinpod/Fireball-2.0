@@ -534,6 +534,7 @@ export const postfxFields: string[] = [
   'aim_vignette',
   'dark_edges',
   'heat_haze',
+  'yellow_tint',
   'first_person',
   'first_person_fov',
 ]
@@ -546,6 +547,7 @@ export const upscalingTabFields: string[] = [
   'upscaler',
   'upscaler_mode',
   'ray_reconstruction',
+  'rtx_reflections',
   'neural_rendering',
   'neural_rendering_scale',
   'upscaler_sharpening',
@@ -600,6 +602,7 @@ export const friendlyDescriptions: Record<string, string> = {
   frame_pacing: 'Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay.',
   upscaler: '',
   upscaler_mode: 'Auto selects Quality on Series S and Performance on Series X.',
+  rtx_reflections: 'Sharper reflections on water, wet roads, glass and cars. Needs DLSS and Ray Reconstruction. Uses 10 to 15% more GPU time, and 12 GB of VRAM is advised.',
   ray_reconstruction: 'Uses DLSS to reduce noise in reflections and lighting.',
   neural_rendering: 'Experimental DLSS 5 lighting and detail, off by default. Requires native Windows, a current driver and an active upscaler. Get Runtimes under System. RTX 50 uses NVIDIA-signed dlss/nvngx_dlssnr.dll. RTX 20/30/40 uses unsigned openNR dlss-nr-compat/nvngx_dlssnr.dll, verified by SHA-256. Reduces FPS and uses more VRAM.',
   neural_rendering_scale: 'At 25%, the model processes fewer pixels, but lighting and fine detail may look softer. Display resolution stays the same.',
@@ -621,6 +624,7 @@ export const friendlyDescriptions: Record<string, string> = {
   aim_vignette: 'Darkens corners when aiming or driving fast.',
   dark_edges: 'Turn back on if you see blocky edges.',
   heat_haze: 'Adds a shimmer above hot surfaces.',
+  yellow_tint: 'How much of the game’s own warm tint stays. 100% is the game’s look, 0% has none.',
   draw_scale: 'Lower this to show fewer distant objects and improve FPS.',
   crowd_density: 'Fewer pedestrians can improve FPS in busy areas.',
   traffic_density: 'Fewer vehicles can improve FPS in busy areas.',
@@ -661,6 +665,7 @@ export const titleSwitchOff: Partial<Record<string, string>> = {
   hdr: 'default',
   first_person: 'off',
   ray_reconstruction: 'off',
+  rtx_reflections: 'off',
   neural_rendering: 'off',
   frame_warp: 'off',
 }
@@ -853,6 +858,7 @@ export function outputSize(profile: string, resolution: string): string {
 export function fitBadges(key: string, launch: LaunchOptions): string[] {
   switch (key) {
     case 'ray_reconstruction':
+    case 'rtx_reflections':
     case 'neural_rendering': return ['Experimental', 'Heavy VRAM']
     case 'frame_warp': return ['Experimental']
     case 'dlssPreset': return ['M', 'L'].includes(launch.dlssPreset) ? ['Experimental'] : []
@@ -897,7 +903,7 @@ export function renderDimensions(profile: string, resolution: string, mode: stri
 
 // Use the backend's discrete choices. Population steps are intentionally uneven.
 export const percentageKeys = new Set([
-  'draw_scale', 'crowd_density', 'traffic_density', 'panel_scale', 'left_stick_sensitivity', 'right_stick_sensitivity',
+  'draw_scale', 'crowd_density', 'traffic_density', 'yellow_tint', 'panel_scale', 'left_stick_sensitivity', 'right_stick_sensitivity',
 ])
 
 export function percentageSlider(choices: string[], value: string, fallback = '100%') {

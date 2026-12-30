@@ -133,6 +133,10 @@ pub(crate) struct Shader {
     unreplaced: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
+    /// The raw reflection sibling of one of the five reflection programs
+    /// ([`Shader::rr_raw_translated`]), made only on a boot that prepares
+    /// them. Its DXIL is never shed.
+    rr_raw: OnceLock<Option<Translated>>,
 }
 
 impl std::fmt::Debug for Shader {
@@ -239,6 +243,7 @@ fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Cow<'_, [u8]>) 
                 },
                 unreplaced: OnceLock::new(),
                 quad: OnceLock::new(),
+                rr_raw: OnceLock::new(),
             });
             entry.insert(Arc::clone(&shader));
             shader
@@ -601,6 +606,44 @@ impl Shader {
         })
     }
 
+    /// The program's hash when it is one of the five reflection programs that
+    /// have a raw reflection sibling (`larp_shader::emit::rr_raw`).
+    pub(crate) fn rr_raw_program(&self) -> Option<u64> {
+        let hash = u64::from_str_radix(&self.hash, 16).ok()?;
+        larp_shader::emit::rr_raw(hash).then_some(hash)
+    }
+
+    /// [`Self::rr_raw_program`] on a boot that prepares raw siblings; `None`
+    /// otherwise, before the hash is even parsed.
+    pub(crate) fn rr_raw_wanted(&self) -> Option<u64> {
+        raw_program_when(crate::rrraw::state::preparing(), || self.rr_raw_program())
+    }
+
+    /// The raw reflection sibling, made on first use with the boot's keep mask.
+    pub(crate) fn rr_raw_translated(&self) -> Option<&Translated> {
+        timed(&self.rr_raw, || self.rr_raw_translated_for(crate::rrraw::state::boot_keep()))
+    }
+
+    pub(crate) fn rr_raw_translated_for(&self, keep: u16) -> Option<Translated> {
+        if self.container.is_empty() {
+            return None;
+        }
+        self.rr_raw_program()?;
+        let zone = larp_tracy::zone!("shader translation (rr raw variant)", "{}", self.hash);
+        let done = translate_rr_raw(&self.container, larp_shader::emit::RrRaw { keep });
+        drop(zone);
+        match done {
+            Ok(mut t) => {
+                t.store_dxil();
+                Some(t)
+            }
+            Err(e) => {
+                tracing::warn!(hash = %self.hash, keep, error = %e, "rr raw variant: does not translate, the stock program stays bound");
+                None
+            }
+        }
+    }
+
     /// A pixel program's quad mask variant, made on first use: its translation
     /// that begins by killing the pixels the draw's quad sample mask leaves out
     /// and is depth-tested after it runs
@@ -762,6 +805,7 @@ pub(crate) fn records_vertex_stage(mesh_hash: &str, mut host: larp_shader::emit:
         compile_started: Default::default(),
         unreplaced: OnceLock::new(),
         quad: OnceLock::new(),
+        rr_raw: OnceLock::new(),
     })
 }
 
@@ -802,6 +846,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         compile_started: Default::default(),
         unreplaced: OnceLock::new(),
         quad: OnceLock::new(),
+        rr_raw: OnceLock::new(),
     }))
 }
 
@@ -943,6 +988,24 @@ fn translate(
         crate::shader_cache::host_shader(container)?
     };
     Ok(native_half(host, programs))
+}
+
+/// The raw reflection sibling of `container` (`larp_shader::emit::translate_rr_raw`).
+fn translate_rr_raw(container: &[u8], raw: larp_shader::emit::RrRaw) -> Result<Translated, String> {
+    use larp_shader::{Container, FourCC};
+    crate::descriptor::host::probe_view_limit();
+    let c = Container::parse(container).map_err(|e| e.to_string())?;
+    let programs = match c.part(FourCC::DXIL) {
+        Some(part) => larp_shader::native_programs(part.data).map_err(|e| e.to_string())?,
+        None => Vec::new(),
+    };
+    let host = crate::shader_cache::host_shader_rr_raw(container, raw)?;
+    Ok(native_half(host, programs))
+}
+
+/// `program()` only on a boot that prepares raw siblings.
+fn raw_program_when(preparing: bool, program: impl FnOnce() -> Option<u64>) -> Option<u64> {
+    if preparing { program() } else { None }
 }
 
 /// [`Translated`] of `host` and the console programs of its container.
@@ -1848,7 +1911,7 @@ mod shed_tests {
         let _ = translated.set(normal);
         let quad_lock = OnceLock::new();
         let _ = quad_lock.set(quad);
-        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: container.to_vec(), lighting: Default::default(), builder_spilled: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock }
+        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: container.to_vec(), lighting: Default::default(), builder_spilled: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock, rr_raw: OnceLock::new() }
     }
     fn rebalance(t: &Translated) {
         if let Some(bytes) = t.dxil.lock().unwrap().take() {
@@ -1976,5 +2039,57 @@ mod shed_tests {
         };
         assert_eq!(r.shed_unreplaced_if_safe_with(true, &persisted), Some(1));
         rebalance(r.translated().unwrap());
+    }
+}
+
+#[cfg(test)]
+mod rr_raw_gate_tests {
+    use super::*;
+
+    fn named(hash: &str) -> Shader {
+        Shader {
+            stage: "compute",
+            hash: hash.to_owned(),
+            cull: false,
+            lighting: Default::default(),
+            container: Vec::new(),
+            builder_spilled: OnceLock::new(),
+            compile_started: Default::default(),
+            translated: OnceLock::new(),
+            unreplaced: OnceLock::new(),
+            quad: OnceLock::new(),
+            rr_raw: OnceLock::new(),
+        }
+    }
+
+    #[test]
+    fn rr_raw_unset_flag_prepares_no_sibling_for_the_five_programs() {
+        assert!(!crate::rrraw::state::preparing(), "the test process runs with FIREBALL_RR_RAW_TITLE unset");
+        for program in crate::rrraw::state::PROGRAMS {
+            let shader = named(&format!("{program:016x}"));
+            assert_eq!(shader.rr_raw_program(), Some(program), "the flag would change this program");
+            assert_eq!(shader.rr_raw_wanted(), None, "{program:016x}");
+            assert!(shader.rr_raw.get().is_none(), "{program:016x}: nothing is translated for it");
+        }
+        assert_eq!(named("4031c6c05fa7ec48").rr_raw_program(), None, "the plain resolve has no raw program");
+        assert_eq!(crate::rrraw::frame_token(), crate::rrraw::state::Token::STOCK);
+    }
+
+    #[test]
+    fn rr_raw_unset_flag_is_read_before_any_stage_hash_is_parsed() {
+        assert_eq!(raw_program_when(false, || panic!("a boot that prepares nothing parses no stage hash")), None);
+        let parsed = std::cell::Cell::new(0);
+        let program = || {
+            parsed.set(parsed.get() + 1);
+            Some(crate::rrraw::state::OPAQUE)
+        };
+        assert_eq!(raw_program_when(true, program), Some(crate::rrraw::state::OPAQUE), "the control: a preparing boot parses it");
+        assert_eq!(parsed.get(), 1);
+    }
+
+    #[test]
+    fn rr_raw_sibling_of_an_empty_container_is_never_made() {
+        let shader = named(&format!("{:016x}", crate::rrraw::state::OPAQUE));
+        assert!(shader.rr_raw_translated_for(0x444).is_none());
     }
 }

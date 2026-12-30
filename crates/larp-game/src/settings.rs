@@ -52,6 +52,9 @@ pub enum Target {
     Sharpener,
     /// DLSS Ray Reconstruction: 0 off, 1 on.
     RayReconstruction,
+    /// Raw ray-traced reflections for Ray Reconstruction
+    /// (`larp_gpu::rrraw`): 0 off, 1 on.
+    RtxReflections,
     /// DLSS 5 neural rendering on the finished picture
     /// (`larp_gpu::dlss::nr`, experimental): 0 off, 1 on.
     NeuralRendering,
@@ -102,6 +105,8 @@ pub enum Target {
     CrowdDensity,
     /// Live road & parked vehicle traffic density multiplier (`larp_hle::population`).
     TrafficDensity,
+    /// How much of the title's warm tint stays, 0 to 1 (`larp_hle::yellow_tint`).
+    YellowTint,
     /// F9 performance overlay size relative to the monitor's text scale.
     PanelScale,
     /// Live override of the launcher rain fix. Default follows LARP_RAIN_FIX.
@@ -134,6 +139,7 @@ impl Target {
             Target::UpscalerScale => None,
             Target::Sharpening => Some("0.2"),
             Target::RayReconstruction => Some("off"),
+            Target::RtxReflections => Some("off"),
             Target::NeuralRendering => Some("off"),
             Target::NeuralRenderingScale => Some("100%"),
             Target::Sharpener => Some("rcas"),
@@ -159,6 +165,7 @@ impl Target {
             Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
+            | Target::YellowTint
             | Target::PanelScale
             | Target::StickSensitivity(_) => Some("100%"),
         }
@@ -178,6 +185,7 @@ impl Target {
             | Target::Sharpening
             | Target::Sharpener
             | Target::RayReconstruction
+            | Target::RtxReflections
             | Target::NeuralRendering
             | Target::NeuralRenderingScale
             | Target::FrameGeneration
@@ -194,6 +202,7 @@ impl Target {
             | Target::HdrPaperWhite
             | Target::CrowdDensity
             | Target::TrafficDensity
+            | Target::YellowTint
             | Target::PanelScale
             | Target::RainFix
             | Target::PerfAlerts
@@ -442,6 +451,19 @@ const STICK_SCALES: &[Choice] = &[
 ];
 const STICK_CURVES: &[Choice] = &[c("linear", 0.0), c("quadratic", 1.0)];
 
+const TINT_SHARE: &[Choice] = &[
+    c("0%", 0.0),
+    c("10%", 0.10),
+    c("20%", 0.20),
+    c("30%", 0.30),
+    c("40%", 0.40),
+    c("50%", 0.50),
+    c("60%", 0.60),
+    c("70%", 0.70),
+    c("80%", 0.80),
+    c("90%", 0.90),
+    c("100%", 1.0),
+];
 const DENSITY_SCALE: &[Choice] = &[
     c("0%", 0.0),
     c("10%", 0.10),
@@ -696,6 +718,16 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_RR"),
     },
     Setting {
+        key: "rtx_reflections",
+        page: Page::Picture,
+        label: "RTX reflections",
+        about: "Sharper reflections on water, wet roads, glass and cars. Needs an RTX card with DLSS and Ray Reconstruction on. Costs 10 to 15% more GPU time, 12 GB of VRAM advised.",
+        target: Target::RtxReflections,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Start("the title's code is changed for them once, before it runs"),
+        env: Some("LARP_RTX_REFLECTIONS"),
+    },
+    Setting {
         key: "neural_rendering",
         page: Page::Picture,
         label: "Neural Rendering (DLSS 5)",
@@ -880,6 +912,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Start("the title's shaders are translated with it once, at start"),
         env: Some("LARP_HEAT_HAZE"),
+    },
+    Setting {
+        key: "yellow_tint",
+        page: Page::Picture,
+        label: "Yellow tint",
+        about: "How much of the game's own warm yellow-green tint stays. 100% is the game's look, 0% has none (1.0.2.1).",
+        target: Target::YellowTint,
+        choices: TINT_SHARE,
+        when: When::Now,
+        env: Some("LARP_YELLOW_TINT"),
     },
     Setting {
         key: "draw_scale",

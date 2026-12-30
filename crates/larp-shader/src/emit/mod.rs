@@ -108,6 +108,7 @@ mod partial_wave_tests;
 mod buffer_tests;
 pub(crate) mod by_hash;
 pub use by_hash::{classifier_uint, code_key, rules_for};
+pub use by_hash::{RR_RAW, RrRaw, rr_raw};
 pub mod sites;
 mod container;
 mod counted;
@@ -626,6 +627,19 @@ pub struct UserData {
     pub root: RootType,
     /// Dword within the parameter.
     pub dword: u32,
+}
+
+/// Translates `container` as its raw reflection sibling (Beer, for DLSS Ray Reconstruction): the
+/// programs in [`RR_RAW`] hand the denoiser the raw reflection signal instead of the title's own
+/// filtered one. Any other program translates exactly as [`translate`] does. Adapted from
+/// larp-more-better v0.8.1 (Beer, GPL-3.0-or-later).
+pub fn translate_rr_raw(container: &[u8], raw: RrRaw) -> Result<HostShader, ShaderError> {
+    by_hash::with_rr_raw(raw, || translate(container))
+}
+
+/// The [`rules_for`] key of `container`'s raw reflection sibling (see [`translate_rr_raw`]).
+pub fn rules_for_rr_raw(container: &[u8], raw: RrRaw) -> [u8; 32] {
+    by_hash::with_rr_raw(raw, || rules_for(container))
 }
 
 /// Translates the vertex, pixel, compute or mesh program of a console

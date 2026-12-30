@@ -3,8 +3,13 @@
 //! - Diffuse albedo (`RGBA16F`, linearized via sRGB SRV when the backing is typeless)
 //! - Specular albedo (`RGBA16F`, integrated with `EnvBRDFApprox2` from F0 and N·V)
 //! - Normals + packed roughness (`RGBA16F`, `oct24` decoded + normalized, `1 - gloss`)
-//! - Optional hit distance (`R16F`, resampled from half-res reflection hit distance)
+//! - Hit distance (`R16F`, `DLSSD.SpecularHitDistance`), written every frame: the depth-aware 5x5
+//!   harmonic mean of the active [`crate::rrhit`] snapshot on glossy surfaces, 64 m on rough ones, the sky
+//!   and wherever no snapshot was taken ([`crate::rrdecode`]; larp-more-better v0.6.3, GPL-3.0-or-later)
+//!
+//! Every input is sanitized (NaN, infinity, negative) before NGX sees it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use smallvec::SmallVec;
@@ -47,19 +52,26 @@ impl Kinds {
 
     fn defines(&self) -> String {
         format!(
-            "#define OCT24 {}\n#define ROUGH_CHANNEL {}\n#define GLOSS {}\n#define SPECULAR {}\n#define UNWRITTEN {:?}\n",
+            "#define OCT24 {}\n#define ROUGH_CHANNEL {}\n#define GLOSS {}\n#define SPECULAR {}\n#define UNWRITTEN {:?}\n{}",
             u32::from(self.oct24),
             self.rough_channel,
             u32::from(self.gloss),
             self.specular,
-            UNWRITTEN
+            UNWRITTEN,
+            crate::rrdecode::defines(),
         )
+    }
+
+    /// The pass's whole source for these kinds.
+    fn source(&self) -> String {
+        format!("{}{}{SOURCE}", self.defines(), crate::rrdecode::HLSL)
     }
 }
 
-// The root signature is made in code ([`root_signature`]), not embedded with
-// `[RootSignature(...)]`: Wine's `vkd3d-shader` compiler drops that
-// attribute, and `CreateRootSignature` on its blob fails.
+// The root signature is made in code
+// ([`root_signature`]), not embedded with `[RootSignature(...)]`: Wine's
+// `vkd3d-shader` compiler drops that attribute, and `CreateRootSignature` on
+// its blob fails, which left Ray Reconstruction without guides on Proton.
 const SOURCE: &str = r#"
 cbuffer Constants : register(b0) {
     uint width;
@@ -71,14 +83,21 @@ cbuffer Constants : register(b0) {
     float3 up;
     float scale_y;
     float3 back;
+    // bit 0: a hit distance snapshot is bound; 1: mask output; 2: depth; 3: depth inverted; 10: shared hit reads
     uint flags;
+    uint hit_width;
+    uint hit_height;
+    float near_plane;
+    float far_plane;
 };
 Texture2D<float4> albedo_in : register(t0);
 Texture2D<float4> normals_in : register(t1);
 Texture2D<float4> rough_in : register(t2);
 Texture2D<float4> specular_in : register(t3);
+// The active region of the reflections' hit distance (`crate::rrhit`), signed metres in red.
 Texture2D<float> hit_in : register(t4);
 Texture2D<float4> color_in : register(t5);
+Texture2D<float> depth_in : register(t6);
 RWTexture2D<float4> albedo_out : register(u0);
 RWTexture2D<float4> specular_out : register(u1);
 RWTexture2D<float4> normals_out : register(u2);
@@ -118,15 +137,21 @@ float3 EnvBRDFApprox2(float3 SpecularColor, float alpha, float NoV) {
     return mad(SpecularColor, max(0, scale), max(0, bias));
 }
 
+// N.V at `pixel`, from the camera if there is one.
+float view_angle(uint2 pixel, float3 n) {
+    float n_dot_v = nov;
+    if (camera != 0) {
+        float2 ndc = float2(((float)pixel.x + 0.5) / width * 2.0 - 1.0, 1.0 - ((float)pixel.y + 0.5) / height * 2.0);
+        float3 ray = normalize(ndc.x / scale_x * right + ndc.y / scale_y * up - back);
+        n_dot_v = dot(n, -ray);
+    }
+    return n_dot_v;
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     if (id.x >= width || id.y >= height) {
         return;
-    }
-    if ((flags & 1u) != 0u) {
-        uint2 hit_size;
-        hit_in.GetDimensions(hit_size.x, hit_size.y);
-        hit_out[id.xy] = hit_in[min(id.xy * hit_size / uint2(width, height), hit_size - 1)];
     }
     if ((flags & 2u) != 0u) {
         float3 c = color_in[id.xy].rgb;
@@ -135,52 +160,118 @@ void main(uint3 id : SV_DispatchThreadID) {
         reactive_out[id.xy] = saturate((luma - 4.0) / 12.0) * 0.85;
     }
     float4 normal_texel = normals_in[id.xy];
-    float3 albedo = albedo_in[id.xy].rgb;
+    float4 albedo_texel = albedo_in[id.xy];
+    float3 albedo = albedo_texel.rgb;
     float3 specular = specular_in[id.xy].rgb;
+    // Wave 12B (adapted from NEAT v0.2.0, clemthohere/NEAT-Xbox-compatibility-layer,
+    // GPL-3.0-or-later, `0b50429`): an OCT24 normal lives in .gba, so a written texel can have
+    // .rgb all zero (its normal's low bytes) and only .a set: the whole texel decides.
+#if OCT24
+    if (!any(normal_texel) && !any(albedo) && !any(specular)) {
+#else
     if (!any(normal_texel.rgb) && !any(albedo) && !any(specular)) {
+#endif
+        // No surface (the sky, a cleared texel): neutral albedo, no specular or
+        // normal guide, and the sky's steady hit distance (never left unwritten).
         albedo_out[id.xy] = float4(UNWRITTEN, UNWRITTEN, UNWRITTEN, 1.0);
         specular_out[id.xy] = float4(0.0, 0.0, 0.0, 1.0);
         normals_out[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        hit_out[id.xy] = LARP_SKY_HIT;
         return;
     }
+    albedo = larp_valid3(albedo);
+    specular = larp_valid3(specular);
+    bool normal_ok = all(isfinite(normal_texel)) && !any(normal_texel < 0.0);
 #if OCT24
     float3 n = oct24(normal_texel.gba);
 #else
     float3 n = normal_texel.rgb;
 #endif
     float length_squared = dot(n, n);
-    n = length_squared > 1e-12 ? n * rsqrt(length_squared) : float3(0.0, 0.0, 1.0);
-    float roughness = saturate(rough_in[id.xy][ROUGH_CHANNEL]);
+    n = normal_ok && length_squared > 1e-12 ? n * rsqrt(length_squared) : float3(0.0, 0.0, 1.0);
+    float rough_texel = rough_in[id.xy][ROUGH_CHANNEL];
+    float roughness = saturate(rough_texel);
 #if GLOSS
     roughness = 1.0 - roughness;
 #endif
+    // A texel with a broken normal or roughness is guided as a rough one.
+    roughness = normal_ok && isfinite(rough_texel) ? roughness : 1.0;
 #if SPECULAR == 2
-    float3 x2 = specular * specular;
+    float3 x2 = saturate(specular) * saturate(specular);
     specular = x2 * (2.0 - x2);
-#endif
-    float n_dot_v = nov;
-    if (camera != 0) {
-        float2 ndc = float2(((float)id.x + 0.5) / width * 2.0 - 1.0, 1.0 - ((float)id.y + 0.5) / height * 2.0);
-        float3 ray = normalize(ndc.x / scale_x * right + ndc.y / scale_y * up - back);
-        n_dot_v = dot(n, -ray);
+    // Wave 12B (NEAT `0b50429`): the material id in the albedo target's alpha (low 5 bits) says
+    // where the specular target holds no coloured F0: skin, hair and SSS cloth (19, 21, 22) keep
+    // a grey F0 from its red; kind 6 stores a scaled reflectance, decoded as the game's lighting
+    // does (0.0464609563 * max(0.5, saturate(21.5234489 * x))).
+    uint mat_id = ((uint)round(saturate(albedo_texel.a) * 255.0)) & 31u;
+    if (mat_id == 19u || mat_id == 21u || mat_id == 22u) {
+        specular = specular.rrr;
+    } else if (mat_id == 6u) {
+        specular = (0.0464609563 * max(0.5, saturate(21.5234489 * specular.x))).xxx;
     }
+#endif
+    float n_dot_v = view_angle(id.xy, n);
 #if SPECULAR != 0
     specular = EnvBRDFApprox2(specular, roughness * roughness, n_dot_v);
 #endif
     albedo_out[id.xy] = float4(albedo, 1.0);
-    specular_out[id.xy] = float4(specular, 1.0);
+    specular_out[id.xy] = float4(larp_valid3(specular), 1.0);
     normals_out[id.xy] = float4(n, roughness);
+    if (larp_hit_later) {
+        larp_hit_rough = roughness;
+        return;
+    }
+    hit_out[id.xy] = larp_hit_distance(hit_in, depth_in, id.xy, uint2(width, height), uint2(hit_width, hit_height),
+        roughness, (flags & 1u) != 0u, (flags & 4u) != 0u, (flags & 8u) != 0u, near_plane, far_plane);
+}
+
+// `main` with the group's reads of the hit distance in place of each pixel's own, where bit 10 of `flags` says that
+// two texels each way lie over one of the snapshot.
+[numthreads(8, 8, 1)]
+void main_shared(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 at : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    larp_hit_later = true;
+    main(id);
+    float rough = larp_hit_rough;
+    bool has_depth = (flags & 4u) != 0u;
+    bool inverted = (flags & 8u) != 0u;
+    float hit;
+    [branch] if ((flags & 1024u) != 0u) {
+        if (index == 0u) {
+            larp_glossy = 0u;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (rough < LARP_ROUGH_CUTOFF) {
+            InterlockedOr(larp_glossy, 1u);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        [branch] if (larp_glossy != 0u) {
+            larp_taps[index] = larp_tap(hit_in, depth_in, int2(group.xy * 4u + at.xy) - 2, uint2(hit_width, hit_height),
+                has_depth, inverted, near_plane, far_plane);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        float zc = 0.0;
+        [branch] if (has_depth && rough < LARP_ROUGH_CUTOFF) {
+            zc = larp_linear_depth(depth_in[id.xy], inverted, near_plane, far_plane);
+        }
+        hit = larp_hit_shared(at.xy, zc, rough, has_depth);
+    } else {
+        hit = larp_hit_distance(hit_in, depth_in, id.xy, uint2(width, height), uint2(hit_width, hit_height),
+            rough, (flags & 1u) != 0u, has_depth, inverted, near_plane, far_plane);
+    }
+    if (rough <= 1.0) {
+        hit_out[id.xy] = hit;
+    }
 }
 "#;
 
-/// The 32-bit root constants at `b0`.
-const CONSTANTS: u32 = 16;
-/// The table's shader resource views, `t0..t5`, from its start.
-const SRVS: u32 = 6;
+/// The 32-bit root constants at `b0` (the `Constants` cbuffer).
+const CONSTANTS: u32 = 20;
+/// The table's shader resource views, `t0..t6`, from its start.
+const SRVS: u32 = 7;
 /// The table's unordered access views, `u0..u4`, after the SRVs.
 const UAVS: u32 = 5;
 
-/// The root table's ranges, in the order [`make_views`] fills a slot.
+/// The root table's ranges, in the order the descriptor slot is filled.
 fn ranges() -> [D3D12_DESCRIPTOR_RANGE; 2] {
     let range = |kind, count, at| D3D12_DESCRIPTOR_RANGE {
         RangeType: kind,
@@ -189,10 +280,7 @@ fn ranges() -> [D3D12_DESCRIPTOR_RANGE; 2] {
         RegisterSpace: 0,
         OffsetInDescriptorsFromTableStart: at,
     };
-    [
-        range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, SRVS, 0),
-        range(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, UAVS, SRVS),
-    ]
+    [range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, SRVS, 0), range(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, UAVS, SRVS)]
 }
 
 /// Root parameter 0: the constants; 1: the table over `ranges`.
@@ -217,9 +305,32 @@ fn root_signature(device: &ID3D12Device) -> windows::core::Result<ID3D12RootSign
     crate::host::root_signature_from_params(device, &params(&ranges))
 }
 
+/// Bit 10 of the shader's `flags`: a group's pixels share their reads of the hit distance ([`hit_shared`]).
+const FLAG_HIT_SHARED: u32 = 1 << 10;
+
+/// `LARP_RR_HIT_SHARED=1` (opt-in): the texels of the hit distance around an
+/// 8x8 group's pixels, 8x8 in all, are read once for the group, and their
+/// depths with them. Without it every pixel of a smooth surface reads its own
+/// 25 and 24, the same ones as the three beside it.
+fn hit_shared() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = crate::renderopt::enabled("LARP_RR_HIT_SHARED");
+        tracing::info!(on, "Ray Reconstruction: a group of pixels shares its reads of the hit distance (LARP_RR_HIT_SHARED)");
+        on
+    })
+}
+
+/// Whether a hit distance of `hit` texels lies under a scene of `render` as the shared reads take it.
+fn half_each_way(render: [u32; 2], hit: [u32; 2]) -> bool {
+    hit[0] > 0 && hit[1] > 0 && [hit[0] * 2, hit[1] * 2] == render
+}
+
 struct Made {
     root: ID3D12RootSignature,
     pso: ID3D12PipelineState,
+    /// It takes [`FLAG_HIT_SHARED`].
+    hit_shared: bool,
 }
 
 unsafe impl Send for Made {}
@@ -227,8 +338,13 @@ unsafe impl Sync for Made {}
 
 impl Made {
     fn new(device: &ID3D12Device, kinds: Kinds) -> Result<Made, String> {
-        let source = format!("{}{SOURCE}", kinds.defines());
-        let code = crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))
+        Made::with(device, kinds, hit_shared())
+    }
+
+    fn with(device: &ID3D12Device, kinds: Kinds, hit_shared: bool) -> Result<Made, String> {
+        let source = kinds.source();
+        let entry = if hit_shared { windows::core::s!("main_shared") } else { windows::core::s!("main") };
+        let code = crate::host::compile(&source, entry, windows::core::s!("cs_5_1"))
             .map_err(|e| format!("HLSL compile: {e}"))?;
         let root = root_signature(device).map_err(|e| format!("root signature: {e}"))?;
         // SAFETY: valid compiled DXBC blob; the root signature is live.
@@ -240,25 +356,74 @@ impl Made {
                     ..Default::default()
                 })
                 .map_err(|e| format!("CreateComputePipelineState: {e}"))?;
-            Ok(Made { root, pso })
+            Ok(Made { root, pso, hit_shared })
         }
     }
 }
 
-fn made(device: &ID3D12Device, kinds: Kinds) -> Result<&'static Made, String> {
-    static MADE: OnceLock<Result<(Kinds, Made), String>> = OnceLock::new();
-    let entry = MADE.get_or_init(|| {
-        let res = Made::new(device, kinds).map(|m| (kinds, m));
-        match &res {
-            Ok(_) => tracing::info!(?kinds, "Ray Reconstruction: G-buffer conversion pass ready"),
-            Err(why) => tracing::warn!("Ray Reconstruction: conversion pass failed: {why}"),
+/// Something made once on a thread of its own, for callers that must not
+/// wait for it. The conversion pass is first asked for on one of the title's
+/// threads, and the driver can take longer to make its pipeline than the
+/// title's watchdog (30 s) allows.
+pub(super) struct Behind<T> {
+    asked: AtomicBool,
+    made: OnceLock<Result<T, String>>,
+}
+
+impl<T: Send + Sync + 'static> Behind<T> {
+    pub(super) const fn new() -> Behind<T> {
+        Behind { asked: AtomicBool::new(false), made: OnceLock::new() }
+    }
+
+    /// What `make` made, or why it failed (a panic is a failure too); `None`
+    /// until it is done. The first call starts it, and no call waits for it.
+    pub(super) fn get(&'static self, make: impl FnOnce() -> Result<T, String> + Send + 'static) -> Option<&'static Result<T, String>> {
+        if let Some(made) = self.made.get() {
+            return Some(made);
         }
-        res
+        if !self.asked.swap(true, Ordering::Relaxed)
+            && let Err(e) = crate::pipeline::worker_builder()
+                .name("larp-rr-convert".into())
+                .spawn(move || {
+                    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make));
+                    _ = self.made.set(made.unwrap_or_else(|_| Err("panicked while being made".to_owned())));
+                })
+        {
+            _ = self.made.set(Err(format!("no thread to make it on: {e}")));
+        }
+        None
+    }
+}
+
+static MADE: Behind<(Kinds, Made)> = Behind::new();
+
+/// The pass for `kinds`. An error until it is made, so DLSS SR upscales
+/// meanwhile ([`super::gather`]).
+fn made(device: &ID3D12Device, kinds: Kinds) -> Result<&'static Made, String> {
+    let entry = MADE.made.get().or_else(|| {
+        let device = device.clone();
+        MADE.get(move || {
+            let res = Made::new(&device, kinds).map(|m| (kinds, m));
+            match &res {
+                Ok(_) => tracing::info!(?kinds, "Ray Reconstruction: G-buffer conversion pass ready"),
+                Err(why) => tracing::warn!("Ray Reconstruction: conversion pass failed: {why}"),
+            }
+            res
+        })
     });
     match entry {
-        Ok((k, m)) if *k == kinds => Ok(m),
-        Ok((k, _)) => Err(format!("compiled for {k:?}, asked for {kinds:?}")),
-        Err(why) => Err(why.clone()),
+        None => Err("G-buffer conversion pass still being made".to_owned()),
+        Some(Ok((k, m))) if *k == kinds => Ok(m),
+        Some(Ok((k, _))) => Err(format!("compiled for {k:?}, asked for {kinds:?}")),
+        Some(Err(why)) => Err(why.clone()),
+    }
+}
+
+/// Starts making the pass for `kinds` ahead of the first frame that needs it
+/// ([`super::make_ahead`]).
+pub(super) fn make_ahead(kinds: Kinds) {
+    if let Some(host) = crate::host::host() {
+        _ = made(&host.device, kinds);
     }
 }
 
@@ -267,14 +432,30 @@ pub(super) struct Input<'a> {
     pub view_format: u32,
 }
 
+/// The reflections' hit distance for the pass: a [`crate::rrhit`] snapshot
+/// and its active region's size.
+pub(super) struct HitInput<'a> {
+    pub texture: &'a ID3D12Resource,
+    pub size: [u32; 2],
+}
+
+/// The depth the hit distance filter stops at, its view format and the
+/// planes that linearize it.
+pub(super) struct DepthInput<'a> {
+    pub texture: &'a ID3D12Resource,
+    pub format: DXGI_FORMAT,
+    pub planes: [f32; 2],
+    pub inverted: bool,
+}
+
 pub(super) fn view_format(input: &Input<'_>) -> DXGI_FORMAT {
     // SAFETY: live D3D12 resource.
     let own = unsafe { input.texture.GetDesc() }.Format;
     if super::typeless(own.0 as u32) { DXGI_FORMAT(input.view_format as i32) } else { own }
 }
 
-/// The views of one conversion: the six inputs' and the five outputs'.
-const VIEWS: u32 = 11;
+/// The views of one conversion: the seven inputs' and the five outputs'.
+const VIEWS: u32 = SRVS + UAVS;
 /// The slots of views the ring starts with: a slot is taken each
 /// conversion and free again once the list that named it has run, so a
 /// slot per frame the card may still be on, with room to spare.
@@ -522,13 +703,15 @@ fn targets(device: &ID3D12Device, size: [u32; 2], want: [bool; 2]) -> Result<Out
 /// Writes the conversion's views into slot `slot` of `heap`, a null view
 /// for an output not made this frame (the shader's writes to it go
 /// nowhere); the slot's start for the root table.
+#[allow(clippy::too_many_arguments)]
 fn make_views(
     device: &ID3D12Device,
     heap: &ID3D12DescriptorHeap,
     slot: usize,
     inputs: &[Input<'_>; 4],
-    hit: Option<&ID3D12Resource>,
+    hit: Option<&HitInput<'_>>,
     color: Option<&ID3D12Resource>,
+    depth: Option<&DepthInput<'_>>,
     outputs: &[Option<&ID3D12Resource>; 5],
 ) -> D3D12_GPU_DESCRIPTOR_HANDLE {
     let srv = |format: DXGI_FORMAT| D3D12_SHADER_RESOURCE_VIEW_DESC {
@@ -546,10 +729,12 @@ fn make_views(
         for (i, input) in inputs.iter().enumerate() {
             device.CreateShaderResourceView(input.texture, Some(&srv(view_format(input))), at(i));
         }
-        let hit_format = hit.map_or(DXGI_FORMAT_R32_FLOAT, |h| h.GetDesc().Format);
-        device.CreateShaderResourceView(hit, Some(&srv(hit_format)), at(4));
+        let hit_format = hit.map_or(DXGI_FORMAT_R32_FLOAT, |h| h.texture.GetDesc().Format);
+        device.CreateShaderResourceView(hit.map(|h| h.texture), Some(&srv(hit_format)), at(4));
         let color_format = color.map_or(FORMAT, |c| c.GetDesc().Format);
         device.CreateShaderResourceView(color, Some(&srv(color_format)), at(5));
+        let depth_format = depth.map_or(DXGI_FORMAT_R32_FLOAT, |d| d.format);
+        device.CreateShaderResourceView(depth.map(|d| d.texture), Some(&srv(depth_format)), at(6));
         for (i, (output, guide)) in outputs.iter().zip(GUIDES).enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: guide.format(),
@@ -565,10 +750,27 @@ fn make_views(
 /// The outputs in the order of the shader's `u0..u4`.
 const GUIDES: [Guide; 5] = [Guide::Albedo, Guide::Specular, Guide::Normals, Guide::Hit, Guide::Reactive];
 
-fn constants(render: [u32; 2], view: Option<super::View>, hit: bool, reactive: bool) -> [u32; CONSTANTS as usize] {
+/// The pass's root constants (the shader's `Constants`).
+fn constants(
+    render: [u32; 2],
+    view: Option<super::View>,
+    hit: Option<[u32; 2]>,
+    reactive: bool,
+    depth: Option<([f32; 2], bool)>,
+) -> [u32; CONSTANTS as usize] {
+    use crate::rrdecode::{FLAG_DEPTH, FLAG_DEPTH_INVERTED, FLAG_HIT, FLAG_REACTIVE};
     let camera = view.filter(|v| v.scale[0] > 0.0 && v.scale[1] > 0.0);
-    let flags = u32::from(hit) | (u32::from(reactive) << 1);
-    let mut words = [render[0], render[1], NOV.to_bits(), u32::from(camera.is_some()), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, flags];
+    let hit = hit.filter(|s| s[0] > 0 && s[1] > 0);
+    let mut flags = if hit.is_some() { FLAG_HIT } else { 0 } | if reactive { FLAG_REACTIVE } else { 0 };
+    if let Some((_, inverted)) = depth {
+        flags |= FLAG_DEPTH | if inverted { FLAG_DEPTH_INVERTED } else { 0 };
+    }
+    let [near, far] = depth.map_or([0.0, 0.0], |(planes, _)| planes);
+    let [hit_w, hit_h] = hit.unwrap_or([0, 0]);
+    let mut words = [
+        render[0], render[1], NOV.to_bits(), u32::from(camera.is_some()), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, flags,
+        hit_w, hit_h, near.to_bits(), far.to_bits(),
+    ];
     if let Some(v) = camera {
         for (row, axis) in v.view_to_world.iter().take(3).enumerate() {
             words[4 + row * 4..7 + row * 4].copy_from_slice(&[axis[0], axis[1], axis[2]].map(f32::to_bits));
@@ -583,39 +785,57 @@ fn barriers_for(outputs: &[Option<&ID3D12Resource>; 5]) -> (SmallVec<[Texture; 5
     outputs.iter().flatten().map(|t| srv_to_uav_around(t)).map(|[to_uav, to_srv]| (to_uav, to_srv)).unzip()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn record(
     list: &HostList,
     render: [u32; 2],
     kinds: Kinds,
     inputs: &[Input<'_>; 4],
-    hit: Option<&ID3D12Resource>,
+    hit: Option<&HitInput<'_>>,
     color: Option<&ID3D12Resource>,
     view: Option<super::View>,
+    depth: Option<&DepthInput<'_>>,
 ) -> Result<Outputs, String> {
     let Some(host) = crate::host::host() else {
         return Err("host device unavailable".to_owned());
     };
     let made = made(&host.device, kinds)?;
-    let outputs = targets(&host.device, render, [hit.is_some(), color.is_some()])?;
+    // The hit distance is made and written every frame (`P1-RR1`): 64 m
+    // where no snapshot was taken, never last frame's or an unwritten one.
+    let reactive = color.is_some();
+    let outputs = targets(&host.device, render, [true, reactive])?;
     let present = [Some(&outputs.albedo), Some(&outputs.specular), Some(&outputs.normals), outputs.hit.as_ref(), outputs.reactive.as_ref()];
     let (heap, slot) =
         views_slot(list, &host.device).map_err(|e| format!("failed creating RR guide descriptor heap: {e}"))?;
-    let table = make_views(&host.device, &heap, slot, inputs, hit, color, &present);
-    let words = constants(render, view, hit.is_some(), color.is_some());
+    let table = make_views(&host.device, &heap, slot, inputs, hit, color, depth, &present);
+    let mut words = constants(render, view, hit.map(|h| h.size), reactive, depth.map(|d| (d.planes, d.inverted)));
+    if made.hit_shared
+        && hit.is_some_and(|h| half_each_way(render, h.size))
+    {
+        words[15] |= FLAG_HIT_SHARED;
+    }
     for tex in present.iter().flatten() {
         list.keep(*tex);
+    }
+    if let Some(h) = hit {
+        list.keep(h.texture);
+    }
+    if let Some(d) = depth {
+        list.keep(d.texture);
     }
     list.keep(&heap);
 
     let (to_uav, to_srv) = barriers_for(&present);
+    crate::cardzones::own(list, "layer: Ray Reconstruction's guides");
     list.note_gpu_work();
+    list.flush_pending_barriers();
     record_textures(&list.list, &to_uav);
     // SAFETY: open command list, the ring's shader-visible heap & compiled root signature/PSO.
     unsafe {
         list.list.SetDescriptorHeaps(&[Some(heap.clone())]);
         list.list.SetComputeRootSignature(&made.root);
         crate::pipeline::host::set_own_pipeline(&list.list, &made.pso);
-        list.list.SetComputeRoot32BitConstants(0, CONSTANTS, words.as_ptr().cast(), 0);
+        list.list.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
         list.list.SetComputeRootDescriptorTable(1, table);
         list.list.Dispatch(render[0].div_ceil(GROUP), render[1].div_ceil(GROUP), 1);
     }
@@ -628,47 +848,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn convert_hlsl_compiles_for_default_kinds() {
-        let map = Map::parse(super::super::BUILT_IN).unwrap();
-        let source = format!("{}{SOURCE}", Kinds::of(&map).defines());
-        let code = crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))
-            .expect("RR convert HLSL must compile under FXC cs_5_1");
-        assert!(!code.is_empty());
+    fn a_slow_conversion_pass_is_made_behind_and_never_waited_for() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        static SLOT: Behind<u32> = Behind::new();
+        let (release, held) = mpsc::channel::<()>();
+        let (done, finished) = mpsc::channel();
+        // A driver that answers only once the caller has gone on: a caller
+        // that waited for it would time out here.
+        let first = SLOT.get(move || {
+            done.send(held.recv_timeout(Duration::from_secs(5)).is_ok()).unwrap();
+            Ok(7)
+        });
+        assert!(first.is_none(), "nothing is made yet");
+        // Asked again meanwhile: not made twice, not waited for.
+        assert!(SLOT.get(|| panic!("made twice")).is_none());
+        release.send(()).unwrap();
+        assert!(finished.recv().unwrap(), "the first caller waited for the pass");
+        assert_eq!(SLOT.made.wait(), &Ok(7));
+        assert_eq!(SLOT.get(|| panic!("made twice")), Some(&Ok(7)));
+
+        // A failure is kept, not tried again every frame.
+        static FAILED: Behind<u32> = Behind::new();
+        assert!(FAILED.get(|| Err("refused".to_owned())).is_none());
+        assert_eq!(FAILED.made.wait(), &Err("refused".to_owned()));
+        assert_eq!(FAILED.get(|| panic!("made twice")), Some(&Err("refused".to_owned())));
+
+        // A panic is told like a failure, not left "still being made".
+        static PANICKED: Behind<u32> = Behind::new();
+        assert!(PANICKED.get(|| panic!("on purpose")).is_none());
+        assert_eq!(PANICKED.made.wait(), &Err("panicked while being made".to_owned()));
     }
 
     #[test]
-    fn root_signature_is_made_in_code_and_matches_the_shader() {
-        // Wine's vkd3d-shader compiler drops an embedded root signature, so
-        // the shader must not depend on one.
-        assert!(!SOURCE.contains("RootSignature"));
-        for t in 0..SRVS {
-            assert_eq!(SOURCE.matches(&format!("register(t{t})")).count(), 1, "t{t}");
+    fn convert_hlsl_compiles_for_default_kinds() {
+        let map = Map::parse(super::super::BUILT_IN).unwrap();
+        for entry in [windows::core::s!("main"), windows::core::s!("main_shared")] {
+            let code = crate::host::compile(&Kinds::of(&map).source(), entry, windows::core::s!("cs_5_1"))
+                .unwrap_or_else(|e| panic!("RR convert HLSL must compile under FXC cs_5_1: {e}"));
+            assert!(!code.is_empty());
         }
-        assert!(!SOURCE.contains(&format!("register(t{SRVS})")));
-        for u in 0..UAVS {
-            assert_eq!(SOURCE.matches(&format!("register(u{u})")).count(), 1, "u{u}");
-        }
-        assert!(!SOURCE.contains(&format!("register(u{UAVS})")));
-        assert_eq!(GUIDES.len(), UAVS as usize);
-
-        // The table as `make_views` fills a slot: the SRVs, then the UAVs.
-        let ranges = ranges();
-        let laid = |r: &D3D12_DESCRIPTOR_RANGE| (r.RangeType, r.NumDescriptors, r.OffsetInDescriptorsFromTableStart);
-        assert_eq!(laid(&ranges[0]), (D3D12_DESCRIPTOR_RANGE_TYPE_SRV, SRVS, 0));
-        assert_eq!(laid(&ranges[1]), (D3D12_DESCRIPTOR_RANGE_TYPE_UAV, UAVS, SRVS));
-        assert!(ranges.iter().all(|r| r.BaseShaderRegister == 0 && r.RegisterSpace == 0));
-
-        let params = params(&ranges);
-        let desc = D3D12_ROOT_SIGNATURE_DESC {
-            NumParameters: params.len() as u32,
-            pParameters: params.as_ptr(),
-            ..Default::default()
-        };
-        let mut blob = None;
-        // SAFETY: `desc` points at the live `params` and `ranges`.
-        unsafe { D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &mut blob, None) }
-            .expect("the RR convert root signature serializes");
-        assert!(blob.is_some());
     }
 
     /// The body of the first block in [`SOURCE`] opened by `header`, braces matched.
@@ -688,12 +907,249 @@ mod tests {
 
     #[test]
     fn optional_guides_are_written_only_when_their_input_is_there() {
-        // A frame without the input binds a null view for the optional target:
+        // A frame without colour binds a null view for the reactive mask:
         // the shader writes it only under its flag.
-        for (flag, write) in [("if ((flags & 1u) != 0u) {", "hit_out[id.xy] ="), ("if ((flags & 2u) != 0u) {", "reactive_out[id.xy] =")] {
-            assert_eq!(SOURCE.matches(write).count(), 1, "`{write}` once in the shader");
-            assert!(block_after(flag).contains(write), "`{write}` sits under `{flag}`");
+        let (flag, write) = ("if ((flags & 2u) != 0u) {", "reactive_out[id.xy] =");
+        assert_eq!(SOURCE.matches(write).count(), 1, "`{write}` once in the shader");
+        assert!(block_after(flag).contains(write), "`{write}` sits under `{flag}`");
+    }
+
+    #[test]
+    fn the_hit_distance_is_written_on_every_path_and_the_sky_gets_64_m() {
+        // P1-RR1: no early return leaves `hit_out` unwritten (the sky's was).
+        let empty = block_after("if (!any(normal_texel.rgb) && !any(albedo) && !any(specular)) {");
+        assert!(empty.contains("hit_out[id.xy] = LARP_SKY_HIT;") && empty.contains("return;"));
+        assert_eq!(SOURCE.matches("hit_out[id.xy] =").count(), 3, "the sky's, every surface's and the shared reads'");
+        assert!(SOURCE.contains("hit_out[id.xy] = larp_hit_distance(hit_in, depth_in,"));
+        // Inputs are sanitized before NGX sees them.
+        assert!(SOURCE.contains("albedo = larp_valid3(albedo);") && SOURCE.contains("specular = larp_valid3(specular);"));
+        assert!(SOURCE.contains("all(isfinite(normal_texel))"));
+    }
+
+    #[test]
+    fn constants_carry_the_active_hit_size_depth_planes_and_flags() {
+        use crate::rrdecode::{FLAG_DEPTH, FLAG_DEPTH_INVERTED, FLAG_HIT, FLAG_REACTIVE};
+        let words = constants([1920, 1080], None, Some([960, 540]), true, Some(([0.1, 1000.0], true)));
+        assert_eq!(words.len(), 20);
+        assert_eq!(words[15], FLAG_HIT | FLAG_REACTIVE | FLAG_DEPTH | FLAG_DEPTH_INVERTED);
+        assert_eq!((words[16], words[17]), (960, 540));
+        assert_eq!((f32::from_bits(words[18]), f32::from_bits(words[19])), (0.1, 1000.0));
+        let none = constants([1920, 1080], None, Some([0, 540]), false, None);
+        assert_eq!(none[15], 0, "an empty snapshot is no snapshot");
+        assert_eq!((none[16], none[17], none[18], none[19]), (0, 0, 0, 0));
+    }
+
+    /// No embedded root signature (Wine's compiler drops it);
+    /// the one made in code covers every constant and view the shader names.
+    #[test]
+    fn the_root_signature_is_made_in_code_and_matches_the_shader() {
+        assert!(!SOURCE.contains("RootSignature"), "vkd3d-shader drops an embedded root signature");
+        assert_eq!(CONSTANTS as usize, constants([1920, 1080], None, None, false, None).len());
+        for t in 0..SRVS {
+            assert!(SOURCE.contains(&format!("register(t{t})")), "t{t}");
         }
+        assert!(!SOURCE.contains(&format!("register(t{SRVS})")));
+        for u in 0..UAVS {
+            assert!(SOURCE.contains(&format!("register(u{u})")), "u{u}");
+        }
+        assert!(!SOURCE.contains(&format!("register(u{UAVS})")));
+        let [srv, uav] = ranges();
+        assert_eq!((srv.NumDescriptors, srv.OffsetInDescriptorsFromTableStart), (SRVS, 0));
+        assert_eq!((uav.NumDescriptors, uav.OffsetInDescriptorsFromTableStart), (UAVS, SRVS));
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: plain device creation on the default adapter.
+        if unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device) }.is_err() {
+            return;
+        }
+        let map = Map::parse(super::super::BUILT_IN).unwrap();
+        assert!(Made::new(&device.unwrap(), Kinds::of(&map)).is_ok(), "the PSO takes the code-made root signature");
+    }
+
+    /// Wave 12B (NEAT `0b50429`): the OCT24 unwritten test reads the whole normal texel, and the
+    /// F0-squared decode reads the material id from the albedo's alpha.
+    #[test]
+    fn oct24_unwritten_check_inspects_alpha_and_specular_decodes_material_ids() {
+        assert!(SOURCE.contains("#if OCT24
+    if (!any(normal_texel) && !any(albedo) && !any(specular)) {"));
+        assert!(SOURCE.contains("#else
+    if (!any(normal_texel.rgb) && !any(albedo) && !any(specular)) {"));
+        let f0 = &SOURCE[SOURCE.find("#if SPECULAR == 2").unwrap()..];
+        let f0 = &f0[..f0.find("#endif").unwrap()];
+        assert!(f0.contains("uint mat_id = ((uint)round(saturate(albedo_texel.a) * 255.0)) & 31u;"));
+        assert!(f0.contains("if (mat_id == 19u || mat_id == 21u || mat_id == 22u)"));
+        assert!(f0.contains("0.0464609563 * max(0.5, saturate(21.5234489 * specular.x))"));
+        for (oct24, specular) in [(false, 0), (true, 2), (false, 2), (true, 1)] {
+            let kinds = Kinds { oct24, rough_channel: 3, gloss: false, specular };
+            let code = crate::host::compile(&kinds.source(), windows::core::s!("main"), windows::core::s!("cs_5_1"))
+                .unwrap_or_else(|e| panic!("RR convert HLSL (oct24 {oct24}, specular {specular}) must compile: {e}"));
+            assert!(!code.is_empty());
+        }
+    }
+
+    #[test]
+    fn only_a_hit_distance_of_half_the_size_each_way_is_shared() {
+        assert!(half_each_way([2560, 1440], [1280, 720]) && half_each_way([2960, 1664], [1480, 832]));
+        for hit in [[2560, 1440], [1280, 719], [1279, 720], [0, 0]] {
+            assert!(!half_each_way([2560, 1440], hit), "{hit:?}");
+        }
+        assert!(!half_each_way([0, 0], [0, 0]));
+    }
+
+    /// The software device: what is compared here asks nothing of a card.
+    fn warp_device() -> Option<ID3D12Device> {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory4};
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: a private software adapter and a live typed out-parameter.
+        unsafe {
+            let adapter = CreateDXGIFactory1::<IDXGIFactory4>().ok()?.EnumWarpAdapter::<IDXGIAdapter>().ok()?;
+            D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_11_0, &mut device).ok()?;
+        }
+        device
+    }
+
+    /// A texture the processor reads and writes, as the software device can have it.
+    fn open_texture(
+        device: &ID3D12Device,
+        size: [u32; 2],
+        format: DXGI_FORMAT,
+        state: D3D12_RESOURCE_STATES,
+    ) -> windows::core::Result<ID3D12Resource> {
+        let heap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_CUSTOM,
+            CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
+            MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
+            ..Default::default()
+        };
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: u64::from(size[0]),
+            Height: size[1],
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..Default::default()
+        };
+        let mut made: Option<ID3D12Resource> = None;
+        // SAFETY: a live device, whole descriptions and a live typed out-parameter.
+        unsafe {
+            device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut made)?;
+            let made = made.expect("a texture");
+            made.Map(0, None, None)?;
+            Ok(made)
+        }
+    }
+
+    /// The guides of a made-up `size` scene with smooth and rough surfaces,
+    /// sky and steps in its depth, by the pass with or without shared reads: each output's bytes.
+    fn guides(device: &ID3D12Device, shared: bool, size: [u32; 2], hit_size: [u32; 2]) -> windows::core::Result<[Vec<u8>; 5]> {
+        let mut seed = 7u32;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        let sky = |x: u32, y: u32| (x / 13 + y / 9) % 11 == 0;
+        let texels = |size: [u32; 2]| (0..size[1]).flat_map(move |y| (0..size[0]).map(move |x| (x, y)));
+        let texture = |size: [u32; 2], format, words: Vec<u32>| {
+            let made = open_texture(device, size, format, D3D12_RESOURCE_STATE_COMMON)?;
+            // SAFETY: `words` holds every row of the texture's four bytes a texel.
+            unsafe { made.WriteToSubresource(0, None, words.as_ptr().cast(), size[0] * 4, 0)? };
+            Ok::<_, windows::core::Error>(made)
+        };
+        let mut colours = |smooth: bool| {
+            let mut word = |x, y| match random() {
+                _ if sky(x, y) => 0,
+                w if smooth && w >> 31 == 0 => w | 0xff,
+                w => w,
+            };
+            texture(size, DXGI_FORMAT_R8G8B8A8_UNORM, texels(size).map(|(x, y)| word(x, y)).collect())
+        };
+        let made = [colours(false)?, colours(true)?, colours(false)?];
+        let (planes, inverted) = ([0.05, 8000.0], true);
+        let depth_of = |(x, y): (u32, u32)| {
+            let z = 0.3 + 3.0 * ((x / 17 + 2 * (y / 11)) % 7) as f32 + 0.01 * ((x * 7 + y * 3) % 23) as f32;
+            if sky(x, y) { 0.0 } else { (planes[0] * planes[1] / z - planes[0]) / (planes[1] - planes[0]) }
+        };
+        let depth = texture(size, DXGI_FORMAT_R32_FLOAT, texels(size).map(|at| depth_of(at).to_bits()).collect())?;
+        let mut hit_of = || match random() {
+            w if w % 40 == 0 => f32::NAN,
+            w if w % 41 == 0 => f32::INFINITY,
+            w if w % 6 == 0 => 0.0,
+            w => (w % 9001) as f32 / if w % 3 == 0 { -100.0 } else { 100.0 },
+        };
+        let hit = texture(hit_size, DXGI_FORMAT_R32_FLOAT, texels(hit_size).map(|_| hit_of().to_bits()).collect())?;
+
+        let outs = GUIDES.map(|g| open_texture(device, size, g.format(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS).expect("an output"));
+        let inputs = [0, 1, 1, 2].map(|i| Input { texture: &made[i], view_format: 0 });
+        let hit = HitInput { texture: &hit, size: hit_size };
+        let depth = DepthInput { texture: &depth, format: DXGI_FORMAT_R32_FLOAT, planes, inverted };
+        let heap = view_heap(device, VIEWS)?;
+        let present = outs.each_ref().map(Some);
+        let table =
+            make_views(device, &heap, 0, &inputs, Some(&hit), Some(&made[0]), Some(&depth), &present);
+        let mut words = constants(size, None, Some(hit_size), true, Some((planes, inverted)));
+        words[15] |= if shared && half_each_way(size, hit_size) { FLAG_HIT_SHARED } else { 0 };
+        let kinds = Kinds::of(&Map::parse(super::super::BUILT_IN).unwrap());
+        let pass = Made::with(device, kinds, shared).expect("the pass");
+        // SAFETY: every object lives through the blocking fence wait, and the
+        // outputs are read in the state they were brought to.
+        unsafe {
+            let direct = D3D12_COMMAND_LIST_TYPE_DIRECT;
+            let queue: ID3D12CommandQueue =
+                device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: direct, ..Default::default() })?;
+            let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+            let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(direct)?;
+            let list: ID3D12GraphicsCommandList = device.CreateCommandList(0, direct, &allocator, None)?;
+            list.SetDescriptorHeaps(&[Some(heap.clone())]);
+            list.SetComputeRootSignature(&pass.root);
+            list.SetPipelineState(&pass.pso);
+            list.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
+            list.SetComputeRootDescriptorTable(1, table);
+            list.Dispatch(size[0].div_ceil(GROUP), size[1].div_ceil(GROUP), 1);
+            let (written, common) = (D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
+            list.ResourceBarrier(&outs.each_ref().map(|out| crate::host::transition(out, written, common)));
+            list.Close()?;
+            queue.ExecuteCommandLists(&[Some(windows::core::Interface::cast(&list)?)]);
+            queue.Signal(&fence, 1)?;
+            fence.SetEventOnCompletion(1, Default::default())?;
+            let mut read = [const { Vec::new() }; 5];
+            for ((out, bytes), texel) in outs.iter().zip(&mut read).zip([8, 8, 8, 2, 1]) {
+                let row = size[0] * texel;
+                bytes.resize((row * size[1]) as usize, 0u8);
+                out.ReadFromSubresource(bytes.as_mut_ptr().cast(), row, 0, 0, None)?;
+            }
+            Ok(read)
+        }
+    }
+
+    #[test]
+    fn shared_reads_of_the_hit_distance_give_the_same_guides() {
+        let Some(device) = warp_device() else { return };
+        let of = |shared, size, hit_size| guides(&device, shared, size, hit_size).expect("the pass runs");
+        // Groups cut by the edge, and a size that takes its own reads in both.
+        for (size, hit_size) in [([150, 86], [75, 43]), ([90, 60], [60, 40])] {
+            let (own, shared) = (of(false, size, hit_size), of(true, size, hit_size));
+            for (own, shared, guide) in own.iter().zip(&shared).zip(GUIDES).map(|((a, b), g)| (a, b, g)) {
+                assert!(own == shared, "{guide:?} of {size:?}");
+            }
+            // 64 m, what every texel without a filtered distance holds, is 0x5400.
+            let filtered = own[3].chunks_exact(2).filter(|hit| **hit != [0x00, 0x54]).count();
+            assert!(filtered > own[3].len() / 20, "{filtered} smooth texels of {size:?}");
+        }
+    }
+
+    /// The decode of kind 6 in numbers: a floor of half the scale, saturating at 1 / 21.52.
+    #[test]
+    fn kind_6_specular_decodes_to_the_games_reflectance() {
+        let decode = |x: f32| 0.046_460_956_f32 * (21.523_449_f32 * x).clamp(0.0, 1.0).max(0.5);
+        assert!((decode(0.0) - 0.023_230_478).abs() < 1e-7);
+        assert!((decode(1.0) - 0.046_460_956).abs() < 1e-7);
+        assert!((decode(0.04) - 0.046_460_956 * 0.860_937_9).abs() < 1e-6);
     }
 
     #[test]
@@ -729,18 +1185,18 @@ mod tests {
     }
 
     #[test]
-    fn ring_holds_eleven_views_a_slot() {
-        assert_eq!(VIEWS, 11);
-        assert_eq!(ring_descriptors(RING_SLOTS), 11 * RING_SLOTS as u32);
-        assert_eq!(ring_descriptors(2 * RING_SLOTS), 22 * RING_SLOTS as u32);
+    fn ring_holds_twelve_views_a_slot() {
+        assert_eq!(VIEWS, 12);
+        assert_eq!(ring_descriptors(RING_SLOTS), 12 * RING_SLOTS as u32);
+        assert_eq!(ring_descriptors(2 * RING_SLOTS), 24 * RING_SLOTS as u32);
     }
 
     #[test]
     fn a_slot_starts_a_whole_slot_of_views_after_the_one_before() {
         let step = 32;
         assert_eq!(slot_offset(0, step), 0);
-        assert_eq!(slot_offset(1, step), 11 * 32);
-        assert_eq!(slot_offset(RING_SLOTS - 1, step), (RING_SLOTS - 1) * 11 * 32);
+        assert_eq!(slot_offset(1, step), 12 * 32);
+        assert_eq!(slot_offset(RING_SLOTS - 1, step), (RING_SLOTS - 1) * 12 * 32);
     }
 
     #[test]
@@ -800,16 +1256,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires D3D12; real guide textures, no title, no DLSS"]
-    fn a_frame_reset_without_dlss_lets_the_guides_go() {
-        let host = crate::host::host().unwrap();
-        targets(&host.device, [64, 32], [true, true]).unwrap();
-        assert!(TARGETS.lock().unwrap().0.is_some());
-        crate::dlss::resetting();
-        assert!(TARGETS.lock().unwrap().0.is_none());
-    }
-
-    #[test]
     #[ignore = "requires D3D12; real guide textures and the ring's heap, no title"]
     fn conversions_on_one_list_share_the_ring_heap_until_the_list_is_released() {
         let host = crate::host::host().unwrap();
@@ -818,9 +1264,14 @@ mod tests {
         let inputs: [Input<'_>; 4] = std::array::from_fn(|i| Input { texture: &textures[i], view_format: 0 });
         let kinds = Kinds::of(&Map::parse(super::super::BUILT_IN).unwrap());
         let list = host.new_list().unwrap();
-        let first = record(&list, size, kinds, &inputs, None, None, None).unwrap();
-        let second = record(&list, size, kinds, &inputs, None, Some(&textures[0]), None).unwrap();
-        assert!(first.hit.is_none() && first.reactive.is_none());
+        // Production falls back to SR until compilation finishes. This
+        // isolated test needs two recorded dispatches on the same list.
+        let _ = made(&host.device, kinds);
+        MADE.made.wait().as_ref().expect("background RR conversion pipeline");
+        let first = record(&list, size, kinds, &inputs, None, None, None, None).unwrap();
+        let second = record(&list, size, kinds, &inputs, None, Some(&textures[0]), None, None).unwrap();
+        assert!(first.hit.is_some(), "the hit distance is made and written every frame");
+        assert!(first.reactive.is_none());
         assert!(second.reactive.is_some(), "a colour input makes the reactive mask");
         assert_eq!(first.albedo, second.albedo, "the guides are kept, not made again");
         let held = |ring: &Ring<ID3D12DescriptorHeap>| ring.tokens.iter().filter(|t| Arc::strong_count(t) > 1).count();

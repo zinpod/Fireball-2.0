@@ -62,6 +62,11 @@ fn config() -> Option<Config> {
     })
 }
 
+/// Whether this holds the title's scale ([`super::lod_hold`] leaves it alone then).
+pub(super) fn on() -> bool {
+    SCALE_AT.load(Ordering::Relaxed) != 0 && config().is_some()
+}
+
 /// Where the title keeps its world LOD scale (`apps/larp`, before the title runs).
 pub fn scale_at(at: usize) {
     SCALE_AT.store(at, Ordering::Relaxed);
