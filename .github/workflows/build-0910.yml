@@ -21,8 +21,14 @@ jobs:
           cmd /c "cargo test --locked --no-run --lib -p larp-gpu 2>&1" | Tee-Object b.log | Select-Object -Last 3
           $exe = (Get-ChildItem target\debug\deps\larp_gpu-*.exe | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
           Push-Location crates\larp-gpu
-          cmd /c "`"$exe`" --test-threads=1 --nocapture > ..\..\one.log 2>&1"; "one by one: exit $LASTEXITCODE" | Tee-Object ..\..\exits.log
-          1..4 | ForEach-Object { cmd /c "`"$exe`" > ..\..\all$_.log 2>&1"; "together ${_}: exit $LASTEXITCODE" | Tee-Object ..\..\exits.log -Append }
+          cmd /c "`"$exe`" --test-threads=1 --skip rrraw > ..\..\rest.log 2>&1"; "without rrraw: exit $LASTEXITCODE" | Tee-Object ..\..\exits.log
+          $names = & $exe --list rrraw | Where-Object { $_ -match ': test$' } | ForEach-Object { $_ -replace ': test$','' }
+          $bad = @()
+          foreach ($n in $names) { cmd /c "`"$exe`" $n --exact --nocapture >> ..\..\rrraw.log 2>&1"; if ($LASTEXITCODE) { "$n exit $LASTEXITCODE" | Tee-Object ..\..\exits.log -Append; $bad += $n } }
+          "rrraw: $($names.Count) tests, $($bad.Count) failed" | Tee-Object ..\..\exits.log -Append
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          "cdb: $(Test-Path $cdb)" | Tee-Object ..\..\exits.log -Append
+          if (Test-Path $cdb) { $bad | Select-Object -First 3 | ForEach-Object { cmd /c "`"$cdb`" -g -G -lines -c `".ecxr;kn 60;~*kn 25;q`" `"$exe`" $_ --exact --nocapture > ..\..\stack-$($_ -replace '::','_').log 2>&1" } }
           exit 0
       - uses: actions/upload-artifact@v4
         with: { name: gpu-tests, path: '*.log', retention-days: 5 }
