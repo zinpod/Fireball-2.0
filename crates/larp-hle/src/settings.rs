@@ -28,6 +28,7 @@
 
 pub mod dyn_lod;
 mod file;
+pub mod lod_hold;
 mod menu;
 mod panels;
 mod peak;
@@ -107,13 +108,20 @@ fn queue_taa_for_switch(opts: &mut [Opt]) -> bool {
 /// kept 300 as set by the player).
 const HDR_PEAK_LEAST: f64 = 300.0;
 
+/// How far the title's brightest pixels go over the peak it is given, in nits:
+/// about 450 were measured at 400, and 1050 at 1000 (`hdr_peak_brightness` in
+/// larp-game's `settings.rs`).
+const HDR_PEAK_OVER: f64 = 50.0;
+
 /// The HDR peak to give the title where the player chose none here: its own,
-/// but no more than the display shows. Above that the display cuts each colour
-/// channel off by itself, which turns warm highlights yellow. `None`: the
-/// title's stays.
+/// but on a display that shows less, one whose brightest pixels
+/// ([`HDR_PEAK_OVER`]) the display still shows. Above that the display cuts
+/// each colour channel off by itself, which turns warm highlights yellow.
+/// `None`: the title's stays.
 fn hdr_peak_for(title: Option<f64>, display: Option<f32>) -> Option<f64> {
-    let most = f64::from(display.filter(|n| n.is_finite())?).round().max(HDR_PEAK_LEAST);
-    title.filter(|&t| t > most).map(|_| most)
+    let shown = f64::from(display.filter(|n| n.is_finite())?).round();
+    let most = (shown - HDR_PEAK_OVER).max(HDR_PEAK_LEAST);
+    title.filter(|&t| t > shown && t > most).map(|_| most)
 }
 
 /// The HDR peak in the title's last settings apply, in nits (0: none seen).
@@ -135,10 +143,14 @@ fn hdr_peak_facts(given: Option<f64>, reported: Option<f32>) -> Vec<(String, Str
     [fact("Game uses", given), fact("Display peak", reported.map(f64::from))].into_iter().flatten().collect()
 }
 
-/// The menu's line on the HDR peak, only where the title's own was lowered.
-fn hdr_peak_note(given: Option<f64>, chosen: Option<f64>, title: Option<f64>) -> String {
+/// The menu's line on the HDR peak: where the title's own was lowered, and
+/// where the player's choice is more than the display `reported`.
+fn hdr_peak_note(given: Option<f64>, chosen: Option<f64>, title: Option<f64>, reported: Option<f32>) -> String {
     match (given, chosen, title) {
         (Some(given), None, Some(title)) if title > given => format!("Lowered from {title:.0} nits."),
+        (_, Some(chosen), _) if reported.is_some_and(|r| chosen > f64::from(r).round()) => {
+            "Too high for this display. The sun can turn yellow.".into()
+        }
         _ => String::new(),
     }
 }
@@ -417,6 +429,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         },
         Target::TextureSharpness => larp_gpu::parse_texture_sharpness(&text).map(f64::from),
         Target::RayReconstruction
+        | Target::RtxReflections
         | Target::ScreenEffect(_)
         | Target::Hdr
         | Target::FramePacing
@@ -446,6 +459,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::PerfAlerts => None,
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
+        Target::YellowTint => parse_scale_env(&text, 0.0, 1.0),
         Target::PanelScale => match s.key {
             "panel_position" => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
             "menu_scale" => parse_panel_scale_env(&text, 75, 115),
@@ -500,6 +514,8 @@ fn ours(def: &Setting, value: Option<f64>) {
         Target::Sharpening => larp_gpu::sharpen::ask(value.unwrap_or(0.2)),
         Target::Sharpener => larp_gpu::sharpen::ask_mode(value.unwrap_or(0.0) as u32),
         Target::RayReconstruction => larp_gpu::rr::ask(value.map(|v| v != 0.0)),
+        // Settled once, before the replacement shaders open ([`prepare_reflections`]).
+        Target::RtxReflections => larp_gpu::rrraw::ask_beer(value == Some(1.0)),
         Target::NeuralRendering => larp_gpu::dlss::nr::ask(value.map(|v| v != 0.0)),
         Target::NeuralRenderingScale => larp_gpu::dlss::nr::ask_scale(value),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
@@ -529,6 +545,7 @@ fn ours(def: &Setting, value: Option<f64>) {
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::RainFix => RAIN_FIX.store(value.map_or(0, |v| if v == 0.0 { 1 } else { 2 }), Ordering::Relaxed),
+        Target::YellowTint => crate::yellow_tint::set(value.map(|v| v as f32)),
         Target::PanelScale => panels::apply(def, value),
         Target::StickSensitivity(stick) => sticks::set_sensitivity(stick, value.unwrap_or(1.0)),
         Target::StickCurve(stick) => sticks::set_quadratic(stick, value == Some(1.0)),
@@ -549,7 +566,7 @@ fn ours_status(opt: &Opt) -> String {
             return "No effect while HDR10 is inactive.".into();
         }
         if def.key == "hdr_peak_brightness" {
-            return hdr_peak_note(hdr_peak_given(), opt.written(), opt.title);
+            return hdr_peak_note(hdr_peak_given(), opt.written(), opt.title, larp_gpu::hdr::reported_peak());
         }
     }
     match def.target {
@@ -563,6 +580,7 @@ fn ours_status(opt: &Opt) -> String {
         Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
         Target::Sharpening | Target::Sharpener => larp_gpu::sharpen::status(),
         Target::RayReconstruction => larp_gpu::rr::status(),
+        Target::RtxReflections => larp_gpu::rrraw::status(),
         Target::NeuralRendering | Target::NeuralRenderingScale => larp_gpu::dlss::nr::status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
@@ -570,6 +588,7 @@ fn ours_status(opt: &Opt) -> String {
         Target::Hdr | Target::HdrPaperWhite => larp_gpu::hdr::status(),
         Target::CrowdDensity => crate::population::crowd_status(),
         Target::TrafficDensity => crate::population::traffic_status(),
+        Target::YellowTint => crate::yellow_tint::status(),
         Target::PerfAlerts => larp_gpu::overlay::advisor::status(),
         Target::StickSensitivity(_) | Target::StickCurve(_) => {
             if crate::mouselook::pad_screens_supported() {
@@ -657,7 +676,20 @@ pub fn prepare_options(path: &Path) {
     });
     let file = file::File::parse(text.as_deref().unwrap_or_default());
     for o in options(path, &file) {
-        if matches!(o.def.target, Target::ScreenEffect(_) | Target::AnisotropicFiltering) {
+        if matches!(o.def.target, Target::ScreenEffect(_) | Target::AnisotropicFiltering | Target::RtxReflections) {
+            ours(o.def, o.written());
+        }
+    }
+}
+
+/// Whether this start is to have raw reflections, before the replacement
+/// shaders open and the image is mapped. Writes nothing; [`load`] reports a
+/// file that cannot be read.
+pub fn prepare_reflections(path: &Path) {
+    let text = read_settings(path).ok().flatten().unwrap_or_default();
+    let file = file::File::parse(&text);
+    for o in options(path, &file) {
+        if o.def.target == Target::RtxReflections {
             ours(o.def, o.written());
         }
     }
@@ -849,6 +881,35 @@ pub fn screen_effect_kept(effect: ScreenEffect) -> bool {
         .is_none_or(|v| v >= 0.5)
 }
 
+/// The least `tree_quality` or `imposter_quality` above every title default
+/// (`high`; medium on the Series X, low on the Series S).
+const TREES_ABOVE: f64 = 2.0;
+
+/// Whether this run's settings ask for better trees than the title's own: for
+/// `apps/larp`'s patch before the title runs, without which they vanish.
+pub fn trees_asked() -> bool {
+    state().as_ref().is_some_and(|s| trees_above(&s.opts))
+}
+
+fn trees_above(opts: &[Opt]) -> bool {
+    opts.iter()
+        .filter(|o| matches!(o.def.key, "tree_quality" | "imposter_quality"))
+        .any(|o| o.written().is_some_and(|v| v >= TREES_ABOVE))
+}
+
+/// Whether the title's settings manager is hooked, so [`applying`] can hold a
+/// field (raw reflections hold one).
+pub fn is_hooked() -> bool {
+    state().as_ref().is_some_and(|s| s.manager.is_some())
+}
+
+/// Raw reflections run only at the title's Ultra, so a start that has them
+/// holds the reflection quality there. Adapted from larp-more-better v0.8.1
+/// (GPL-3.0-or-later).
+fn reflections_held(key: &str, armed: bool) -> Option<f64> {
+    (armed && key == "reflection_quality").then_some(3.0)
+}
+
 /// The title's settings manager is hooked: its apply always, its update's
 /// condition if `live` (else every change waits for the next start).
 pub fn hooked(manager: &'static SettingsManager, live: bool) {
@@ -1003,6 +1064,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::Sharpening
             | Target::Sharpener
             | Target::RayReconstruction
+            | Target::RtxReflections
             | Target::NeuralRendering
             | Target::NeuralRenderingScale
             | Target::FrameGeneration
@@ -1020,6 +1082,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
+            | Target::YellowTint
             | Target::PanelScale
             | Target::RainFix
             | Target::StickSensitivity(_)
@@ -1053,6 +1116,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::Sharpening
             | Target::Sharpener
             | Target::RayReconstruction
+            | Target::RtxReflections
             | Target::NeuralRendering
             | Target::NeuralRenderingScale
             | Target::FrameGeneration
@@ -1070,6 +1134,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
+            | Target::YellowTint
             | Target::PanelScale
             | Target::RainFix
             | Target::StickSensitivity(_)
@@ -1171,7 +1236,8 @@ pub unsafe fn applying(block: *mut u8) {
                 o.title = Some(was);
             }
         }
-        match o.block_value(protect, o.title.or(Some(was))) {
+        let held = reflections_held(o.def.key, crate::rrtitle::armed());
+        match held.or_else(|| o.block_value(protect, o.title.or(Some(was)))) {
             None => {
                 if first
                     || o.title.is_none()
@@ -1242,6 +1308,7 @@ pub unsafe fn applying(block: *mut u8) {
             HDR_STEP.store(STEP_DONE, Ordering::Release);
         }
     }
+    lod_hold::ask(&s.opts, draw_scale);
     if first {
         println!(
             "settings       the title's first settings apply: {}",
@@ -1439,6 +1506,7 @@ pub unsafe fn asking(manager: usize) {
     #[cfg(feature = "diagnostics")]
     count::asked();
     dyn_lod::frame();
+    lod_hold::frame();
     // Here every frame: an apply can come first in a menu over the world.
     world_seen();
     if HDR_STEP.load(Ordering::Acquire) != STEP_DONE {
@@ -1777,6 +1845,18 @@ mod tests {
     }
 
     #[test]
+    fn better_trees_are_asked_for_by_high_and_above() {
+        let asked = |text: &str| {
+            let file = file::File::parse(&format!("[picture]\n{text}"));
+            let mut opts = options(Path::new("settings.ini"), &file);
+            opts.iter_mut().for_each(|o| o.env = None);
+            trees_above(&opts)
+        };
+        assert!(!asked("") && !asked("tree_quality = medium\n") && !asked("imposter_quality = low\n"));
+        assert!(asked("tree_quality = high\n") && asked("imposter_quality = ultra\n"));
+    }
+
+    #[test]
     fn the_menu_says_what_peak_the_game_got_and_what_the_display_reports() {
         let facts = |given, reported| {
             hdr_peak_facts(given, reported).into_iter().map(|(l, v)| format!("{l}: {v}")).collect::<Vec<_>>().join(", ")
@@ -1784,7 +1864,7 @@ mod tests {
         assert_eq!(facts(Some(380.0), Some(379.6)), "Game uses: 380 nits, Display peak: 380 nits");
         assert_eq!(facts(None, Some(1500.0)), "Display peak: 1500 nits");
         assert_eq!(facts(None, None), "");
-        assert_eq!(hdr_peak_note(Some(380.0), None, Some(1000.0)), "Lowered from 1000 nits.");
+        assert_eq!(hdr_peak_note(Some(330.0), None, Some(1000.0), Some(380.0)), "Lowered from 1000 nits.");
         // Its own, the player's, and before the title was given any.
         for (given, chosen, title) in [
             (Some(350.0), None, Some(350.0)),
@@ -1792,7 +1872,7 @@ mod tests {
             (Some(300.0), Some(300.0), Some(1000.0)),
             (None, None, Some(1000.0)),
         ] {
-            assert_eq!(hdr_peak_note(given, chosen, title), "");
+            assert_eq!(hdr_peak_note(given, chosen, title, None), "");
         }
     }
 
@@ -1803,8 +1883,11 @@ mod tests {
             assert!(fact_fits(&label, &value), "{label}: {value}");
         }
         let hints = menu::usual_hints();
-        let note = hdr_peak_note(Some(9999.0), None, Some(10000.0));
+        let note = hdr_peak_note(Some(9999.0), None, Some(10000.0), None);
         assert!(status_fits(&note, &hints), "{note}");
+        let note = hdr_peak_note(Some(400.0), Some(400.0), Some(1000.0), Some(380.0));
+        assert!(!note.is_empty() && status_fits(&note, &hints), "{note}");
+        assert_eq!(hdr_peak_note(Some(380.0), Some(380.0), Some(1000.0), Some(379.6)), "");
         // The line it had before did not.
         let long = "The game uses a peak of 380 nits (lowered for your display). Your display reports 380 nits.";
         assert!(!status_fits(long, &hints));
@@ -1837,9 +1920,9 @@ mod tests {
     #[test]
     fn hdr_peak_goes_by_the_display_unless_chosen() {
         // The title's 1000 on a 380 nit display, and on one of 600.
-        assert_eq!(hdr_peak_for(Some(1000.0), Some(380.0)), Some(380.0));
+        assert_eq!(hdr_peak_for(Some(1000.0), Some(380.0)), Some(330.0));
         assert_eq!(hdr_peak_for(Some(1000.0), Some(250.0)), Some(300.0));
-        assert_eq!(hdr_peak_for(Some(1000.0), Some(603.4)), Some(603.0));
+        assert_eq!(hdr_peak_for(Some(1000.0), Some(603.4)), Some(553.0));
         // A display that shows it all, or a lower value set in the game: left alone.
         assert_eq!(hdr_peak_for(Some(1000.0), Some(1000.0)), None);
         assert_eq!(hdr_peak_for(Some(1000.0), Some(1500.0)), None);

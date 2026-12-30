@@ -13,18 +13,21 @@
 
 pub mod firstperson;
 mod host;
+pub mod joinwake;
 pub mod modules;
 pub mod mouselook;
 pub mod native_actions;
 pub mod population;
 mod registry;
 pub mod rainrange;
+pub mod rrtitle;
 pub mod runtime;
 pub mod settings;
 // Ported from larpcity/larp v1.3.0 (#3179): rescues the title's spatial audio setup when the
 // default endpoint refuses it, which otherwise leaves the game silent.
 pub mod spatial_fallback;
 pub mod vehicle;
+pub mod yellow_tint;
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};

@@ -422,10 +422,28 @@ pub(crate) fn host_shader_quad_unpromoted(container: &[u8]) -> Result<HostShader
     translation(container, Variant::QuadUnpromoted)
 }
 
+/// The raw reflection sibling of one of the five reflection programs
+/// (`larp_shader::emit::translate_rr_raw`), from the cache when there is one:
+/// an entry of its own under `shader-rr-raw.dxil`, and for the cull program one
+/// per keep mask. Made only while raw reflections are asked for.
+/// Adapted from larp-more-better v0.8.1 (GPL-3.0-or-later).
+pub(crate) fn host_shader_rr_raw(container: &[u8], raw: emit::RrRaw) -> Result<HostShader, String> {
+    translation(container, Variant::RrRaw(raw))
+}
+
+/// The rules by hash a variant's key takes: a raw sibling's carry its tag and keep mask.
+fn variant_rules(container: &[u8], variant: Variant) -> [u8; 32] {
+    match variant {
+        Variant::RrRaw(raw) => emit::rules_for_rr_raw(container, raw),
+        _ => emit::rules_for(container),
+    }
+}
+
 fn translate_uncached(c: &[u8], variant: Variant, strips: Strips) -> Result<HostShader, String> {
     let translate = || match variant {
         Variant::Base | Variant::BaseUnpromoted => emit::translate(c),
         Variant::Quad | Variant::QuadUnpromoted => emit::translate_quad_masked(c),
+        Variant::RrRaw(raw) => emit::translate_rr_raw(c, raw),
     };
     emit::with_postfx_strips(strips, || match variant {
         Variant::BaseUnpromoted | Variant::QuadUnpromoted => emit::with_promote_cbvs_disabled(translate),
@@ -440,6 +458,7 @@ enum Variant {
     Quad,
     BaseUnpromoted,
     QuadUnpromoted,
+    RrRaw(emit::RrRaw),
 }
 
 fn variant_id(variant: Variant) -> &'static str {
@@ -448,6 +467,7 @@ fn variant_id(variant: Variant) -> &'static str {
         Variant::Quad => "shader-quad-mask.dxil",
         Variant::BaseUnpromoted => "shader-replace-base.dxil",
         Variant::QuadUnpromoted => "shader-quad-mask-lean.dxil",
+        Variant::RrRaw(_) => "shader-rr-raw.dxil",
     }
 }
 
@@ -489,7 +509,7 @@ fn basis(state: &BuildState, table: Option<&Manifest>, container: &[u8], variant
     let covered = match variant {
         Variant::Base => Covered::Base,
         Variant::Quad => Covered::Quad,
-        Variant::BaseUnpromoted | Variant::QuadUnpromoted => return KeyBasis::Source,
+        Variant::BaseUnpromoted | Variant::QuadUnpromoted | Variant::RrRaw(_) => return KeyBasis::Source,
     };
     match table.and_then(|m| m.expected(profile, blake3::hash(container).as_bytes(), covered)) {
         Some(Expected::Digest(digest)) => KeyBasis::Output {
@@ -527,7 +547,7 @@ fn translation_key(state: &BuildState, container: &[u8], variant: Variant, strip
     let id = variant_id(variant);
     let wave32 = state.settings.wave32;
     let diagnostics = emit::differs_by_diagnostics(container);
-    let rules = postfx_key(emit::rules_for(container), strips);
+    let rules = postfx_key(variant_rules(container, variant), strips);
     let source = cache_key(id, &state.source, wave32, diagnostics, &rules, container);
     let mut lookup = Lookup {
         key: source,

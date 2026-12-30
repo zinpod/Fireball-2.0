@@ -55,6 +55,7 @@ use crate::object::This;
 
 mod bias_mask;
 pub mod nr;
+mod sanitize;
 
 /// The title's upscaler is answered by DLSS or FSR where the host has one
 /// (checked when the title loads; with neither, the title keeps its own).
@@ -256,6 +257,10 @@ fn native_fallback(taken: u64) -> bool {
 /// reset (module comment).
 pub fn ask_upscaler(which: Option<u32>) {
     let which = which.filter(|w| matches!(*w, OWN | DLSS | FSR | XESS)).unwrap_or(DEFAULT);
+    if crate::rrraw::state::boot_mode() && which != DLSS {
+        tracing::warn!("the upscaler stays DLSS until the next start: raw reflections are on");
+        return;
+    }
     ASKED_UPSCALER.store(which, Relaxed);
 }
 
@@ -404,6 +409,8 @@ pub fn resetting() {
     SIZES.store(0, Relaxed);
     crate::slotfree::frame_reset();
     crate::rr::reset_guides(None);
+    // Raw reflections: their views and traces were of the old targets.
+    crate::rrraw::state::reset_boot_generation();
     let asked = asked_for();
     let active = wanted() && NOT_USED.get().is_none() && upscaler_of(asked) != OWN;
     crate::mip_bias::set_scale(active.then(|| f32::from_bits(asked as u32)));
@@ -1107,6 +1114,96 @@ pub(crate) fn dispatch_sizes() -> Option<[u32; 4]> {
     (bits != 0).then(|| unpack_sizes(bits))
 }
 
+/// Whether Ray Reconstruction failed (creation or evaluation) at least once
+/// this boot. Latched; the raw route stays off for the rest of the boot.
+pub(crate) fn rr_broken() -> bool {
+    crate::rr::ever_failed()
+}
+
+/// Whether Ray Reconstruction is actually denoising: wanted, usable, and the
+/// last evaluation was taken by RR rather than SR.
+pub(crate) fn rr_denoising() -> bool {
+    crate::rr::ready() && crate::rr::denoising_sustained()
+}
+
+/// The live render and output sizes of the running upscaler.
+pub(crate) fn live_sizes() -> Option<([u32; 2], [u32; 2])> {
+    dispatch_sizes().map(|[rw, rh, ow, oh]| ([rw, rh], [ow, oh]))
+}
+
+/// The live render size used by the raw reflection route.
+pub(crate) fn raw_render() -> Option<[u32; 2]> {
+    dispatch_sizes().map(|[rw, rh, _, _]| [rw, rh])
+}
+
+/// A left-handed, row-vector perspective projection (`w = +z`), as the RR
+/// feature wants it for the raw reflection route. `None` for degenerate planes.
+fn perspective_lh(near: f64, far: f64, fov: f64, aspect: f64, depth_inverted: bool) -> Option<[[f64; 4]; 4]> {
+    const FAR_LIMIT: f64 = 1e30;
+    if !(near.is_finite()
+        && !far.is_nan()
+        && near > 0.0
+        && near < far.min(FAR_LIMIT)
+        && fov.is_finite()
+        && fov > 0.01
+        && fov < 3.1
+        && aspect.is_finite()
+        && aspect > 0.1
+        && aspect < 10.0)
+    {
+        return None;
+    }
+    let sy = 1.0 / (fov * 0.5).tan();
+    let sx = sy / aspect;
+    let (a, b) = match (far >= FAR_LIMIT, depth_inverted) {
+        (false, false) => (far / (far - near), -near * far / (far - near)),
+        (false, true) => (-near / (far - near), near * far / (far - near)),
+        (true, false) => (1.0, -near),
+        (true, true) => (0.0, near),
+    };
+    let to_clip = [[sx, 0.0, 0.0, 0.0], [0.0, sy, 0.0, 0.0], [0.0, 0.0, a, 1.0], [0.0, 0.0, b, 0.0]];
+    to_clip.iter().flatten().all(|v| v.is_finite()).then_some(to_clip)
+}
+
+fn gpu_camera_matrices(
+    cam: crate::rrhit::GpuCamera,
+    render: [u32; 2],
+    planes: [f32; 2],
+    fov: f32,
+    depth_inverted: bool,
+) -> Option<[[[f32; 4]; 4]; 2]> {
+    if planes.iter().any(|p| p.is_nan()) || render[0] == 0 || render[1] == 0 {
+        return None;
+    }
+    let near = f64::from(planes[0].min(planes[1]));
+    let far = f64::from(planes[0].max(planes[1]));
+    let aspect = if cam.scale[0] > 0.0 && cam.scale[1] > 0.0 {
+        f64::from(cam.scale[1] / cam.scale[0])
+    } else {
+        f64::from(render[0]) / f64::from(render[1])
+    };
+    let to_clip = perspective_lh(near, far, f64::from(fov), aspect, depth_inverted)?;
+    Some([cam.world_to_view_lh, to_clip.map(|row| row.map(|v| v as f32))])
+}
+
+/// Converts the raw trace pose through the same handedness and translation
+/// path as the stock resolve camera. The trace decoder has already
+/// converted the title's origin offset.
+pub(crate) fn raw_trace_camera_matrices(
+    camera: crate::rrraw::hit::Camera,
+    render: [u32; 2],
+    planes: [f32; 2],
+    fov: f32,
+    depth_inverted: bool,
+) -> Option<[[[f32; 4]; 4]; 2]> {
+    if (camera.projection[3][2] > 0.0) != depth_inverted {
+        return None;
+    }
+    let scale = [camera.projection[0][0], camera.projection[1][1]];
+    let camera = crate::rrhit::GpuCamera::from_rh_pose(camera.world_to_view, camera.position, scale)?;
+    gpu_camera_matrices(camera, render, planes, fov, depth_inverted)
+}
+
 /// Wait for the actual dispatch size when an upscaler is running.
 pub(crate) fn output_size() -> Option<(u32, u32)> {
     if on() {
@@ -1242,6 +1339,14 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         max_upscale = format_args!("{}x{}", ctx.max_upscale[0], ctx.max_upscale[1]),
         "upscaler: the title made its FidelityFX context"
     );
+    if upscaler == DLSS {
+        crate::rr::make_ahead();
+    }
+    if (upscaler == DLSS || cleans_for_others())
+        && let Some(host) = crate::host::host()
+    {
+        sanitize::make_ahead(&host.device);
+    }
     // SAFETY: the title's slot for the context.
     unsafe { context.write(Box::into_raw(Box::new(ctx)).cast()) };
     code
@@ -1259,6 +1364,7 @@ pub extern "system" fn destroy_context(context: *mut *mut c_void, _alloc: *const
     }
     // SAFETY: made by `create_context`; the title destroys it once.
     drop(unsafe { Box::from_raw(ctx.cast::<Context>()) });
+    sanitize::clear();
     // SAFETY: the title's slot.
     unsafe { context.write(std::ptr::null_mut()) };
     tracing::debug!("upscaler: the title destroyed its FidelityFX context");
@@ -1311,8 +1417,13 @@ pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
             if render == 0 || out.is_null() {
                 return FFX_PARAMETER;
             }
-            // As FSR: 8 times the ratio of pixel areas.
-            let count = (8.0f32 * (display as f32 / render as f32).powf(2.0)) as i32;
+            // (A DLSS context's: FSR's answered above, XeSS has no Ray
+            // Reconstruction.)
+            // SAFETY: made by `create_context`, alive until the title
+            // destroys it.
+            let other = !ctx.is_null() && unsafe { (*ctx.cast::<Context>()).xess.is_some() };
+            let rr = !other && upscaler() == DLSS && crate::rr::ready();
+            let count = jitter_phases(render, display, rr);
             // SAFETY: the title's out pointer.
             unsafe { out.write(count) };
             FFX_OK
@@ -1373,6 +1484,39 @@ fn once_failed(what: &str, result: u32) {
     }
 }
 
+/// Ray Reconstruction gathers its picture over at least so many jitter
+/// positions, also where few pixels or none are left out (Darner #1229).
+const RR_PHASES: i32 = 32;
+
+/// The jitter positions for a render width and a display width. As FSR: 8
+/// times the ratio of pixel areas.
+fn jitter_phases(render: u32, display: u32, rr: bool) -> i32 {
+    let count = (8.0f32 * (display as f32 / render as f32).powf(2.0)) as i32;
+    if rr { count.max(RR_PHASES) } else { count }
+}
+
+/// What a feature is made with, of the context's flags. Ray Reconstruction
+/// never has auto exposure (Darner #1229).
+fn creation_flags(ctx_flags: u32, auto_exposure: bool, rr: bool) -> i32 {
+    let mut flags = 0;
+    if ctx_flags & FFX_HDR != 0 {
+        flags |= DLSS_IS_HDR;
+    }
+    if ctx_flags & FFX_DISPLAY_RESOLUTION_MV == 0 {
+        flags |= DLSS_MV_LOW_RES;
+    }
+    if ctx_flags & FFX_MV_JITTERED != 0 {
+        flags |= DLSS_MV_JITTERED;
+    }
+    if ctx_flags & FFX_DEPTH_INVERTED != 0 {
+        flags |= DLSS_DEPTH_INVERTED;
+    }
+    if auto_exposure && !rr {
+        flags |= DLSS_AUTO_EXPOSURE;
+    }
+    flags
+}
+
 /// The perf-quality value for a render-to-output ratio. Ultra Quality (0.77) is told as MaxQuality: NGX has a value for
 /// UltraQuality (4) but refuses to make a feature with it (0xBAD00010,
 /// for DLSS and Ray Reconstruction alike), and takes any render size up to
@@ -1396,6 +1540,7 @@ fn make_feature(
     request: FeatureRequest,
 ) -> Option<Feature> {
     let FeatureRequest { render, output, quality, auto_exposure, packed } = request;
+    let auto_exposure = auto_exposure && packed.is_none();
     let started = Instant::now();
     let _zone = larp_tracy::zone!("upscaler: make the feature");
     let mut params = std::ptr::null_mut();
@@ -1406,22 +1551,7 @@ fn make_feature(
         return None;
     }
     let map = Map { params, layout: ngx.layout };
-    let mut flags = 0;
-    if ctx.flags & FFX_HDR != 0 {
-        flags |= DLSS_IS_HDR;
-    }
-    if ctx.flags & FFX_DISPLAY_RESOLUTION_MV == 0 {
-        flags |= DLSS_MV_LOW_RES;
-    }
-    if ctx.flags & FFX_MV_JITTERED != 0 {
-        flags |= DLSS_MV_JITTERED;
-    }
-    if ctx.flags & FFX_DEPTH_INVERTED != 0 {
-        flags |= DLSS_DEPTH_INVERTED;
-    }
-    if auto_exposure {
-        flags |= DLSS_AUTO_EXPOSURE;
-    }
+    let flags = creation_flags(ctx.flags, auto_exposure, packed.is_some());
     map.set_u32(c"CreationNodeMask", 1);
     map.set_u32(c"VisibilityNodeMask", 1);
     map.set_u32(c"Width", render[0]);
@@ -1585,7 +1715,8 @@ fn ensure_feature(
             && f.quality == request.quality
             && render[0] <= f.render[0]
             && render[1] <= f.render[1]
-            && (f.auto_exposure || !request.auto_exposure)
+            // Ray Reconstruction never has it, or its feature would be made again at every frame.
+            && (f.auto_exposure || !request.auto_exposure || request.packed.is_some())
             && f.packed == request.packed
     }) {
         return (slot.feature.clone(), false);
@@ -1884,6 +2015,51 @@ fn resolved_input<'a>(
     crate::resource::host_resource(resource)
 }
 
+/// Whether FSR and XeSS read cleaned inputs, as DLSS does (`LARP_UPSCALER_SANITIZE`, default on;
+/// `LARP_DLSS_SANITIZE=0` turns the cleaning off for all three).
+fn cleans_for_others() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = crate::enabled_by_default("LARP_UPSCALER_SANITIZE");
+        tracing::info!(on, "upscaler: FSR and XeSS read cleaned colour and motion vectors, as DLSS does (LARP_UPSCALER_SANITIZE)");
+        on
+    })
+}
+
+/// The area of the motion vectors an upscaler reads, by the title's context flags.
+fn vector_area(ctx_flags: u32, render: [u32; 2], upscale: [u32; 2]) -> [u32; 2] {
+    if ctx_flags & FFX_DISPLAY_RESOLUTION_MV != 0 { upscale } else { render }
+}
+
+/// The colour and the motion vectors a dispatch hands FSR or XeSS, without
+/// their broken texels ([`sanitize`]): FSR makes a NaN black, and what either
+/// keeps in its history stays in the picture. `None` for one that is bound as
+/// it is. Both are in a layout compute shaders read, the copies as well.
+pub(crate) fn cleaned_inputs(
+    list: &crate::host::HostList,
+    state: &mut crate::draw::State,
+    ctx_flags: u32,
+    color: Option<&ID3D12Resource>,
+    vectors: &ID3D12Resource,
+    render: [u32; 2],
+    upscale: [u32; 2],
+) -> [Option<ID3D12Resource>; 2] {
+    if !cleans_for_others() {
+        return [None, None];
+    }
+    let area = vector_area(ctx_flags, render, upscale);
+    let (color, vectors) = sanitize::record_pair(
+        list,
+        state,
+        color.map_or(std::ptr::null_mut(), Interface::as_raw),
+        render,
+        vectors.as_raw(),
+        area,
+    );
+    // SAFETY: a pooled copy, alive: the list holds it until it has run.
+    [color, vectors].map(|copy| copy.and_then(|raw| unsafe { ID3D12Resource::from_raw_borrowed(&raw) }.cloned()))
+}
+
 /// The output's host copy: the title hands its upscaler an output in the
 /// unordered access layout.
 fn output(list: &crate::host::HostList, resource: This) -> Option<*mut c_void> {
@@ -2101,8 +2277,25 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     let mut ran = false;
     let (title_color, title_depth, title_vectors, title_out) = (color, depth, vectors, out);
     let dispatch = ctx.dispatches.fetch_add(1, Relaxed) + 1;
+    // Raw reflections (`crate::rrraw`, off by default): the raw frame this evaluate answers for. A
+    // frame Ray Reconstruction does not evaluate with its raw hit distance is reported unevaluated
+    // on the way out, and the next raw evaluate restarts the history.
+    let boot_raw = if crate::rr::ready() { crate::rrraw::state::boot_frame() } else { None };
+    let mut raw_exit = RawExit(boot_raw);
+    let reset = reset || (boot_raw.is_some() && crate::rrraw::state::boot_eval_reset());
+    let title_jitter = [read::<f32>(desc, 0x168), read::<f32>(desc, 0x16C)].map(|j| if j.is_finite() { j } else { 0.0 });
+    // With raw reflections a cut keeps the G-buffer addresses: recording runs ahead of the
+    // presents, so this frame's binding may carry the frame before, and dropping it sends the raw
+    // frame to DLSS SR undenoised. The guides' own age limit still applies.
     if reset {
-        crate::rr::reset_guides(Some(crate::queue::presented() + 1));
+        if boot_raw.is_some() {
+            RAW_RESETS.fetch_add(1, Relaxed);
+        } else {
+            crate::rr::reset_guides(Some(crate::queue::presented() + 1));
+        }
+    }
+    if boot_raw.is_some() {
+        raw_report();
     }
     crate::list::with_state(title_list, |list, state| {
         ran = true;
@@ -2124,6 +2317,11 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             }
             return;
         };
+        // DLSS reads clean copies of the colour and the motion vectors ([`sanitize`]).
+        let vector_area = vector_area(ctx.flags, render, upscale);
+        let (clean_color, clean_vectors) = sanitize::record_pair(list, state, color, render, vectors, vector_area);
+        let color = clean_color.unwrap_or(color);
+        let vectors = clean_vectors.unwrap_or(vectors);
         let exposure = input(list, exposure);
         let mask_state = (bias_mask::use_title()
             && !title_mask.is_null()
@@ -2153,14 +2351,52 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             r.as_raw()
         });
 
-        if let Some(guides) = crate::rr::gather(list, render, ctx.flags, color_res.as_ref()) {
+        let rr_depth = crate::rr::DepthGuide::of(crate::resource::host_resource(title_depth), planes, depth_inverted);
+        if let Some(guides) = crate::rr::gather(list, render, ctx.flags, color_res.as_ref(), rr_depth) {
             let request = FeatureRequest { packed: Some(guides.packed), ..request };
             let (feature, made) = ensure_feature(ngx, ctx, &ctx.rr_feature, raw, render, request);
+            'rr: {
             if let Some(feature) = feature {
+                // Raw reflections: the raw hit distance written over the converted guide, and the
+                // trace pose's camera; a refused frame takes DLSS SR.
+                let raw_guides = boot_raw.map(|frame| {
+                    let stock = guides.view.map(|v| v.world_to_view).zip(view_to_clip(planes, fov, render[0] as f32 / render[1].max(1) as f32, depth_inverted));
+                    let raw_guides = record_raw_guides(list, frame, &guides, title_depth, render, title_jitter, [planes, [fov, 0.0]], depth_inverted, stock);
+                    if let Err(why) = raw_guides {
+                        crate::rrraw::state::boot_refused(frame, why);
+                        state.after_foreign(list);
+                        // A frame without any camera still goes to Ray Reconstruction (stock hit
+                        // distance) rather than to DLSS SR, which would show the raw frame
+                        // undenoised and restart its history on the way back. So does any frame
+                        // while no SR feature is at hand: making one here is a hitch. (Refusals
+                        // come before anything is recorded: the stock guides are whole.) The raw
+                        // frame itself stays unevaluated, as on the SR path.
+                        let keep_rr = why == RR_NO_CAMERA
+                            || ctx.feature.lock().unwrap_or_else(|e| e.into_inner()).feature.is_none();
+                        raw_rr_failed(why, keep_rr);
+                        if keep_rr {
+                            if let Some(frame) = raw_exit.0.take() {
+                                crate::rrraw::state::boot_evaluated(frame, false, false, false);
+                            }
+                            let n = RAW_REFUSED_KEPT_RR.fetch_add(1, Relaxed) + 1;
+                            if n.is_power_of_two() {
+                                tracing::info!(n, why, "raw reflections: refused frames kept on Ray Reconstruction with the stock hit distance");
+                            }
+                            return Ok(None);
+                        }
+                    }
+                    raw_guides
+                });
+                if matches!(raw_guides, Some(Err(_))) {
+                    // Refused: DLSS SR below. This list may have recorded the feature's creation.
+                    list.hold(Box::new(feature));
+                    break 'rr;
+                }
+                let raw_camera = raw_guides.and_then(Result::ok).flatten();
                 crate::cardzones::own(list, "layer: DLSS Ray Reconstruction");
                 let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
-                let wtv = guides.view.map(|v| v.world_to_view);
-                let vtc = view_to_clip(planes, fov, render[0] as f32 / render[1].max(1) as f32, depth_inverted);
+                let wtv = raw_camera.map(|m| m[0]).or_else(|| guides.view.map(|v| v.world_to_view));
+                let vtc = raw_camera.map(|m| m[1]).or_else(|| view_to_clip(planes, fov, render[0] as f32 / render[1].max(1) as f32, depth_inverted));
                 let rr_reset = reset || crate::rr::switching(true);
                 let rr_reactive = bias_mask::for_dispatch(true, reactive, guides.reactive.as_ref().map(Interface::as_raw));
                 let result = {
@@ -2220,12 +2456,19 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                     }
                     crate::rr::took(true);
                     crate::rr::eval_succeeded();
+                    if let Some(frame) = raw_exit.0.take() {
+                        list.after_signal(move |fence| {
+                            let submitted = fence.queue == crate::queues::GRAPHICS && fence.value != u64::MAX;
+                            crate::rrraw::state::boot_evaluated(frame, submitted, submitted, submitted);
+                        });
+                    }
                 }
             } else {
                 if made || guides.converted {
                     state.after_foreign(list);
                 }
                 crate::rr::creation_failed();
+            }
             }
         }
 
@@ -2249,6 +2492,9 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             }
             if !crate::rr::ready() && release_idle(&ctx.rr_feature, |_| true) {
                 crate::rr::release_guides();
+                if crate::rrraw::armed() {
+                    crate::rrraw::clear();
+                }
             }
             let (feature, made) = ensure_feature(ngx, ctx, &ctx.feature, raw, render, request);
             let Some(feature) = feature else {
@@ -2338,6 +2584,105 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     }
 }
 
+/// Raw reflections: a raw frame this evaluate did not reconstruct with its raw hit distance, reported
+/// unevaluated when the evaluate returns.
+struct RawExit(Option<crate::rrraw::state::BootFrame>);
+
+impl Drop for RawExit {
+    fn drop(&mut self) {
+        if let Some(frame) = self.0.take() {
+            crate::rrraw::state::boot_evaluated(frame, false, false, false);
+        }
+    }
+}
+
+const RR_NO_CAMERA: &str = "no matching camera record (camera hook)";
+/// Raw frames refused (no camera, or no DLSS SR at hand) that Ray Reconstruction still denoised
+/// (stock hit distance).
+static RAW_REFUSED_KEPT_RR: AtomicU64 = AtomicU64::new(0);
+
+fn raw_rr_failed(why: &'static str, kept_rr: bool) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Relaxed) {
+        let takes = if kept_rr { "Ray Reconstruction with the stock hit distance" } else { "DLSS SR" };
+        tracing::warn!("FIREBALL_RR_RAW_RR_FAILED why=\"{why}\" (said once; the frame takes {takes})");
+    }
+}
+
+/// Raw reflections: writes the raw hit distance of `frame` into the converted guides and gives the trace
+/// pose's camera matrices (none: the stock camera stays). `lens` is the planes and the field of view.
+#[allow(clippy::too_many_arguments)]
+fn record_raw_guides(
+    list: &crate::host::HostList,
+    frame: crate::rrraw::state::BootFrame,
+    guides: &crate::rr::Guides,
+    depth: This,
+    render: [u32; 2],
+    title_jitter: [f32; 2],
+    [planes, [fov, _]]: [[f32; 2]; 2],
+    depth_inverted: bool,
+    stock: Option<([[f32; 4]; 4], [[f32; 4]; 4])>,
+) -> Result<Option<[[[f32; 4]; 4]; 2]>, &'static str> {
+    if !guides.converted {
+        return Err("the raw evaluate needs the converted guides");
+    }
+    let hit = guides.hit.as_ref().ok_or("the raw evaluate has no hit distance target")?;
+    let depth = input_resource(list, depth).ok_or("the raw evaluate has no scene depth")?;
+    let trace_camera = crate::rrraw::boot_trace_camera(frame, depth, render, title_jitter);
+    let trace_matrices = trace_camera.and_then(|camera| raw_trace_camera_matrices(camera, render, planes, fov, depth_inverted));
+    // The pass the title's view is read from (`rrhit::RESOLVE`) does not run with raw reflections:
+    // without the trace's own pose, the viewport camera frame generation uses stands in, then the
+    // title's view. Both are given left-handed, as the trace's is.
+    let viewport = || {
+        let (rotation, position, scale) = crate::dlssfg::viewport_pose(planes, fov)?;
+        let camera = crate::rrhit::GpuCamera::from_rh_pose(rotation, position, scale)?;
+        gpu_camera_matrices(camera, render, planes, fov, depth_inverted)
+    };
+    let (matrices, source) = if trace_matrices.is_some() {
+        (trace_matrices, 0)
+    } else if let Some(matrices) = viewport() {
+        (Some(matrices), 1)
+    } else {
+        (stock.map(|(wtv, vtc)| left_handed([wtv, vtc])), 2)
+    };
+    let camera = trace_camera.or_else(|| matrices.map(crate::rrraw::hit::Camera::from_lh));
+    RAW_CAMERAS[if camera.is_some() { source } else { 3 }].fetch_add(1, Relaxed);
+    let camera = camera.ok_or(RR_NO_CAMERA)?;
+    let trace = crate::rrraw::boot_hit_trace(frame, depth, render, camera)?;
+    let targets = crate::rrraw::guides::Targets { specular: &guides.specular, normals: &guides.normals, hit };
+    crate::rrraw::record_surface_chain(list, &trace, depth, &guides.albedo, targets, title_jitter, frame.token, None)?;
+    Ok(matrices)
+}
+
+/// A right-handed row-vector `[world to view, view to clip]` pair as the equal left-handed one.
+fn left_handed([mut to_view, mut to_clip]: [[[f32; 4]; 4]; 2]) -> [[[f32; 4]; 4]; 2] {
+    for row in &mut to_view {
+        row[2] = -row[2];
+    }
+    for v in &mut to_clip[2] {
+        *v = -*v;
+    }
+    [to_view, to_clip]
+}
+
+/// Raw reflections: resets asked, and where each raw frame's camera came from (the trace, the viewport,
+/// the title's view, none).
+static RAW_RESETS: AtomicU64 = AtomicU64::new(0);
+static RAW_CAMERAS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// The raw reflections' counts over the last 300 raw dispatches.
+fn raw_report() {
+    static DISPATCHES: AtomicU64 = AtomicU64::new(0);
+    if (DISPATCHES.fetch_add(1, Relaxed) + 1).is_multiple_of(300) {
+        let [trace, viewport, view, none] = [0, 1, 2, 3].map(|i: usize| RAW_CAMERAS[i].swap(0, Relaxed));
+        let (used, fell_back, switches) = crate::rr::totals();
+        tracing::info!(
+            resets = RAW_RESETS.swap(0, Relaxed), trace, viewport, view, none, used, fell_back, switches,
+            "Raw reflections: last 300 raw dispatches (used, fell_back and switches since the start)"
+        );
+    }
+}
+
 // SAFETY: two integers that name NGX objects; they are used under `LOCK`.
 unsafe impl Send for Feature {}
 // SAFETY: as above.
@@ -2392,6 +2737,30 @@ pub(crate) fn signed_jitter(jitter: [f32; 2], negate: bool) -> [f32; 2] {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ray_reconstruction_has_at_least_32_jitter_positions() {
+        use super::jitter_phases;
+        // Quality, Ultra Quality, Native (DLAA).
+        for render in [1707, 1971, 2560] {
+            assert_eq!(jitter_phases(render, 2560, true), 32, "{render}");
+            assert!(jitter_phases(render, 2560, false) < 32, "{render}");
+        }
+        assert_eq!(jitter_phases(2560, 2560, false), 8);
+        // Ultra Performance has more already.
+        assert_eq!(jitter_phases(853, 2560, true), jitter_phases(853, 2560, false));
+        assert!(jitter_phases(853, 2560, true) > 32);
+    }
+
+    #[test]
+    fn ray_reconstruction_never_has_auto_exposure_and_sr_is_as_before() {
+        use super::{DLSS_AUTO_EXPOSURE, FFX_DEPTH_INVERTED, FFX_HDR, creation_flags};
+        let flags = FFX_HDR | FFX_DEPTH_INVERTED;
+        let without = creation_flags(flags, false, false);
+        assert_eq!(without & DLSS_AUTO_EXPOSURE, 0);
+        assert_eq!(creation_flags(flags, true, false), without | DLSS_AUTO_EXPOSURE);
+        assert_eq!([creation_flags(flags, true, true), creation_flags(flags, false, true)], [without; 2]);
+    }
+
     #[test]
     fn jitter_overrides_apply_only_to_the_selected_backend() {
         let j = [0.25, -0.5];

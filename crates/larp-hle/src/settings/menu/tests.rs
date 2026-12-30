@@ -1221,26 +1221,26 @@ fn the_hdr_peak_follows_the_display_the_player_and_the_games_menu() {
         change::default_value(s, option(s, "hdr_peak_brightness").unwrap())
     };
 
-    // The display's peak at the first apply, and at one that changes nothing.
-    assert_eq!(m.title_sets(1000), 380);
-    assert_eq!(m.title_sets(380), 380);
-    assert_eq!(default(), Some(380.0));
-    // The player's choice wins, also over the game's menu; Default goes back to 380.
+    // 50 under the display's 380 at the first apply, and at one that changes nothing.
+    assert_eq!(m.title_sets(1000), 330);
+    assert_eq!(m.title_sets(330), 330);
+    assert_eq!(default(), Some(330.0));
+    // The player's choice wins, also over the game's menu; Default goes back to 330.
     for text in ["1000", "2000", "300"] {
         choose(Some(text));
         assert_eq!(m.frame().to_string(), text);
         assert_eq!(m.title_sets(900).to_string(), text);
         choose(None);
-        assert_eq!(m.frame(), 380);
+        assert_eq!(m.frame(), 330);
     }
     // The game's menu: a lower peak is kept, one above the display is not.
-    assert_eq!(m.title_sets(600), 380);
+    assert_eq!(m.title_sets(600), 330);
     assert_eq!(m.title_sets(350), 350);
     assert_eq!(default(), Some(350.0));
     assert_eq!(m.frame(), 350);
     // Raised again, it is lowered at that very apply.
-    assert_eq!(m.title_sets(1000), 380);
-    assert_eq!(default(), Some(380.0));
+    assert_eq!(m.title_sets(1000), 330);
+    assert_eq!(default(), Some(330.0));
     *state() = None;
 }
 
@@ -1266,27 +1266,27 @@ fn our_hdr_peak_is_never_taken_for_the_titles_own_after_a_restart() {
     for title_saves in [true, false] {
         let _ = std::fs::remove_file(dir.join("hdr-peak.txt"));
         let file = |given: u32| if title_saves { given } else { 1000 };
-        assert_eq!(start(&mut m, 380.0, 1000), 380);
+        assert_eq!(start(&mut m, 380.0, 1000), 330);
         // A brighter display, twice: the title may not save what it did not change.
-        assert_eq!(start(&mut m, 1000.0, file(380)), 1000);
-        assert_eq!(start(&mut m, 1000.0, file(380)), 1000);
+        assert_eq!(start(&mut m, 1000.0, file(330)), 1000);
+        assert_eq!(start(&mut m, 1000.0, file(330)), 1000);
         // Another between, and back.
-        assert_eq!(start(&mut m, 500.0, file(380)), 500);
-        for saved in [380, 500] {
+        assert_eq!(start(&mut m, 500.0, file(330)), 450);
+        for saved in [330, 450] {
             assert_eq!(start(&mut m, 1000.0, file(saved)), 1000);
         }
     }
     // The title's preset comes first, then what it saved, also with a peak of the
     // player's own in it.
     let _ = std::fs::remove_file(dir.join("hdr-peak.txt"));
-    assert_eq!(start(&mut m, 380.0, 1000), 380);
-    assert_eq!(m.title_sets(800), 380);
+    assert_eq!(start(&mut m, 380.0, 1000), 330);
+    assert_eq!(m.title_sets(800), 330);
     for _ in 0..2 {
-        assert_eq!(start(&mut m, 380.0, 1000), 380);
-        assert_eq!(m.title_sets(380), 380);
+        assert_eq!(start(&mut m, 380.0, 1000), 330);
+        assert_eq!(m.title_sets(330), 330);
     }
     assert_eq!(start(&mut m, 1500.0, 1000), 1000);
-    assert_eq!(m.title_sets(380), 800);
+    assert_eq!(m.title_sets(330), 800);
     let _ = std::fs::remove_file(dir.join("hdr-peak.txt"));
     // The same for a choice made here and taken back.
     assert_eq!(start(&mut m, 1500.0, 1000), 1000);
@@ -1305,8 +1305,8 @@ fn our_hdr_peak_is_never_taken_for_the_titles_own_after_a_restart() {
     assert_eq!(m.title_sets(2000), 1000);
     world();
     // Capped by the display, still the player's: whichever of the two is saved.
-    assert_eq!(m.title_sets(2000), 1500);
-    for saved in [2000, 1500] {
+    assert_eq!(m.title_sets(2000), 1450);
+    for saved in [2000, 1450] {
         assert_eq!(start(&mut m, 2500.0, saved), 2000);
     }
     // One below the cap.
@@ -1321,9 +1321,12 @@ fn our_hdr_peak_is_never_taken_for_the_titles_own_after_a_restart() {
     assert_eq!(m.title_sets(800), 800);
     assert_eq!(start(&mut m, 1500.0, 800), 800);
     // The player's own in the game's menu stays.
-    assert_eq!(start(&mut m, 380.0, 1000), 380);
+    assert_eq!(start(&mut m, 380.0, 1000), 330);
     assert_eq!(m.title_sets(350), 350);
     assert_eq!(start(&mut m, 1000.0, 350), 350);
+    // The display's whole peak, as Fireball gave it up to 0.9.9 and the title saved it.
+    std::fs::write(dir.join("hdr-peak.txt"), "380 1000\n").unwrap();
+    assert_eq!(start(&mut m, 380.0, 380), 330);
     *state() = None;
     std::fs::remove_dir_all(dir).unwrap();
 }

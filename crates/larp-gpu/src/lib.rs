@@ -20,6 +20,8 @@ mod submitahead;
 pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;
+mod cardawake;
+mod tickhold;
 mod allocators;
 mod askwhy;
 mod texheap;
@@ -71,6 +73,15 @@ pub mod dlss;
 pub mod dlssfg;
 pub mod framewarp;
 pub mod rr;
+#[allow(dead_code)]
+mod rrdecode;
+#[allow(dead_code)]
+mod rrhit;
+pub use rrhit::set_full_res_reflections;
+// The surface guide layers and the live title modes are not wired here, as in
+// Tequila, so parts of the module stay unused.
+#[allow(dead_code)]
+pub mod rrraw;
 pub(crate) mod mip_bias;
 pub mod ffx;
 pub mod fsr;

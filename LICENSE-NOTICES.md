@@ -97,9 +97,24 @@ All of the sources below are GPL-3.0 or GPL-3.0-or-later.
 
 - **Suspect** (DKSus17/Suspect, `eb76851`, GPL-3.0-or-later): frame generation gives a moving shadow, such as the one under a car, the motion of what casts it (`crates/larp-gpu/src/shadowmotion.rs`, `shadowmotion.hlsl` and its tests, and what `dlssfg.rs` and `fsr.rs` hand it). It began as `fg_shadow_motion` of **LarpCity** (larpcity/larp `b38c5ee2`, `2531ab36`, `2ea96304`, GPL-3.0-or-later), in the form **Amelo32**'s larp gave it (`d3b3ea8c3f`, GPL-3.0-or-later). Changed for Fireball on 2026-12-28.
 
+## Fireball 0.9.10
+
+- **tequila** (recompdev/tequila `dc9231d`, GPL-3.0): the yellow tint setting (`crates/larp-hle/src/yellow_tint.rs`), by **Marc Mas** from **Beer** 0.15.6 by Beer-XOF (GPL-3.0-or-later), and the wait before the program that measures the picture's brightness (`EXPOSURE_SUMS` in `crates/larp-gpu/src/draw.rs`), there from **larp-more-better** v0.6.1 (GPL-3.0-or-later). Changed for Fireball on 2026-12-29.
+- **Tequila** v0.8.2 by recompdev, Xmarc and contributors (https://github.com/recompdev/tequila, `dc9231d`, GPL-3.0-or-later): the graphics card is kept awake behind menus and black screens (`crates/larp-gpu/src/cardawake.rs` and the boost in `reflex.rs`), and on RTX cards Fireball itself decides when a game tick begins (`crates/larp-gpu/src/tickhold.rs` and its use in `reflex.rs` and `host.rs`). Changed for Fireball on 2026-12-29.
+- **RTX reflections** (`crates/larp-gpu/src/rrraw*`, `rrhit.rs`, `rrdecode.rs`, `crates/larp-shader/src/emit/lower/rr_raw.rs`, `crates/larp-hle/src/rrtitle.rs` and what calls them): **larp-more-better** v0.8.1 and v0.6.3 (GPL-3.0-or-later), by way of **Tequila** (`4d90112`, GPL-3.0-or-later). The reading of the material guides is from **NEAT** v0.2.0 (`clemthohere/NEAT-Xbox-compatibility-layer`, GPL-3.0-or-later). Changed for Fireball on 2026-12-30.
+- **Tequila** (`4d90112`, GPL-3.0-or-later): 55 shaders written by hand in place of the game's own and what they include (`shaders/replace`, listed as `ADDED` in `crates/larp-gpu/src/shader_replace.rs`), with the guard of the cloud shadow read by **jorjanion** in `gather_classified.hlsli`; which cards may run a replacement; the clean copies the upscalers read (`crates/larp-gpu/src/dlss/sanitize.rs`); the guards of the motion tasks' lock and of the view-finish lookup (`apps/larp/src/hooks/node_lock.rs`, `heap_events/view_guard.rs`). Changed for Fireball on 2026-12-30.
+- **larp-more-better** v0.8.1 and v0.6.3 (GPL-3.0-or-later), by way of **Tequila** (`4d90112`): the object detail distance held every frame (`crates/larp-hle/src/settings/lod_hold.rs`), tree quality above the game's own (`tree_quality.rs`, `tree_keys.rs`), hair in the sun's shadows (`hair.rs`), the vehicle buffer pool's guard (`vehfree.rs`, `vehlock.rs`, `title_image.rs`), the early wake of the game's workers (`crates/larp-hle/src/joinwake.rs`) and the processor speed-ups in the game's code (`title_opt.rs`). Changed for Fireball on 2026-12-30.
+- **PengVIn** (`c9d6c639`, GPL-3.0-or-later), by way of **Tequila**: power cables that keep their own width and most of their pixels under an upscaler (`crates/larp-shader/src/emit/by_hash/code.rs`). Changed for Fireball on 2026-12-30.
+- **Darner** by TrustNo1 (GPL-3.0-or-later, #1346), by way of **Tequila**: the light-probe program asks its eight cells in a loop (`crates/larp-shader/src/emit/by_hash/code.rs`). Added to Fireball on 2026-12-30.
+- **Darner** by TrustNo1 (GPL-3.0-or-later, #1229), by way of **Tequila**: Ray Reconstruction with at least 32 jitter positions and without automatic exposure (`crates/larp-gpu/src/dlss.rs`). Changed for Fireball on 2026-12-30.
+
 ## Mesh records (RX 5000 and other cards without mesh shaders)
 
 Fireball 0.9.1 runs the game's mesh programs as a compute pass and a draw ("mesh records") on cards without mesh shaders. The design and the first implementation are from **gabztoo**'s **LumeGX-RDNA1** (GPL-3.0-or-later), https://github.com/gabztoo/LumeGX-RDNA1 (from `6a6555b`), adapted to Fireball's layer in `larp-shader` (`emit/mesh_records.rs`) and `larp-gpu` (`meshrecords.rs`).
+
+## Frame generation after the picture's compute work
+
+- **Suspect** (DKSus17/Suspect, `eb76851`, GPL-3.0-or-later): frame generation's lists go behind the compute work that is still on the shown picture (`Host::behind_picture` in `crates/larp-gpu/src/host.rs`, after `behind_own`). Changed for Fireball on 2026-12-29.
 
 ## Frame Warp
 

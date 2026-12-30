@@ -949,16 +949,36 @@ pub(crate) fn hold(resource: &ID3D12Resource, heap: &ID3D12Heap) -> bool {
     hold_all(resource, std::iter::once(heap))
 }
 
-/// The same for each of `heaps`.
+/// The first of the keys [`hold_all`] keeps a resource's heaps under:
+/// {8E0B2F64-6C1D-4E57-9A33-51D0C7A4E2B9}, and the next for each other heap.
+const POOL_HELD_KEY: u128 = 0x8e0b2f64_6c1d_4e57_9a33_51d0c7a4e2b9;
+
+/// Whether host resource `resource` was placed in a pool's heap ([`hold`]):
+/// its memory is other members' too, so what it held before the title took
+/// it into use again is not what it was left with.
+pub(crate) fn pooled(resource: &ID3D12Resource) -> bool {
+    let mut size = 0u32;
+    // SAFETY: a plain query on a live object; no data is asked for, only its size.
+    let asked = unsafe { resource.GetPrivateData(&windows::core::GUID::from_u128(POOL_HELD_KEY), &mut size, None) };
+    held(&asked, size)
+}
+
+/// Whether a size query of private data ([`pooled`]) found some: the runtime
+/// answers it with S_OK and the size; an answer of DXGI_ERROR_MORE_DATA (the
+/// contract of a buffer too small) with a size is taken as found too.
+fn held(asked: &windows::core::Result<()>, size: u32) -> bool {
+    use windows::Win32::Graphics::Dxgi::DXGI_ERROR_MORE_DATA;
+    size != 0 && asked.as_ref().map_or_else(|e| e.code() == DXGI_ERROR_MORE_DATA, |()| true)
+}
+
+/// [`hold`] for each of `heaps`.
 fn hold_all<'a>(resource: &ID3D12Resource, heaps: impl Iterator<Item = &'a ID3D12Heap>) -> bool {
-    // {8E0B2F64-6C1D-4E57-9A33-51D0C7A4E2B9}, and the next for each other heap.
-    const KEY: u128 = 0x8e0b2f64_6c1d_4e57_9a33_51d0c7a4e2b9;
     let mut first = None;
     let held = heaps.enumerate().try_for_each(|(n, heap)| {
         first.get_or_insert(heap);
         // SAFETY: a plain call on a live object; the host takes a reference of
         // its own to the heap and releases it when it destroys the resource.
-        unsafe { resource.SetPrivateDataInterface(&windows::core::GUID::from_u128(KEY + n as u128), heap) }
+        unsafe { resource.SetPrivateDataInterface(&windows::core::GUID::from_u128(POOL_HELD_KEY + n as u128), heap) }
     });
     let Some(heap) = first else { return false };
     match held {

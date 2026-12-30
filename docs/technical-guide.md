@@ -130,7 +130,7 @@ GeForce RTX 50 and the RTX PRO Blackwell cards Fireball recognizes need a model 
 
 Turn on HDR in Windows, enable **HDR10** in **Settings → Display** and restart the game. Adjust the picture there or live in **F10 → Display**. **Default** keeps the game's own picture settings. Other values override the game's HDR menu each time it applies settings.
 
-- **HDR peak brightness** (`hdr_peak_brightness`) sets the brightest highlights, from 300 to 4000 nits. Match it to your display. The game's own value is 1000. **Default** lowers that to the peak your display reports, but not below 300. F10 shows both numbers.
+- **HDR peak brightness** (`hdr_peak_brightness`) sets the brightest highlights, from 300 to 4000 nits. Match it to your display. The game's own value is 1000. The game's brightest spots go about 50 nits over the number, so if your display shows less than the game's own value, **Default** uses 50 nits less than your display's peak, but not below 300. A number that is too high makes the sun and other warm lights turn yellow. F10 shows both numbers.
 - **HDR black level** (`hdr_black_level`) sets how dark shadows get. Lower is deeper.
 - **HDR brightness** (`hdr_brightness`) sets the overall brightness below the peak. This and the black level go from 0 to 100 in steps of 5 and start at 50.
 - **HDR HUD brightness** (`hdr_paper_white`) sets the HUD, menus and overlays, from 80 to 500 nits. The default is 150. If you start `fireball.exe` directly, `FIREBALL_HDR_PAPER_WHITE` works too. The launcher clears that variable, so use the slider there.
@@ -151,7 +151,7 @@ This needs game version 1.0.2.1. **F7** switches the view. Set the field of view
 
 ### Screen effects
 
-These are under **Settings → Effects & Camera** and in **F10 → Graphics**. The five experimental ones are on by default, and changing them needs a restart.
+These are under **Settings → Effects & Camera** and in **F10 → Graphics**. The five experimental ones are on by default, and changing them needs a restart. **Yellow tint** changes at once.
 
 | Setting | Key and variable | What it does |
 | --- | --- | --- |
@@ -161,6 +161,8 @@ These are under **Settings → Effects & Camera** and in **F10 → Graphics**. T
 | Aim and speed vignette | `aim_vignette`, `FIREBALL_AIM_VIGNETTE=0` | Experimental, game version 1.0.2.1. Off removes the extra darkening when you aim or drive fast |
 | Dark screen edges | `dark_edges`, `FIREBALL_DARK_EDGES=0` | Experimental and partial. If you see square blocks with it off, turn it back on |
 | Heat haze | `heat_haze`, `FIREBALL_HEAT_HAZE=0` | Experimental. Off removes the heat shimmer and keeps the sky and atmosphere |
+| Yellow tint | `yellow_tint`, `FIREBALL_YELLOW_TINT=50%` | How much of the game's own warm tint stays, from 100% (the game's look, the default) to 0%. Changes at once. Game version 1.0.2.1 |
+| RTX reflections | `rtx_reflections`, `FIREBALL_RTX_REFLECTIONS=1` | Off by default. Ray Reconstruction gets the raw ray-traced reflections and cleans them up itself, for sharper water, wet roads, glass and cars. Needs an RTX card, DLSS and Ray Reconstruction, 12 GB of video memory advised, and about 10 to 15% more GPU time. Reflection quality stays at Ultra while it is on. Applies after a restart. Game version 1.0.2.1 |
 
 ### Performance overlay
 
@@ -283,6 +285,15 @@ Optional environment variables for troubleshooting are listed below. Restart the
 | `FIREBALL_FG_FIXED_REFRESH=0` | Let a G-Sync or FreeSync screen follow frame generation at any frame rate. |
 | `FIREBALL_FG_SHADOW_MOTION=0` | Leave the motion of moving shadows as the game gives it to FSR frame generation. |
 | `FIREBALL_AMBIENT_SPOT=0` | Low-end mode: let a bright window or lamp light the wall beside it at once, as in 0.9.6. |
+| `FIREBALL_PSO_BIND_LOCK=first` | On an NVIDIA card, only let threads take turns the first time a pipeline is used, as in 0.9.9. By default two threads never set the same pipeline at the same moment. |
+| `FIREBALL_CARD_AWAKE=0` | Let the graphics card slow down behind the pause menu, on black screens and while a save loads, as in 0.9.9. `boost` only leaves out the small calculation that keeps it busy on black screens. |
+| `FIREBALL_NEW_SHADERS=0` | Run the game's own fog, cloud, lamp and image-smoothing programs in place of the 55 faster ones added in 0.9.10. |
+| `FIREBALL_DLSS_SANITIZE=0` | Hand DLSS, FSR and XeSS the picture and the motion as the game made them, broken pixels included. `FIREBALL_UPSCALER_SANITIZE=0` does so for FSR and XeSS only. |
+| `FIREBALL_JOIN_WAKE=0` | Don't wake the game's sleeping workers early when its main thread waits for them. |
+| `FIREBALL_PSO_CACHE=0`, `FIREBALL_CAS_TO_LOCK_ADD=0`, `FIREBALL_FAST_SCAN_4DA9EC0=0`, `FIREBALL_DIV4_PATCH=0` | Each turns off one of the small processor speed-ups in the game's own code. |
+| `FIREBALL_VEH_FREELIST_GUARD=0`, `FIREBALL_VIEW_FINISH_GUARD=0`, `FIREBALL_NODE_LOCK_PAIR=0` | Each turns off one of the guards against the game freezing for good. |
+| `FIREBALL_HAIR_TILE_SHADOWS=0` | Leave hair without sun shadows when ray-traced local shadows are at Low, as the game does. |
+| `FIREBALL_SL_REFLEX_SLEEP=always` | RTX cards with DLSS: let NVIDIA's driver decide when each frame begins, as in 0.9.9. By default Fireball does that itself while Reflex is on, V-Sync is off and frame generation is off or is the card's own DLSS 2x. |
 | `FIREBALL_HITCH_MS=100` | Log frames of 100 ms or longer. Set to `0` to disable these reports. |
 | `FIREBALL_HOST_RAM_FLOOR_MB=768` | Skip new optional GPU copies when free system memory drops below 768 MiB. Off by default. Host copies may take more memory and run slower. |
 | `FIREBALL_THIN_PRIORITY=normal` | Restore the previous translator thread priority and Windows power policy. |

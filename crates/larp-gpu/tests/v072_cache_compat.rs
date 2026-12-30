@@ -95,11 +95,13 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn translation_inputs() {
-    // build() hashes both the translator and shader_cache.rs itself.
+    // build() hashes both the translator and shader_cache.rs itself. 0.9.10 moved
+    // this one on purpose (raw reflections, light probes, cables): every shader is
+    // translated again once.
     pin(
         "translator",
         larp_shader::sources().iter().copied().chain([SHADER]),
-        "2115f3a5b5535d5b1202262eff83c379fe7ac4cac71d7b454177a60a7c1e54df",
+        "f49d10c045f66c0383ce90cf4f5f7cff395a4b7f8770af3edaaf3d30052acc40",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/larp-shader/src/emit");
@@ -115,7 +117,7 @@ fn translation_inputs() {
     pin(
         "per-program rules",
         rules,
-        "19c734349bcb61c72e069045cd5af06557a2b1a54e0eab6b9b0dff50d923db31",
+        "d01b17fad6607478a3f92dd54fc115848811bd64084673f51a5e8c370180bb5d",
     );
 }
 
@@ -138,7 +140,9 @@ fn pipeline_keys() {
     // these: the identity names it, `build` raises the static samplers it is
     // for, and `samplers.rs` lists their 16x forms after the title's 27. The
     // names of the pipelines without one stay (`places_lookup_encodes_title_and_unlisted_with_generation`),
-    // and so do all of them with the option off.
+    // and so do all of them with the option off. 0.9.10 moved the first again:
+    // `apply` stands in the same section and got the checks for the added shaders.
+    // `identity` itself is as it was.
     pin(
         "warm identity",
         [
@@ -149,7 +153,7 @@ fn pipeline_keys() {
                 "fn folder()",
             ),
         ],
-        "b6a272140384fa9156265ae2e7d73676a49f5dbdf5581ea355516dc4358ba951",
+        "4dee13688e9d6be9f37b0510ff2c4d7b68e5f0cc910f2994faabfe4b23a3718e",
     );
     // Only the constant for `stalled-pipelines.txt`, a new file beside the ones
     // in this section, moved this one: 4000 pipelines get the same keys and blob
@@ -228,7 +232,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "7d8d34efe9e15d198823e2437c8080d17fec05ede33d6bdb416a8e9e28bb7fdf",
+        "50d2404033030273b4e728a22153f16c29a1655785ee865e3bccf59345b0d4c1",
     );
 }
 

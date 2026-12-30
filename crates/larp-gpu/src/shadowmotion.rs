@@ -177,6 +177,14 @@ pub(crate) fn wanted(generating: bool, amds: bool) -> bool {
     generating && corrects(asked(), amds) && GIVEN_UP.get().is_none()
 }
 
+/// Starts making the pipelines when a generator is turned on, not at the first frame that needs them: beside a game that loads,
+/// the compiler and the driver were seen to take over a minute and a half, for which the shadows had no motion of their own.
+pub(crate) fn prepare(amds: bool) {
+    if wanted(true, amds) {
+        let _ = pass();
+    }
+}
+
 fn give_up(why: String) {
     if GIVEN_UP.set(why.clone()).is_ok() {
         tracing::warn!(
@@ -545,6 +553,8 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, f: &Frame)
         flags: if depth.is_some() { DEPTH_GIVEN } else { 0 } | if f.depth_inverted { DEPTH_INVERTED } else { 0 },
         offset: [0, 1].map(|i| offset(h.jitter[i], f.jitter[i])),
     };
+    // Barriers still queued go before ours, and a list with no work noted is not sent.
+    list.note_gpu_work();
     crate::cardzones::own(list, CARD_NAME);
     #[cfg(feature = "diagnostics")]
     list.note_op(|| format!("frame generation's shadow motion (ours): vectors corrected {compare}"));

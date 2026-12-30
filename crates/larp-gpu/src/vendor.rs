@@ -164,6 +164,9 @@ pub(crate) struct HostPolicy {
     pub journal_startup_psos: bool,
     pub static_sampler_order_nvidia: bool,
     pub adaptive_driver_cache: bool,
+    /// Whether two threads never bind one pipeline at the same time, also after
+    /// its first bind (`crate::pipeline::host`'s `BindTurns`).
+    pub same_pso_binds_take_turns: bool,
     pub skip_amd_glass_prepass: bool,
     glass_setting: &'static str,
     pub compiler_guard: bool,
@@ -251,6 +254,7 @@ impl HostPolicy {
             journal_startup_psos: amd && wine,
             static_sampler_order_nvidia: native_nvidia,
             adaptive_driver_cache: native_nvidia,
+            same_pso_binds_take_turns: native_nvidia,
             skip_amd_glass_prepass: amd && !glass.unwrap_or(family == GpuFamily::Rdna3),
             glass_setting,
             compiler_guard: cfg!(all(windows, target_env = "msvc", target_arch = "x86_64"))
@@ -323,6 +327,7 @@ impl HostPolicy {
             (self.journal_startup_psos, "journal-startup-psos"),
             (self.static_sampler_order_nvidia, "sampler-order"),
             (self.adaptive_driver_cache, "adaptive-cache"),
+            (self.same_pso_binds_take_turns, "bind-turns"),
             (self.skip_amd_glass_prepass, "skip-glass"),
             (self.compiler_guard, "compiler-guard"),
             (!self.probe_large_heap, "portable-heap"),
@@ -454,7 +459,8 @@ pub(crate) fn policy() -> &'static HostPolicy {
     HOST.get().unwrap_or_else(|| &UNSELECTED)
 }
 
-/// For wording only: the host device is on an NVIDIA GPU.
+/// The host device is on an NVIDIA GPU. For wording, and for a replacement
+/// shader that only NVIDIA can make.
 pub(crate) fn nvidia() -> bool {
     policy().vendor == Vendor::Nvidia
 }
@@ -879,6 +885,7 @@ mod tests {
                 assert_eq!(p.tiled_alias_allowed, !wine);
                 assert_eq!(p.static_sampler_order_nvidia, nv && !wine);
                 assert_eq!(p.adaptive_driver_cache, nv && !wine);
+                assert_eq!(p.same_pso_binds_take_turns, nv && !wine);
                 assert!(!p.shadow_od);
                 for flag in [
                     p.bvh_fences,
@@ -1334,6 +1341,10 @@ mod tests {
             (
                 "pipeline.rs",
                 "let mb = worker_stack_mb(crate::host::on_wine(), std::env::var(\"LARP_WORKER_STACK_MB\").ok().as_deref());",
+            ),
+            (
+                "rrraw/indirect.rs",
+                "state::boot_mode() && role_supported(state::role_of(program), crate::host::on_wine())",
             ),
             ("shader_replace.rs", "crate::host::on_wine(),"),
             ("streamline.rs", "if !crate::host::on_wine() {"),

@@ -34,6 +34,12 @@
 use crate::dxbc::{Container, FourCC};
 use crate::ir::Reg;
 
+// Raw reflection siblings adapted from larp-more-better v0.8.1 (Beer, GPL-3.0-or-later).
+#[path = "by_hash/rr_raw.rs"]
+pub(super) mod raw_sites;
+pub use raw_sites::{RR_RAW, RrRaw, rr_raw};
+pub(super) use raw_sites::with_rr_raw;
+
 /// A stretch of one program's code replaced by other code.
 pub(crate) struct Code {
     /// The key: the length in bytes and the FNV-1a (64-bit) of the program's GFX10 code as
@@ -1096,6 +1102,8 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         }
         any = true;
     }
+    // Raw reflection siblings (only inside `translate_rr_raw`; nothing outside it)
+    any |= raw_sites::feed_rr_raw(h, &mut f);
     if idle_lds_reads_of(h) {
         f.u64(5);
         any = true;
@@ -1428,5 +1436,119 @@ mod tiled_shadow_tests {
             Some(&OptProfile::Aggressive)
         );
         assert_eq!(parsed.wildcard, Some(OptProfile::Standard));
+    }
+}
+
+#[cfg(test)]
+mod rr_raw_tests {
+    use super::{
+        Feed, NO_RULES, RR_RAW, RrRaw, raw_sites, rr_raw, stripped_gone_of, with_rr_raw,
+    };
+
+    /// Other programs of the reflections, none with a sibling.
+    const OTHERS: [u64; 2] = [0x7168_dd78_1ca7_efb9, 0x34fb_51b8_a031_2e82];
+
+    fn raw_digest(h: u64) -> [u8; 32] {
+        let mut f = Feed(blake3::Hasher::new());
+        if raw_sites::feed_rr_raw(h, &mut f) {
+            *f.0.finalize().as_bytes()
+        } else {
+            NO_RULES
+        }
+    }
+
+    #[test]
+    fn rr_raw_is_scoped_and_only_cull_keys_the_mask() {
+        assert_eq!(RrRaw::default().keep, 0x444);
+        assert_eq!(RR_RAW, [
+            0xfd8393c7f4e0e3da,
+            0x049459e0c78e0d50,
+            0x11276d0c8bbe180a,
+            0x03e3e26783a5799b,
+            0xf0c91b4d2578f5bf,
+        ]);
+        for h in RR_RAW {
+            assert!(rr_raw(h));
+            assert_eq!(raw_digest(h), NO_RULES, "raw tag on stock {h:016x}");
+            let keyed = |keep| with_rr_raw(RrRaw { keep }, || raw_digest(h));
+            let keys = [0x444, 0x244, 0x144, 0x744, 0x440].map(keyed);
+            assert!(!keys.contains(&NO_RULES));
+            assert_eq!(keyed(0xf444), keys[0]);
+            assert_eq!(
+                keys.into_iter().collect::<std::collections::BTreeSet<_>>().len(),
+                if h == raw_sites::CULL { 5 } else { 1 }
+            );
+            assert_eq!(raw_digest(h), NO_RULES);
+        }
+        with_rr_raw(RrRaw::default(), || {
+            assert!(stripped_gone_of(raw_sites::CULL));
+            for h in OTHERS.into_iter().chain([0x4031c6c05fa7ec48]) {
+                assert!(!rr_raw(h));
+                assert_eq!(raw_digest(h), NO_RULES);
+            }
+        });
+    }
+
+    #[test]
+    fn rr_raw_scope_restores_after_a_nested_failure() {
+        use raw_sites::{CULL, scoped_rr_raw};
+        with_rr_raw(RrRaw::default(), || {
+            assert!(
+                std::panic::catch_unwind(|| with_rr_raw(RrRaw { keep: 0x744 }, || {
+                    assert_eq!(scoped_rr_raw(CULL).unwrap().keep, 0x744);
+                    panic!("translation failed");
+                }))
+                .is_err()
+            );
+            assert_eq!(scoped_rr_raw(CULL), Some(RrRaw::default()));
+        });
+        assert_eq!(scoped_rr_raw(CULL), None);
+    }
+
+    #[test]
+    fn non_beer_rules_digest_is_untouched_by_the_scope() {
+        for h in [0u64, 0x4031c6c05fa7ec48, 0x0123456789abcdef]
+            .into_iter()
+            .chain(OTHERS)
+        {
+            assert_eq!(raw_digest(h), NO_RULES);
+            for keep in [0x444, 0x744, 0x440] {
+                assert_eq!(with_rr_raw(RrRaw { keep }, || raw_digest(h)), NO_RULES, "{h:016x}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod cable_tests {
+    use super::{CODE, Code};
+
+    /// A power cable keeps its own width in this frame and in the last, and its coverage counts twice: one word each, on
+    /// every host, and nothing else of these programs is touched.
+    #[test]
+    fn cables_keep_their_width_and_most_of_their_pixels() {
+        const S_WAITCNT_LGKMCNT: u32 = 0xbf8c_c07f;
+        // The length and the key of the code; where the word stands, the title's, and ours.
+        const PROGRAMS: [(usize, u64, &[(usize, u32, u32)]); 4] = [
+            (2240, 0x9843_5f7c_a605_b139, &[(0x50, S_WAITCNT_LGKMCNT, 0x060e_0f07)]),
+            (2240, 0x3391_05b6_bb65_7ffe, &[(0x50, S_WAITCNT_LGKMCNT, 0x060e_0f07)]),
+            (2880, 0x1ad5_558d_f03f_1eee, &[(0x538, 0x563e_2cf0, 0x563e_2c80), (0x724, 0x5624_3ef0, 0x5624_3e80)]),
+            (4096, 0xa3b5_3569_7c89_38e3, &[(0x530, 0x5640_26f0, 0x5640_2680), (0x768, 0x5668_34f0, 0x5668_3480)]),
+        ];
+        for (len, fnv, words) in PROGRAMS {
+            let rules: Vec<&Code> = CODE.iter().filter(|r| r.len == len && r.fnv == fnv).collect();
+            assert_eq!(rules.len(), words.len(), "{fnv:#018x}");
+            for (rule, &(at, title, ours)) in rules.iter().zip(words) {
+                assert_eq!((rule.from, rule.to, rule.words, rule.every_host), (at, at + 4, &[ours][..], true), "{fnv:#018x}");
+                if title == S_WAITCNT_LGKMCNT {
+                    // v_add_f32 of one register (the coverage) to itself, right behind where it is interpolated.
+                    let register = ours >> 17 & 0xff;
+                    assert_eq!((ours >> 25, ours & 0x1ff, ours >> 9 & 0xff), (3, 0x100 | register, register), "{fnv:#018x}");
+                } else {
+                    // v_fmac_f32: 0 in the place of 0.5; what it adds to stays as it is.
+                    assert_eq!((title >> 9, title & 0x1ff, ours & 0x1ff), (ours >> 9, 0xf0, 0x80), "{fnv:#018x}");
+                }
+            }
+        }
     }
 }

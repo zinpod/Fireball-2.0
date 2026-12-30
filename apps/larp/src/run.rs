@@ -32,6 +32,55 @@ fn start_pgo_flusher() {
     });
 }
 
+// Match title_opt's defaults and explicit switches. Verification alone does not
+// enable the cache, and turning off all four bit-exact defaults skips install.
+fn title_opt_requested(mut get: impl FnMut(&str) -> Option<String>) -> bool {
+    let mut flag = |key: &str| match get(key)?.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    };
+    let cas_on = flag("LARP_CAS_TO_LOCK_ADD")
+        .or_else(|| flag("LARP_RAGE_REFCOUNT_PATCH"))
+        .unwrap_or(true);
+    let default_on = [
+        "LARP_PSO_CACHE",
+        "LARP_DIV4_PATCH",
+        "LARP_FAST_SCAN_4DA9EC0",
+    ]
+    .iter()
+    .any(|key| flag(key).unwrap_or(true));
+    let opt_in = [
+        "LARP_FAST_TANF",
+        "LARP_RT_COLLECTOR_PREFETCH",
+        "LARP_FAST_SCAN_4D9D9F0",
+    ]
+    .iter()
+    .any(|key| flag(key) == Some(true));
+    cas_on || default_on || opt_in
+}
+
+#[test]
+fn title_optimizations_default_on_for_bit_exact_levers_and_respect_opt_outs() {
+    let requested = |vars: &[(&str, &str)]| {
+        title_opt_requested(|key| vars.iter().find(|(name, _)| *name == key).map(|(_, v)| v.to_string()))
+    };
+    let all_defaults_off = [
+        ("LARP_CAS_TO_LOCK_ADD", "0"),
+        ("LARP_PSO_CACHE", "0"),
+        ("LARP_DIV4_PATCH", "0"),
+        ("LARP_FAST_SCAN_4DA9EC0", "0"),
+    ];
+    assert!(requested(&[]));
+    assert!(!requested(&all_defaults_off));
+    let mut with_verify_only = all_defaults_off.to_vec();
+    with_verify_only.push(("LARP_PSO_CACHE_VERIFY", "1"));
+    assert!(!requested(&with_verify_only));
+    let mut with_opt_in = all_defaults_off.to_vec();
+    with_opt_in.push(("LARP_FAST_SCAN_4D9D9F0", " YES "));
+    assert!(requested(&with_opt_in));
+}
+
 pub fn run(
     exe: &Path,
     unimplemented: Unimplemented,
@@ -78,7 +127,9 @@ pub fn run(
     let shaders = cfg.cache_subdir("shaders")?;
     larp_hle::modules::d3d12x::use_shader_cache(shaders.clone());
     crate::translate::install_startup_journal(shaders, crate::BUILD_ID);
-    // Our replacement shaders, before the title starts.
+    // Our replacement shaders, before the title starts. RTX reflections leave one out.
+    let title_dir = exe.parent().unwrap_or(Path::new("."));
+    larp_hle::settings::prepare_reflections(&crate::translate::settings_path(&cfg, &[title_dir.to_owned()]));
     larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     // DirectStorage's decoded results, beside the translations.
     larp_hle::modules::dstorage::use_cache(cfg.cache_subdir("dstorage")?);
@@ -313,6 +364,9 @@ pub fn run(
     crate::hooks::spatial_audio_init(&hash, image.base());
     // SAFETY: the image matches the original hash and the title has not started.
     unsafe { crate::hooks::audio_mix_unlock(&hash, image.base()) };
+    // It compares the job pop that the spin fixes below replace.
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe { larp_hle::joinwake::install(&hash, image.base(), None) };
     // SAFETY: the mapped image, before the title runs; each site compares the title's bytes.
     unsafe { larp_loader::spin_fixes::install(image.base(), image.info().size_of_image as usize) };
     crate::hooks::capacities(&hash, image.base());
@@ -345,18 +399,32 @@ pub fn run(
     crate::hooks::view_pool_free(&hash, image.base());
     crate::hooks::reflection_tiles(&hash, image.base());
     crate::hooks::stream_band_choice(&hash, image.base());
+    // Trees above the title's own quality vanish without it.
+    // SAFETY: the mapped title image of this hash; no title thread runs yet.
+    if larp_hle::settings::trees_asked() {
+        unsafe { crate::tree_quality::install(&hash, image.base()) }?;
+    }
     crate::hooks::settings(&hash, image.base());
-    // Low-end mode: dynamic detail distance (does nothing unless LARP_DYN_LOD is set).
-    if std::env::var_os("LARP_DYN_LOD").is_some()
-        && let Some(r) = larp_game::hooks::hooks(&hash).and_then(|h| h.lod_scale)
-    {
-        larp_hle::settings::dyn_lod::scale_at(image.base() + r.scale);
+    // RTX reflections (`rtx_reflections`, off by default): any refusal leaves the title's own.
+    if larp_game::identify(&hash).is_some() {
+        larp_hle::rrtitle::arm_at_boot(image.base(), rr_at_start).map_err(anyhow::Error::msg)?;
+    } else {
+        larp_hle::rrtitle::refuse_at_boot("unknown_build");
+    }
+    if let Some(r) = larp_game::hooks::hooks(&hash).and_then(|h| h.lod_scale) {
+        larp_hle::settings::lod_hold::scale_at(image.base() + r.scale);
+        // Low-end mode: dynamic detail distance (does nothing unless LARP_DYN_LOD is set).
+        if std::env::var_os("LARP_DYN_LOD").is_some() {
+            larp_hle::settings::dyn_lod::scale_at(image.base() + r.scale);
+        }
     }
     crate::hooks::first_person(&hash, image.base());
     crate::hooks::turn_limit(&hash, image.base());
     // SAFETY: this image is mapped for the original hash, before any title thread starts.
     unsafe { crate::batch_contexts::install(&hash, image.base()) };
     crate::hooks::population(&hash, image.base());
+    // SAFETY: the title's image of this hash, mapped; no title thread runs yet.
+    unsafe { larp_hle::yellow_tint::install(&hash, image.base()) };
     crate::hooks::aim_vignette(&hash, image.base());
     // SAFETY: this image is mapped for the original hash, before any title thread starts.
     unsafe { gi_ultra::full_reflections(&hash, image.base()) };
@@ -365,6 +433,9 @@ pub fn run(
     crate::record_room::install(&hash, image.base());
     // SAFETY: this image is mapped for the original hash, before any title thread starts.
     unsafe { crate::title_guards::install(&hash, image.base()) };
+    crate::vehfree::install(&hash, image.base(), image.info().size_of_image as usize);
+    crate::vehlock::install();
+    crate::hair::install(image.base(), image.info().size_of_image as usize);
     crate::weather::install(&hash, image.base());
     crate::rain::install(&hash, image.base(), image.info().size_of_image as usize, crate::weather::installed());
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
@@ -373,6 +444,10 @@ pub fn run(
     crate::hooks::speech(&hash, image.base());
     crate::hooks::video_planes(&hash, image.base());
     crate::heap_events::heap_events(&hash, image.base());
+    // After every detour of ours, before any title thread.
+    if title_opt_requested(|key| std::env::var(key).ok()) {
+        crate::title_opt::install(&hash, image.base(), image.info());
+    }
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),

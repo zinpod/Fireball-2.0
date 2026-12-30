@@ -38,6 +38,9 @@ fn fresh_frames() -> u64 {
 /// Override from `settings.rs`: 0 = unset (use env), 1 = off, 2 = on.
 static ASKED_OVERRIDE: AtomicU8 = AtomicU8::new(0);
 static GIVEN_UP: AtomicBool = AtomicBool::new(false);
+static EVER_FAILED: AtomicBool = AtomicBool::new(false);
+/// Whether converted guide targets ([`convert::record`]) may be resident.
+static TARGETS_LIVE: AtomicBool = AtomicBool::new(false);
 static FAILED_IN_A_ROW: AtomicU64 = AtomicU64::new(0);
 static USED: AtomicU64 = AtomicU64::new(0);
 static FELL_BACK: AtomicU64 = AtomicU64::new(0);
@@ -326,7 +329,8 @@ impl View {
         if !(rotation_rows && no_translation && transposed) {
             return None;
         }
-        let position = [w(48), w(49), w(50)];
+        // The title stores the negated eye position in view words 48..51.
+        let position = [-w(48), -w(49), -w(50)];
         if !position.iter().all(|p| p.is_finite()) {
             return None;
         }
@@ -401,7 +405,54 @@ pub(crate) fn switching(by_rr: bool) -> bool {
     last != 0 && last != want
 }
 
+/// Whether Ray Reconstruction is denoising, judged over runs rather than the last dispatch: SR
+/// takes over only after more than [`RR_STOCK_AFTER_FALLBACKS`] fallbacks in a row, and RR again
+/// after [`RR_RAW_AFTER_RECONSTRUCTIONS`] reconstructions in a row. A lone SR dispatch (a refused
+/// raw frame, a second view) then does not send Beer RR back to the title's denoisers and
+/// forward again, each switch restarting Ray Reconstruction's history. Adapted from
+/// larp-more-better v0.8.1 (GPL-3.0-or-later).
+const RR_STOCK_AFTER_FALLBACKS: u32 = 4;
+const RR_RAW_AFTER_RECONSTRUCTIONS: u32 = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DenoiseRuns {
+    denoising: bool,
+    fallbacks: u32,
+    reconstructions: u32,
+}
+
+impl DenoiseRuns {
+    const fn new() -> Self {
+        Self { denoising: true, fallbacks: 0, reconstructions: 0 }
+    }
+
+    fn evaluated(&mut self, reconstructed: bool) -> bool {
+        if reconstructed {
+            self.fallbacks = 0;
+            self.reconstructions = self.reconstructions.saturating_add(1);
+            if !self.denoising && self.reconstructions >= RR_RAW_AFTER_RECONSTRUCTIONS {
+                self.denoising = true;
+            }
+        } else {
+            self.reconstructions = 0;
+            self.fallbacks = self.fallbacks.saturating_add(1);
+            if self.denoising && self.fallbacks > RR_STOCK_AFTER_FALLBACKS {
+                self.denoising = false;
+            }
+        }
+        self.denoising
+    }
+}
+
+static DENOISE_RUNS: Mutex<DenoiseRuns> = Mutex::new(DenoiseRuns::new());
+
+/// [`DenoiseRuns`]: whether Ray Reconstruction denoises, over runs of evaluations.
+pub(crate) fn denoising_sustained() -> bool {
+    DENOISE_RUNS.lock().unwrap_or_else(|e| e.into_inner()).denoising
+}
+
 pub(crate) fn took(by_rr: bool) {
+    DENOISE_RUNS.lock().unwrap_or_else(|e| e.into_inner()).evaluated(by_rr);
     let want = if by_rr { 2 } else { 1 };
     let before = LAST_TAKEN.swap(want, Relaxed);
     if before != 0 && before != want {
@@ -418,23 +469,47 @@ pub(crate) fn eval_succeeded() {
 }
 
 pub(crate) fn creation_failed() {
+    EVER_FAILED.store(true, Relaxed);
     let _ = fallback("NGX could not create the Ray Reconstruction feature");
 }
 
 // The dispatch reset arrives after this frame's bindings. Keep them on
-// a camera cut, but discard every address before a target rebuild.
+// a camera cut, but discard every address before a target rebuild, and let
+// the guide targets go there: the title is about to make its own again.
 pub(crate) fn reset_guides(keep_frame: Option<u64>) {
     gbuffer::reset(keep_frame);
+    if keep_frame.is_none() {
+        crate::rrhit::invalidate();
+        release_unused_targets();
+    }
     let _ = HIT.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(_, frame)| Some(*frame) != keep_frame);
     let _ = VIEW.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(_, frame)| Some(*frame) != keep_frame);
 }
 
 pub(crate) fn release_guides() {
     reset_guides(None);
+    TARGETS_LIVE.store(false, Relaxed);
     convert::release_targets();
+    crate::rrhit::release_kept();
+}
+
+/// Lets the converted guide targets go while no Ray Reconstruction feature
+/// reads them: a feature that was never made left five render-size targets
+/// resident. Lists that recorded a conversion keep their own references.
+pub(crate) fn release_unused_targets() {
+    if TARGETS_LIVE.load(Relaxed) && TARGETS_LIVE.swap(false, Relaxed) {
+        convert::release_targets();
+    }
+}
+
+/// Whether NGX failed to create or evaluate the Ray Reconstruction feature
+/// at least once this boot. Latched.
+pub(crate) fn ever_failed() -> bool {
+    EVER_FAILED.load(Relaxed)
 }
 
 pub(crate) fn eval_failed(code: u32) {
+    EVER_FAILED.store(true, Relaxed);
     let _ = fallback(&format!("NGX EvaluateFeature refused Ray Reconstruction ({code:#x})"));
     if FAILED_IN_A_ROW.fetch_add(1, Relaxed) + 1 >= GIVE_UP_AFTER && !GIVEN_UP.swap(true, Relaxed) {
         tracing::warn!("Ray Reconstruction: {GIVE_UP_AFTER} consecutive NGX refusals; falling back to DLSS SR for this run");
@@ -453,6 +528,70 @@ pub(crate) struct Guides {
     pub converted: bool,
     pub view: Option<View>,
     _held: Vec<crate::resource::Held>,
+}
+
+/// The depth the hit distance filter stops at ([`crate::rrdecode`]): the
+/// evaluation's depth host copy with the planes that linearize it.
+#[derive(Clone)]
+pub(crate) struct DepthGuide {
+    texture: Option<ID3D12Resource>,
+    planes: [f32; 2],
+    inverted: bool,
+}
+
+impl DepthGuide {
+    /// `texture` with the title's planes (in its order); none where the
+    /// planes cannot linearize depth or the texture cannot be read.
+    pub(crate) fn of(texture: Option<&ID3D12Resource>, planes: [f32; 2], inverted: bool) -> DepthGuide {
+        let planes = crate::rrdecode::planes(planes);
+        DepthGuide { texture: texture.filter(|_| planes.is_some()).cloned(), planes: planes.unwrap_or([0.0, 0.0]), inverted }
+    }
+
+    /// The pass's depth input, if the texture is a 2D one of a format a
+    /// compute shader reads, covering `render`.
+    fn input(&self, render: [u32; 2]) -> Option<convert::DepthInput<'_>> {
+        use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE};
+        let texture = self.texture.as_ref()?;
+        // SAFETY: a live texture's description.
+        let desc = unsafe { texture.GetDesc() };
+        if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+            || desc.DepthOrArraySize != 1
+            || desc.SampleDesc.Count != 1
+            || desc.Flags.contains(D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE)
+            || desc.Width < u64::from(render[0])
+            || desc.Height < render[1]
+        {
+            return None;
+        }
+        let format = crate::rrdecode::depth_view_format(desc.Format)?;
+        Some(convert::DepthInput { texture, format, planes: self.planes, inverted: self.inverted })
+    }
+}
+
+/// This frame's hit distance snapshot ([`crate::rrhit`]): one taken at the
+/// reflections' resolve if one was, else one taken now on `list` of the
+/// texture last noted ([`note_hit_distance`]) while fresh.
+fn hit_snapshot(list: &HostList, fresh: &std::ops::RangeInclusive<u64>, held: &mut Vec<crate::resource::Held>) -> Option<crate::rrhit::Snapshot> {
+    if hit_off() || !crate::rrhit::wanted() {
+        return None;
+    }
+    if let Some(snap) = crate::rrhit::newest(list) {
+        return Some(snap);
+    }
+    let (resource, frame) = (*HIT.lock().unwrap_or_else(|e| e.into_inner()))?;
+    if !fresh.contains(&frame) {
+        return None;
+    }
+    let pinned = crate::resource::held_texture(resource)?;
+    let this = pinned.get();
+    held.push(pinned);
+    crate::rrhit::snapshot(list, this as usize, None, crate::rrhit::current_frame());
+    crate::rrhit::newest(list)
+}
+
+/// Evaluations by Ray Reconstruction, dispatches without guides and denoiser switches so far.
+pub(crate) fn totals() -> (u64, u64, u64) {
+    (USED.load(Relaxed), FELL_BACK.load(Relaxed), SWITCHES.load(Relaxed))
 }
 
 fn fallback(why: &str) -> Option<Guides> {
@@ -494,11 +633,62 @@ fn prepared_texture(
     Ok(tex.clone())
 }
 
+/// Consecutive dispatches whose guides fell back to DLSS SR.
+static FALLBACK_RUN: AtomicU64 = AtomicU64::new(0);
+/// Dispatches in a row without guides (a cutscene, a loading or menu
+/// screen, a minigame camera that draws no G-buffer pass) after which the
+/// converted guide targets go, some 1.5 s at 60 fps: on a scene change the
+/// card gets their memory back instead of holding the old scene's guides.
+/// They are made again at the first frame that has guides.
+const IDLE_GUIDES_AFTER: u64 = 90;
+
+/// Whether the fallback run that has just reached `run` dispatches lets the
+/// guide targets go: once a run.
+const fn idle_guides_due(run: u64) -> bool {
+    run == IDLE_GUIDES_AFTER
+}
+
+/// Starts making the pass that converts the title's G-buffer, where Ray
+/// Reconstruction is asked for and needs one: at the title's upscaler
+/// context, some 20 s before its first frame. Asked for first by that frame
+/// (some 0.3 s to make), the frames until it was ready took DLSS SR, whose
+/// feature was made for them (50 ms on a recording thread) and stood in the
+/// card's memory (some 800 MB at 4K) until it counted as idle.
+pub(crate) fn make_ahead() {
+    if asked()
+        && crate::dlss::rr_available()
+        && let Some(Ok(map)) = map()
+        && map.converts()
+    {
+        convert::make_ahead(convert::Kinds::of(map));
+    }
+}
+
+/// The guides for this dispatch, or `None` where it takes DLSS SR; a long
+/// run of the latter releases the guide targets ([`IDLE_GUIDES_AFTER`]).
 pub(crate) fn gather(
     list: &HostList,
     render: [u32; 2],
     flags: u32,
     color: Option<&ID3D12Resource>,
+    depth: DepthGuide,
+) -> Option<Guides> {
+    let guides = gather_guides(list, render, flags, color, depth);
+    if guides.is_some() {
+        FALLBACK_RUN.store(0, Relaxed);
+    } else if idle_guides_due(FALLBACK_RUN.fetch_add(1, Relaxed) + 1) && TARGETS_LIVE.load(Relaxed) {
+        tracing::info!(dispatches = IDLE_GUIDES_AFTER, "Ray Reconstruction: no guides for a while; guide targets released");
+        release_unused_targets();
+    }
+    guides
+}
+
+fn gather_guides(
+    list: &HostList,
+    render: [u32; 2],
+    flags: u32,
+    color: Option<&ID3D12Resource>,
+    depth: DepthGuide,
 ) -> Option<Guides> {
     if !ready() {
         return None;
@@ -528,17 +718,7 @@ pub(crate) fn gather(
         return fallback(&format!("G-buffer {} not bound in the last {limit} frames", gbuffer::pass_key(&map.pass)));
     }
     let mut held = Vec::new();
-    let mut hit_tex = None;
-    if !hit_off() {
-        let noted = *HIT.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((res, frame)) = noted
-            && fresh.contains(&frame)
-            && let Ok(tex) = prepared_texture(list, res, "specular hit distance", &mut held, [1, 1])
-            && matches!(unsafe { tex.GetDesc() }.Format.0 as u32, 41 | 54)
-        {
-            hit_tex = Some(tex);
-        }
-    }
+    let hit_snap = hit_snapshot(list, &fresh, &mut held);
     let mut slot_tex = |slot: usize, name: &str| -> Result<ID3D12Resource, String> {
         let &addr = bound.slots.get(slot).ok_or_else(|| format!("{name}: slot {slot} missing"))?;
         prepared_texture(list, addr, name, &mut held, render)
@@ -583,10 +763,27 @@ pub(crate) fn gather(
             .specular_motion
             .and_then(|slot| slot_tex(slot, "specular motion vectors").ok())
             .filter(|t| matches!(unsafe { t.GetDesc() }.Format.0, 16 | 34));
-        let made = match convert::record(list, render, convert::Kinds::of(map), &inputs, hit_tex.as_ref(), color, view) {
+        let hit_input = hit_snap.as_ref().map(|h| convert::HitInput { texture: &h.texture, size: h.size });
+        let depth_input = depth.input(render);
+        // Set before recording: a failed record may already have made targets.
+        TARGETS_LIVE.store(true, Relaxed);
+        let made = match convert::record(
+            list,
+            render,
+            convert::Kinds::of(map),
+            &inputs,
+            hit_input.as_ref(),
+            color,
+            view,
+            depth_input.as_ref(),
+        ) {
             Ok(m) => m,
             Err(why) => return fallback(&why),
         };
+        // The snapshot's slot stays leased until this list has run.
+        if let Some(snap) = hit_snap {
+            list.hold(Box::new(snap.lease));
+        }
         // The hit distance and reactive mask are made only where their input is.
         let convert::Outputs { albedo, specular, normals, hit, reactive } = made;
         return Some(Guides {
@@ -623,10 +820,12 @@ pub(crate) fn gather(
         },
     };
     let specular_mv = map.specular_motion.and_then(|s| slot_tex(s, "specular motion vectors").ok());
-    let hit = hit_tex.filter(|t| {
-        // SAFETY: live texture.
-        let desc = unsafe { t.GetDesc() };
-        desc.Width >= u64::from(render[0]) && desc.Height >= render[1]
+    // Unconverted guides take the snapshot as it is, where it is one channel
+    // of at least the render size (NGX reads it unfiltered).
+    let hit = hit_snap.filter(|h| h.size[0] >= render[0] && h.size[1] >= render[1] && h.format().0 != 10).map(|h| {
+        list.keep(&h.texture);
+        list.hold(Box::new(h.lease));
+        h.texture
     });
     Some(Guides {
         albedo,
@@ -725,9 +924,9 @@ mod tests {
         }
         words[16] = 1.0f32.to_bits();
         words[21] = 1.0f32.to_bits();
-        words[48] = pos[0].to_bits();
-        words[49] = pos[1].to_bits();
-        words[50] = pos[2].to_bits();
+        words[48] = (-pos[0]).to_bits();
+        words[49] = (-pos[1]).to_bits();
+        words[50] = (-pos[2]).to_bits();
 
         let view = View::of_constants(&words).expect("valid camera constants");
         let p = [pos[0], pos[1], pos[2], 1.0f32];
@@ -737,6 +936,59 @@ mod tests {
         }
         for (actual, expected) in transformed.iter().zip([0.0f32, 0.0, 0.0, 1.0]) {
             assert!((actual - expected).abs() < 1e-5, "got {transformed:?}");
+        }
+    }
+
+    #[test]
+    fn idle_guides_go_once_a_fallback_run_and_after_a_scene_change_only() {
+        // Short fallbacks (a camera cut, a frame or two without the G-buffer)
+        // keep the targets; a sustained run lets them go exactly once.
+        let due: Vec<u64> = (1..=IDLE_GUIDES_AFTER * 3).filter(|&run| idle_guides_due(run)).collect();
+        assert_eq!(due, [IDLE_GUIDES_AFTER]);
+        assert!(!idle_guides_due(0));
+        assert!(IDLE_GUIDES_AFTER >= 30, "never on a transient drop");
+    }
+
+    #[test]
+    fn released_guide_targets_are_not_released_twice() {
+        // `release_unused_targets` only acts while targets may be live, and
+        // a title frame reset (`reset_guides(None)`) clears that state.
+        TARGETS_LIVE.store(true, Relaxed);
+        reset_guides(None);
+        assert!(!TARGETS_LIVE.load(Relaxed));
+        release_unused_targets();
+        assert!(!TARGETS_LIVE.load(Relaxed));
+        // A camera cut keeps them.
+        TARGETS_LIVE.store(true, Relaxed);
+        reset_guides(Some(7));
+        assert!(TARGETS_LIVE.load(Relaxed));
+        TARGETS_LIVE.store(false, Relaxed);
+    }
+
+    #[test]
+    fn a_depth_guide_needs_planes_that_linearize() {
+        let none = DepthGuide::of(None, [0.1, 1000.0], true);
+        assert!(none.texture.is_none());
+        assert_eq!((none.planes, none.inverted), ([0.1, 1000.0], true));
+        let bad = DepthGuide::of(None, [f32::NAN, 1000.0], false);
+        assert_eq!(bad.planes, [0.0, 0.0]);
+        assert!(bad.input([1, 1]).is_none());
+    }
+
+    #[test]
+    fn denoising_hands_back_only_after_a_sustained_sr_run() {
+        let mut runs = DenoiseRuns::new();
+        for _ in 0..RR_STOCK_AFTER_FALLBACKS {
+            assert!(runs.evaluated(false));
+        }
+        assert!(!runs.evaluated(false), "the fifth fallback in a row hands back");
+        for _ in 1..RR_RAW_AFTER_RECONSTRUCTIONS {
+            assert!(!runs.evaluated(true));
+        }
+        assert!(runs.evaluated(true), "sixteen reconstructions in a row take over again");
+        let mut alternating = DenoiseRuns::new();
+        for _ in 0..100 {
+            assert!(alternating.evaluated(false) && alternating.evaluated(true), "RR and SR in turn stay RR");
         }
     }
 }

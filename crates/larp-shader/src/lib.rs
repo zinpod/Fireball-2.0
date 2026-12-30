@@ -85,6 +85,7 @@ pub fn sources() -> &'static [&'static str] {
         // lane pairs even without an entry in the rules by hash.
         include_str!("emit/bitcode/pairs.rs"),
         include_str!("emit/by_hash.rs"),
+        include_str!("emit/by_hash/rr_raw.rs"),
         include_str!("emit/container.rs"),
         include_str!("emit/counted.rs"),
         include_str!("emit/f16native.rs"),
@@ -94,6 +95,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/intersect.rs"),
         include_str!("emit/key.rs"),
         include_str!("emit/lower.rs"),
+        include_str!("emit/lower/rr_raw.rs"),
         include_str!("emit/made.rs"),
         include_str!("emit/meshcounts.rs"),
         include_str!("emit/mesh_records.rs"),

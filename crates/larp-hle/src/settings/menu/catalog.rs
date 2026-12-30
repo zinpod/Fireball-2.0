@@ -191,6 +191,10 @@ options! {
             .when(|v| v("upscaler") > 0.0 && v("upscaler_sharpening") > 0.0),
         "ray_reconstruction" => row("Ray Reconstruction",
             "Uses DLSS to clean up noise in ray-traced reflections and shadows. Uses more VRAM."),
+        "rtx_reflections" => row("RTX reflections",
+            "Sharper water, wet roads, glass and cars. Needs an RTX GPU with DLSS and Ray Reconstruction, 12 GB of VRAM \
+             advised. Uses 10 to 15% more GPU time. Applies after a restart.")
+            .when(|v| v("ray_reconstruction") > 0.0 || v("rtx_reflections") > 0.0),
     }
     SMOOTHNESS("Smoothness and response") {
         "frame_generation" => row("Frame generation",
@@ -237,6 +241,7 @@ options! {
         "dark_edges" => row("Dark screen edges",
             "Darkens the borders of the picture. If the edges look blocky with this off, turn it back on."),
         "heat_haze" => row("Heat haze", "Shimmer above hot roads and engines."),
+        "yellow_tint" => row("Yellow tint", "How much of the game's own warm tint stays. 100% is the game's look.").slider(),
         "rain_fix" => row("Rain fix",
             "Brings back missing rain in free roam. Missions and cutscenes keep their own rain."),
     }

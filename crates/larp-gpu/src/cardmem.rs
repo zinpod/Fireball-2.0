@@ -918,7 +918,15 @@ pub(crate) fn share_pool() -> bool {
     // By the first usable figures, and then for the run: the budget
     // moves while the title runs, and a pool laid out is not taken apart.
     static BY_BUDGET: OnceLock<bool> = OnceLock::new();
-    ASKED.unwrap_or_else(|| cached_tight_budget(&BY_BUDGET, figures))
+    // Raw reflections keep rays in memory of their own between the title's
+    // passes and do not start beside a shared pool: the player's choice goes
+    // before the saving.
+    ASKED.unwrap_or_else(|| !crate::rrraw::state::requested() && cached_tight_budget(&BY_BUDGET, figures))
+}
+
+/// Whether the alias pool shares placed resources this run (raw reflections refuse then).
+pub fn share_pool_active() -> bool {
+    share_pool()
 }
 
 /// Whether the card's budget is under [`SHARE_UNDER`] (e.g. 8 GB GPUs),

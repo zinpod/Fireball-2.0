@@ -1004,6 +1004,7 @@ pub(crate) mod digests;
 mod prepare;
 pub(crate) use journal::{activate_startup_journal, install_startup_journal};
 pub use prepare::{PrepareMode, prepare_shaders};
+pub(crate) use prepare::settings_path;
 
 // Adapted from readmet3xt-lab/Beer-by-Foxhound 3a862ed (GPL-3.0-or-later).
 #[derive(Default)]

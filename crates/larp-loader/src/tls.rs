@@ -36,6 +36,38 @@ pub fn title_tls_index() -> Option<u32> {
     (index != u32::MAX).then_some(index)
 }
 
+/// Where the title's thunks are (0: its loads were not redirected).
+static THUNKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The title's code at `at` as its image held it before [`redirect`] rewrote
+/// its TLS loads, from the `live` bytes there. A load cut by either end of
+/// `live` stays as it is.
+pub fn title_code_before_tls(at: usize, live: &[u8]) -> Vec<u8> {
+    before_patch(live, at, THUNKS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Undoes [`patch`] on a copy of `live` (at address `at`).
+fn before_patch(live: &[u8], at: usize, thunks: usize) -> Vec<u8> {
+    let mut code = live.to_vec();
+    let mut i = 0;
+    while thunks != 0 && i + LOAD_LEN <= code.len() {
+        let c = &code[i..i + LOAD_LEN];
+        if c[0] == 0xE8 && c[5..] == [0x0F, 0x1F, 0x40, 0x00] {
+            let rel = i32::from_le_bytes([c[1], c[2], c[3], c[4]]) as i64;
+            let into = (at + i + 5) as i64 + rel - thunks as i64;
+            let reg = into / THUNK_SIZE as i64;
+            if into % THUNK_SIZE as i64 == 0 && (0..16).contains(&reg) && reg != 4 {
+                let (rex, reg) = if reg < 8 { (0x48, reg as u8) } else { (0x4C, reg as u8 - 8) };
+                code[i..i + LOAD_LEN].copy_from_slice(&[0x65, rex, 0x8B, 0x04 | reg << 3, 0x25, 0x58, 0, 0, 0]);
+                i += LOAD_LEN;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    code
+}
+
 /// Redirects the image's TLS-array loads if the OS gave it an index other
 /// than 0. Returns the number of loads patched.
 ///
@@ -55,6 +87,7 @@ pub(crate) unsafe fn redirect(base: usize, info: &ImageInfo) -> Result<usize> {
         return Ok(0);
     }
     let thunks = thunks(near(base, info.size_of_image as usize)?, index)?;
+    THUNKS.store(thunks, std::sync::atomic::Ordering::Relaxed);
     let mut patched = 0;
     for section in info
         .sections
@@ -188,4 +221,25 @@ pub(crate) fn near_block(base: usize, size: usize, len: usize) -> Result<*mut u8
         }
     }
     bail!("no free page near the image")
+}
+
+#[cfg(test)]
+mod before_patch_tests {
+    use super::*;
+
+    #[test]
+    fn the_loads_come_back_as_the_image_had_them() {
+        let (at, thunks) = (0x1_4000_1000, 0x1_4800_0000);
+        // ret; mov rdx, gs:[58h]; mov r9, gs:[58h]; ret
+        let mut code = vec![0xC3, 0x65, 0x48, 0x8B, 0x14, 0x25, 0x58, 0, 0, 0, 0x65, 0x4C, 0x8B, 0x0C, 0x25, 0x58, 0, 0, 0, 0xC3];
+        let image = code.clone();
+        assert_eq!(patch(&mut code, at, thunks), 2);
+        assert_ne!(code, image);
+        assert_eq!(before_patch(&code, at, thunks), image);
+        assert_eq!(before_patch(&code, at, 0), code, "nothing was redirected");
+        assert_eq!(before_patch(&code[..6], at, thunks), code[..6], "a load cut by the end stays");
+        // A call elsewhere with the same padding behind it is the title's own.
+        let own = [0xE8, 1, 2, 3, 4, 0x0F, 0x1F, 0x40, 0x00];
+        assert_eq!(before_patch(&own, at, thunks), own);
+    }
 }

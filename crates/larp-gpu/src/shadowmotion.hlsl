@@ -350,33 +350,57 @@ bool covered_by(int2 p, float2 own, float2 move, float near) {
 //
 // Whether what is dark at `p` goes with `move`: down the way the ground comes out from under the body it is lit again, now
 // and in the last picture alike.
-#define DOWN 7
-static const float DOWN_STEP = 0.016;   // parts of the picture's height between two places looked at
-static const float DEEP = 0.6;          // how much darker (log2) than the lit ground it must be
+//
+// Changed for Fireball on 2026-12-29: `DEEP` was 0.6 and left the faint darkening under a car behind, `DOWN` was 7 even steps and ended
+// short of a long shadow's end, and nothing told a shadow that stands on the road from the body's (`left_by`).
+#define DOWN 10
+static const float DOWN_STEP = 0.016;   // parts of the picture's height to the first place looked at
+static const float DOWN_GROWS = 0.07;   // how much longer each step after it gets
+static const float DEEP = 0.3;          // how much darker (log2) than the lit ground it must be
+static const float LEFT = 0.25;         // how much of that the light must have come back by where the shadow ends
 static const float LIKE = 0.35;         // how much of that the two pictures may differ by
 static const float EDGE_STEP = 0.007;   // the same between two places the shadow's soft edge is looked for at
 float last_at(float2 at) {
     return luma_last.SampleLevel(linear_clamp, clamp(at + offset, 0.5, float2(size) - 0.5) * texel, 0.0) + exposed;
 }
+// How far along the way the place `k` is.
+float down(int k) {
+    return k * (1.0 + DOWN_GROWS * k) * DOWN_STEP * size.y;
+}
+// Whether the ground between `a` and `b`, where the shadow ends, got lighter by `least` since the last picture, as ground a
+// moving shadow leaves does, or was behind the body then. Under a shadow that stands on the road it keeps its light.
+bool left_by(float2 a, float2 b, float2 move, float least) {
+    bool so = false;
+    [loop] for (int k = 0; k <= 3 && !so; ++k) {
+        int2 q = int2(lerp(a, b, k / 3.0));
+        float2 there = move_at(q);
+        so = change_at(q, there) >= least || distance(move_at(int2(float2(q) + 0.5 + there - move)), move) < DIFFERENT;
+    }
+    return so;
+}
 bool carried(float2 from, float2 own, float2 move) {
     float2 way = move - own;
     float far = length(way);
-    if (far < LEAST * size.y || !inside(from) || !inside(from + move) || distance(move_at(int2(from)), move) < DIFFERENT) {
-        return false;
-    }
-    way /= far;
-    float here = luma_now.Load(int3(int2(from), 0)), had = last_at(from + move);
-    uint ends = 0;
-    [unroll] for (int side = -1; side <= 1; ++side) {
-        float2 to = normalize(way + 0.45 * side * float2(-way.y, way.x));
-        bool end = false, open = true;
-        [unroll] for (int k = 1; k <= DOWN; ++k) {
-            float2 at = from + to * (k * DOWN_STEP * size.y);
-            open = open && inside(at) && inside(at + move) && distance(move_at(int2(at)), move) >= DIFFERENT;
-            float now = luma_now.Load(int3(int2(at), 0)) - here, was = last_at(at + move) - had;
-            end = end || (open && min(now, was) >= DEEP && abs(now - was) <= LIKE * max(now, was) && abs(here - had) <= LIKE * min(now, was));
+    int ends = 0;
+    if (far >= LEAST * size.y && inside(from) && inside(from + move) && distance(move_at(int2(from)), move) >= DIFFERENT) {
+        way /= far;
+        float here = luma_now.Load(int3(int2(from), 0)), had = last_at(from + move);
+        // Loops with an end: unrolled, the compiler and the driver take twice as long over this pass.
+        [loop] for (int side = -1; side <= 1; ++side) {
+            float2 to = normalize(way + 0.45 * side * float2(-way.y, way.x));
+            float2 before = from, at = from;
+            float lit = 0.0;
+            bool open = true;
+            [loop] for (int k = 1; k <= DOWN && open && lit == 0.0; ++k) {
+                before = at;
+                at = from + to * down(k);
+                open = inside(at) && inside(at + move) && distance(move_at(int2(at)), move) >= DIFFERENT;
+                float now = luma_now.Load(int3(int2(at), 0)) - here, was = last_at(at + move) - had, least = min(now, was);
+                bool end = open && least >= DEEP && abs(now - was) <= LIKE * max(now, was) && abs(here - had) <= LIKE * least;
+                lit = end ? least : 0.0;
+            }
+            ends += lit > 0.0 && left_by(before, at, move, LEFT * lit) ? 1 : 0;
         }
-        ends += end ? 1 : 0;
     }
     return ends >= 2;
 }
@@ -488,7 +512,7 @@ float2 from_under(int2 p, float near) {
     [branch] if ((flags & 1u) != 0u && far >= LEAST * size.y && usable(own)) {
         float here = luma_now.Load(int3(p, 0));
         [unroll] for (int k = 1; k <= 4; ++k) {
-            float2 at = float2(p) + 0.5 - own / far * (min(2 * k, DOWN) * DOWN_STEP * size.y);
+            float2 at = float2(p) + 0.5 - own / far * down(k > 2 ? 2 * k + DOWN - 8 : 2 * k);
             dark = dark || (inside(at) && luma_now.Load(int3(int2(at), 0)) - here >= DEEP);
         }
     }

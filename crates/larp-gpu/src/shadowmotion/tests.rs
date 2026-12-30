@@ -93,6 +93,8 @@ impl Card {
     fn frame_with(&mut self, pixel: Pixel, depth: Option<Depth>, change: impl FnOnce(&mut Frame)) -> (Vec<[f32; 2]>, bool) {
         let host = crate::host::host().expect("a D3D12 device");
         let list = host.new_list().unwrap();
+        // The copies below go straight into the native list, and one with no work noted is not sent.
+        list.note_gpu_work();
         let mut uploads = Vec::new();
         for (texture, format, words) in [
             (&self.color, DXGI_FORMAT_R16G16B16A16_FLOAT, 4usize),

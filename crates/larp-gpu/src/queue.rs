@@ -1497,3 +1497,9 @@ mod tests {
         assert_eq!(release_com(gate), 0);
     }
 }
+
+/// Counts one present without presenting (tests of present-paced state).
+#[cfg(test)]
+pub(crate) fn record_present_for_test() {
+    FRAMES.fetch_add(1, Ordering::Relaxed);
+}
