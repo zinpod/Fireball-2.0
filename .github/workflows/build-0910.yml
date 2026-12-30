@@ -1,34 +1,65 @@
-name: Graphics tests 0.9.10
+name: Build 0.9.10
 on:
   push:
     branches: ['build-0.9.10']
 permissions:
   contents: read
 env:
+  RELEASE_COMMIT: 336550be9b76a769d6cd67a0608a20fa71226733
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: '0'
+  DXC: 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe'
 jobs:
-  gpu:
+  package:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 120
     defaults: { run: { shell: powershell } }
     steps:
       - uses: actions/checkout@v4
-        with: { ref: 'f00a2091fa3ec0a2ea5639a29cd82713be74d8bb', persist-credentials: false }
+        with: { ref: '${{ env.RELEASE_COMMIT }}', persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { path: tuning, persist-credentials: false, sparse-checkout: .build }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - name: Tools
+        run: |
+          npm install --global pnpm@11.21.0
+          if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) { choco install nsis --version 3.11 -y --no-progress }
+          & 'C:\Program Files (x86)\NSIS\makensis.exe' /VERSION
+          (Get-Item $env:DXC).VersionInfo.FileVersion
+          rustc -Vv
       - name: Build
         run: |
+          Move-Item tuning\.build\fireball.profdata $env:RUNNER_TEMP\fireball.profdata; Remove-Item tuning -Recurse -Force
+          .\scripts\build-release.ps1 -PgoProfile $env:RUNNER_TEMP\fireball.profdata 2>&1 | ForEach-Object { "$_" } | Tee-Object $env:RUNNER_TEMP\build.log
+      - name: Shader hashes
+        run: |
+          Get-ChildItem dist\Fireball-win64\shader-replace -File -Recurse | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower() + '  ' + $_.FullName.Substring((Resolve-Path dist\Fireball-win64\shader-replace).Path.Length + 1).Replace('\','/') } | Sort-Object { $_.Substring(66) } | Set-Content dist\shader-hashes.txt -Encoding ascii
+          (Get-Content dist\shader-hashes.txt).Count
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: |
+            dist/Fireball-Setup.exe
+            dist/Fireball-win64.zip
+            dist/SHA256SUMS.txt
+            dist/shader-hashes.txt
+          compression-level: 0
+          retention-days: 5
+      - name: Checks on the package
+        run: |
           $ErrorActionPreference = 'Continue'
-          cmd /c "cargo test --locked --no-run --lib -p larp-gpu 2>&1" | Tee-Object b.log | Select-Object -Last 3
-          $exe = (Get-ChildItem target\debug\deps\larp_gpu-*.exe | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
-          Push-Location crates\larp-gpu
-          cmd /c "`"$exe`" --test-threads=1 --skip rrraw > ..\..\rest.log 2>&1"; "without rrraw: exit $LASTEXITCODE" | Tee-Object ..\..\exits.log
-          $names = & $exe --list rrraw | Where-Object { $_ -match ': test$' } | ForEach-Object { $_ -replace ': test$','' }
-          $bad = @()
-          foreach ($n in $names) { cmd /c "`"$exe`" $n --exact --nocapture >> ..\..\rrraw.log 2>&1"; if ($LASTEXITCODE) { "$n exit $LASTEXITCODE" | Tee-Object ..\..\exits.log -Append; $bad += $n } }
-          "rrraw: $($names.Count) tests, $($bad.Count) failed" | Tee-Object ..\..\exits.log -Append
-          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
-          "cdb: $(Test-Path $cdb)" | Tee-Object ..\..\exits.log -Append
-          if (Test-Path $cdb) { $bad | Select-Object -First 3 | ForEach-Object { cmd /c "`"$cdb`" -g -G -lines -c `".ecxr;kn 60;~*kn 25;q`" `"$exe`" $_ --exact --nocapture > ..\..\stack-$($_ -replace '::','_').log 2>&1" } }
+          Copy-Item $env:RUNNER_TEMP\build.log checks-build.log
+          $env:FIREBALL_SHADER_REPLACE_DIR = "$PWD\dist\Fireball-win64\shader-replace"
+          cmd /c "cargo test --locked -p larp-gpu --test v072_cache_compat 2>&1" | Tee-Object checks-pins.log | Select-String '^test '
+          Push-Location launcher\src-tauri
+          cmd /c "cargo test --locked --no-fail-fast -- --include-ignored bundled_shader_fingerprint 2>&1" | Tee-Object ..\..\checks-print.log | Select-String '^test '
+          cmd /c "cargo test --locked --no-fail-fast 2>&1" | Tee-Object ..\..\checks-launcher.log | Select-String '^test result|FAILED'
+          Pop-Location
+          & .\dist\Fireball-win64\fireball.exe --version 2>&1 | Tee-Object checks-version.log
+          New-Item -ItemType Directory empty | Out-Null
+          Remove-Item Env:FIREBALL_SHADER_REPLACE_DIR; $env:LARP_LOG = 'info'; $env:NO_COLOR = '1'
+          cmd /c "dist\Fireball-win64\fireball.exe translate empty > checks-start.log 2>&1"; "exit $LASTEXITCODE" | Tee-Object checks-version.log -Append
           exit 0
       - uses: actions/upload-artifact@v4
-        with: { name: gpu-tests, path: '*.log', retention-days: 5 }
+        with: { name: checks, path: 'checks-*.log', retention-days: 5 }
