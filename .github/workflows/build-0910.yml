@@ -1,68 +1,28 @@
-name: Build 0.9.10
+name: Graphics tests 0.9.10
 on:
   push:
     branches: ['build-0.9.10']
 permissions:
   contents: read
 env:
-  RELEASE_COMMIT: f00a2091fa3ec0a2ea5639a29cd82713be74d8bb
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: '0'
-  DXC: 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe'
 jobs:
-  package:
+  gpu:
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 45
     defaults: { run: { shell: powershell } }
     steps:
       - uses: actions/checkout@v4
-        with: { ref: '${{ env.RELEASE_COMMIT }}', persist-credentials: false }
-      - uses: actions/setup-node@v4
-        with: { node-version: '24' }
-      - name: Tools
-        run: |
-          npm install --global pnpm@11.21.0
-          if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) { choco install nsis --version 3.11 -y --no-progress }
-          & 'C:\Program Files (x86)\NSIS\makensis.exe' /VERSION
-          (Get-Item $env:DXC).VersionInfo.FileVersion
-          rustc -Vv
+        with: { ref: 'f00a2091fa3ec0a2ea5639a29cd82713be74d8bb', persist-credentials: false }
       - name: Build
-        run: .\scripts\build-release.ps1
-      - name: Shader hashes
-        run: |
-          Get-ChildItem dist\Fireball-win64\shader-replace -File -Recurse | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower() + '  ' + $_.FullName.Substring((Resolve-Path dist\Fireball-win64\shader-replace).Path.Length + 1).Replace('\','/') } | Sort-Object { $_.Substring(66) } | Set-Content dist\shader-hashes.txt -Encoding ascii
-          (Get-Content dist\shader-hashes.txt).Count
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package
-          path: |
-            dist/Fireball-Setup.exe
-            dist/Fireball-win64.zip
-            dist/SHA256SUMS.txt
-            dist/shader-hashes.txt
-          compression-level: 0
-          retention-days: 5
-  tests:
-    runs-on: windows-2025
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: ['f00a2091fa3ec0a2ea5639a29cd82713be74d8bb', '66b20d0dd46189872439211aaaa546f22a40c664']
-        part: [gpu, rest]
-    defaults: { run: { shell: powershell } }
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: '${{ matrix.ref }}', persist-credentials: false }
-      - name: Run
         run: |
           $ErrorActionPreference = 'Continue'
-          if ('${{ matrix.part }}' -eq 'gpu') {
-            cmd /c "cargo test --locked --no-fail-fast --lib -p larp-gpu 2>&1" | Tee-Object t.log | Select-String 'FAILED|^test result|^error|panicked'
-          } else {
-            cmd /c "cargo test --locked --no-fail-fast --lib -p larp-core -p larp-loader -p larp-pipeline -p larp-formats -p larp-deflate -p larp-opus -p larp-shader -p larp-hle -p larp-game -p larp-ultrawide 2>&1" | Tee-Object t.log | Select-String 'FAILED|^test result|^error|panicked'
-            cmd /c "cargo test --locked --no-fail-fast -p larp 2>&1" | Tee-Object t2.log | Select-String 'FAILED|^test result|^error|panicked'
-          }
+          cmd /c "cargo test --locked --no-run --lib -p larp-gpu 2>&1" | Tee-Object b.log | Select-Object -Last 3
+          $exe = (Get-ChildItem target\debug\deps\larp_gpu-*.exe | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+          Push-Location crates\larp-gpu
+          cmd /c "`"$exe`" --test-threads=1 --nocapture > ..\..\one.log 2>&1"; "one by one: exit $LASTEXITCODE" | Tee-Object ..\..\exits.log
+          1..4 | ForEach-Object { cmd /c "`"$exe`" > ..\..\all$_.log 2>&1"; "together ${_}: exit $LASTEXITCODE" | Tee-Object ..\..\exits.log -Append }
           exit 0
       - uses: actions/upload-artifact@v4
-        with: { name: 'tests-${{ matrix.part }}-${{ matrix.ref }}', path: '*.log', retention-days: 5 }
+        with: { name: gpu-tests, path: '*.log', retention-days: 5 }
