@@ -2,7 +2,7 @@
 
 ## 0.9.10 - RTX reflections, faster shaders, less trailing under cars
 
-> **Before you update:** nobody has played this version yet. The game can still crash with frame generation on, and we're still looking for the cause. If it crashes, turn frame generation **Off** first. If 0.9.10 is worse for you, open **Other versions** in the launcher and go back to 0.9.9.
+> **Before you update:** nobody has played this version yet. If 0.9.10 is worse for you, open **Other versions** in the launcher and go back to 0.9.9.
 
 **New: RTX reflections (off by default)**
 
@@ -44,7 +44,6 @@
 **Known problems**
 
 - RTX reflections and the faster shaders haven't been tried in the game yet. Tell us if you see wrong colours, blocks or flicker.
-- The game can still crash with frame generation on. After a run in which the graphics card stopped responding, the next one starts with frame generation off. **F10** tells you when that happens.
 - Cars can still trail a little when their shadow crosses other shadows, such as those of trees. Doubled edges beside a car aren't fixed.
 - The black flicker with frame generation and the red flashes on walls should be better since 0.9.7, but nobody has confirmed either yet.
 - If something goes wrong, use **Save report** in the launcher and send us the file.

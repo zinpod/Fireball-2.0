@@ -88,7 +88,7 @@ The separate **DLSS model preset** changes how DLSS processes the picture, not t
 
 ### Frame generation
 
-**The game can crash with frame generation on, and we don't know why yet.** Leave it off at first. If the game already runs at 40 fps or more, try 2×.
+Leave it off at first. If the game already runs at 40 fps or more, try 2×.
 
 It needs DLSS, FSR or XeSS upscaling. Pick the multiplier and the generator under **Settings → Upscaling & Frame Gen**, or in **F10 → Graphics**.
 

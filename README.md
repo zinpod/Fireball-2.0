@@ -93,9 +93,7 @@ Leave frame generation off at first. If the game already runs at 40 fps or more,
 
 <h3 id="known-problems"><img src="assets/readme/head-problems.svg" alt="When it breaks" width="100%"></h3>
 
-The big one: **the game can crash with frame generation on.** We don't know why yet. If it happens to you, turn frame generation off.
-
-Other things we know about:
+Things we know about:
 
 - The screen can flicker black with frame generation on. 0.9.7 shows the pictures in a new way that should help, but nobody has confirmed it yet. Restart the game once after you turn frame generation on.
 - Walls can flash red in Low-end mode. We've seen it on a GTX 1660 Super. 0.9.7 should stop it, also not confirmed.
