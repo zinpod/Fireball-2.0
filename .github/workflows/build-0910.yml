@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  RELEASE_COMMIT: 336550be9b76a769d6cd67a0608a20fa71226733
+  RELEASE_COMMIT: c8566503f8e155e356ba0243be70e58a54ab306c
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: '0'
   DXC: 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe'
