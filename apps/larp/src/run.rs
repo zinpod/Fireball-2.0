@@ -383,6 +383,7 @@ pub fn run(
     crate::hooks::render_phases_create(&hash, image.base());
     crate::hooks::reflex(&hash, image.base());
     crate::hooks::global_tables(&hash, image.base());
+    crate::hooks::title_clock(&hash, image.base());
     crate::hooks::descriptor_tables(&hash, image.base());
     crate::hooks::wcheap_final(&hash, image.base());
     let rr_at_start = dlss(&hash, &image)?;
@@ -433,6 +434,8 @@ pub fn run(
     crate::record_room::install(&hash, image.base());
     // SAFETY: this image is mapped for the original hash, before any title thread starts.
     unsafe { crate::title_guards::install(&hash, image.base()) };
+    // SAFETY: as above.
+    unsafe { crate::title_fixes::install(&hash, image.base()) };
     crate::vehfree::install(&hash, image.base(), image.info().size_of_image as usize);
     crate::vehlock::install();
     crate::hair::install(image.base(), image.info().size_of_image as usize);

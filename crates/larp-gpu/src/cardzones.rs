@@ -83,11 +83,22 @@
 //! behind its last timestamp. That last is measured: one
 //! close in [`PROBE_EVERY`] reads its timestamps back twice with a
 //! timestamp between, and the report scales what the first took.
+//!
+//! In normal play neither is on, and a few frames a minute are timed
+//! instead ([`passes`], `LARP_PASS_TIMES=0` for none): every title list
+//! begun in [`WINDOW_FRAMES`] frames takes the profiler's coarse marks,
+//! draws by their set of targets and dispatches by their program, and one
+//! line of the log says what the heaviest took ([`Passes::due`]). So a
+//! player's log tells which pass is slow on their card, without a switch
+//! to ask them for. Their timestamps come from blocks that are kept
+//! ([`slot`]), at most one made a frame, so that no frame waits for many
+//! objects; a list that finds none goes untimed and is counted. The
+//! layer's own small lists and the time between lists are left out.
 
 use crate::host::HostList;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_READBACK, D3D12_QUERY_HEAP_DESC,
@@ -139,6 +150,77 @@ pub(crate) fn draws_by_pipeline() -> bool {
     times()
 }
 
+/// Whether a few frames a minute are timed in normal play: unless
+/// `LARP_PASS_TIMES` is 0, and never beside the sums or a profiler, which
+/// time everything.
+#[inline(always)]
+fn passes() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    !larp_tracy::ON
+        && *ON.get_or_init(|| {
+            let off = std::env::var("LARP_PASS_TIMES").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
+            !off && !times()
+        })
+}
+
+/// Whether title lists may hold timestamps: [`on`], or in the frames that
+/// [`passes`] times.
+#[inline(always)]
+fn lists_on() -> bool {
+    on() || passes()
+}
+
+/// Lists begun now are timed for [`passes`].
+static TIMING: AtomicBool = AtomicBool::new(false);
+
+/// Lists begun while [`TIMING`] that found no block of timestamps free.
+static UNTIMED: AtomicU64 = AtomicU64::new(0);
+
+/// The frames timed at a time: enough for a pass's average.
+const WINDOW_FRAMES: u32 = 8;
+/// The time from one such window to the next, and from the first frame to
+/// the first window.
+const WINDOW_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+/// Frames after a window until its lists have run on the card and landed.
+const SETTLE_FRAMES: u32 = 16;
+
+/// Where [`passes`] stands.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Passes {
+    /// No window until then (`None`: no frame was shown yet).
+    Wait(Option<std::time::Instant>),
+    /// In a window: when it began and the frames left of it.
+    Time(std::time::Instant, u32),
+    /// Behind one: how long it took, and the frames until its report.
+    Settle(std::time::Duration, u32),
+}
+
+impl Passes {
+    /// At a frame shown at `now`: what comes next, and the length of the
+    /// window that is to be reported.
+    fn next(self, now: std::time::Instant) -> (Passes, Option<std::time::Duration>) {
+        match self {
+            Passes::Wait(None) => (Passes::Wait(Some(now + WINDOW_EVERY)), None),
+            Passes::Wait(Some(at)) if now < at => (self, None),
+            Passes::Wait(Some(_)) => (Passes::Time(now, WINDOW_FRAMES), None),
+            Passes::Time(began, 0 | 1) => (Passes::Settle(now - began, SETTLE_FRAMES), None),
+            Passes::Time(began, left) => (Passes::Time(began, left - 1), None),
+            Passes::Settle(took, 0) => (Passes::Wait(Some(now + WINDOW_EVERY)), Some(took)),
+            Passes::Settle(took, left) => (Passes::Settle(took, left - 1), None),
+        }
+    }
+
+    /// [`Passes::next`] for the run, at each frame shown.
+    fn due() -> Option<std::time::Duration> {
+        static AT: Mutex<Passes> = Mutex::new(Passes::Wait(None));
+        let mut at = AT.lock().unwrap_or_else(|e| e.into_inner());
+        let (next, report) = at.next(std::time::Instant::now());
+        *at = next;
+        TIMING.store(matches!(next, Passes::Time(..)), Ordering::Relaxed);
+        report
+    }
+}
+
 /// Marks a list keeps: one timestamp each and one at the close. By
 /// pipeline a list marks far more often than for the profiler's zones.
 fn limit(timed: bool) -> usize {
@@ -158,6 +240,11 @@ static FRAMES: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn frame() {
     if times() {
         FRAMES.fetch_add(1, Ordering::Relaxed);
+    } else if passes() {
+        MADE_THIS_FRAME.store(false, Ordering::Relaxed);
+        if let Some(took) = Passes::due() {
+            report_passes(took);
+        }
     }
 }
 
@@ -185,6 +272,11 @@ struct Stamps {
     at: *const u64,
     /// The heap's timestamps: the bytes of half of `back`, over 8.
     count: u32,
+    /// The list's first timestamp in the heap and in `back`: 0 in those of
+    /// its own.
+    first: u32,
+    /// Its place among the shared blocks ([`slot`]), which it gives back.
+    shared: Option<Shared>,
 }
 
 /// A place in a list where its work became another kind.
@@ -227,13 +319,19 @@ impl OnList {
 
     /// For a list taken into use again.
     pub(crate) fn reset(&self) {
-        if !on() {
+        if !lists_on() {
             return;
         }
-        self.key.store(0, Ordering::Relaxed);
+        // (Nothing was marked: in normal play that is nearly every list.)
+        if self.key.swap(0, Ordering::Relaxed) == 0 && !on() {
+            return;
+        }
         let mut m = self.marks();
         m.marks.clear();
         (m.on, m.closed, m.probed) = (false, 0, false);
+        if m.stamps.as_ref().is_some_and(|s| s.shared.is_some()) {
+            m.stamps = None;
+        }
     }
 }
 
@@ -270,7 +368,66 @@ fn stamps(count: u32) -> Option<Stamps> {
         back.as_ref()?.Map(0, None, Some(&mut at)).ok()?;
     }
     crate::hostmem::committed(crate::hostmem::Pool::Diagnostics, &readback, back.as_ref()?);
-    Some(Stamps { heap: heap?, back: back?, at: at.cast(), count })
+    Some(Stamps { heap: heap?, back: back?, at: at.cast(), count, first: 0, shared: None })
+}
+
+/// Lists that share one heap of timestamps and its buffer ([`slot`]).
+const SHARE: u32 = 32;
+/// The most such blocks: [`SHARE`] lists each.
+const BLOCKS: usize = 16;
+
+/// A heap of timestamps and its buffer, shared by [`SHARE`] lists.
+struct Block {
+    stamps: Stamps,
+    /// A bit for each part that no list holds.
+    free: u32,
+}
+// SAFETY: the pointer is into a mapped buffer the struct owns.
+unsafe impl Send for Block {}
+
+static SHARED: Mutex<Vec<Block>> = Mutex::new(Vec::new());
+
+/// Whether a block was made, or tried, since the last frame.
+static MADE_THIS_FRAME: AtomicBool = AtomicBool::new(false);
+
+/// A part of a shared block, free again when dropped. Whoever holds it
+/// drops it once its list has run: at the list's reset.
+struct Shared {
+    block: usize,
+    part: u32,
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        if let Some(block) = SHARED.lock().unwrap_or_else(|e| e.into_inner()).get_mut(self.block) {
+            block.free |= 1 << self.part;
+        }
+    }
+}
+
+/// Room for a list's `count` timestamps (the same in every call) in a
+/// shared block; `None` if all are held and none may be made now.
+fn slot(count: u32) -> Option<Stamps> {
+    let mut blocks = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    let block = match blocks.iter().position(|b| b.free != 0) {
+        Some(block) => block,
+        None if blocks.len() < BLOCKS && !MADE_THIS_FRAME.swap(true, Ordering::Relaxed) => {
+            blocks.push(Block { stamps: stamps(count * SHARE)?, free: u32::MAX });
+            blocks.len() - 1
+        }
+        None => return None,
+    };
+    let Block { stamps, free } = &mut blocks[block];
+    let part = free.trailing_zeros();
+    *free &= !(1 << part);
+    Some(Stamps {
+        heap: stamps.heap.clone(),
+        back: stamps.back.clone(),
+        at: stamps.at,
+        count,
+        first: part * count,
+        shared: Some(Shared { block, part }),
+    })
 }
 
 /// Before work of kind `what` (not 0) is recorded into `list`: a mark
@@ -280,7 +437,14 @@ fn stamps(count: u32) -> Option<Stamps> {
 pub(crate) fn mark(list: &HostList, what: u64, name: impl FnOnce() -> Cow<'static, str>) {
     let timed = times();
     if !larp_tracy::ON && !timed {
-        return;
+        // Only a list marked from its start is timed: a part of one would
+        // pass for the whole.
+        if !passes()
+            || (list.zones.key.load(Ordering::Relaxed) == 0
+                && !(what == START.as_ptr() as u64 && TIMING.load(Ordering::Relaxed)))
+        {
+            return;
+        }
     }
     let scope = SCOPE.get();
     let key = (what ^ scope.map_or(0, |s| (s.as_ptr() as u64).rotate_left(32))) | 1;
@@ -309,10 +473,16 @@ fn marked(
     zones.key.store(key, Ordering::Relaxed);
     let mut m = zones.marks();
     if m.marks.is_empty() {
-        m.on = timed || larp_tracy::connected();
+        let sampled = !timed && passes();
+        m.on = timed || sampled || larp_tracy::connected();
         if m.on && m.stamps.is_none() {
-            m.stamps = stamps(limit as u32 + 2);
+            m.stamps = if sampled { slot(limit as u32 + 1) } else { stamps(limit as u32 + 2) };
             m.on = m.stamps.is_some();
+        }
+        if sampled && !m.on {
+            UNTIMED.fetch_add(1, Ordering::Relaxed);
+            zones.key.store(0, Ordering::Relaxed);
+            return;
         }
     }
     if !m.on {
@@ -325,7 +495,7 @@ fn marked(
     let at = m.marks.len() as u32;
     if let Some(stamps) = &m.stamps {
         // SAFETY: an open list and its own heap.
-        unsafe { list.EndQuery(&stamps.heap, D3D12_QUERY_TYPE_TIMESTAMP, at) };
+        unsafe { list.EndQuery(&stamps.heap, D3D12_QUERY_TYPE_TIMESTAMP, stamps.first + at) };
     }
     m.marks.push(Mark { scope, name });
 }
@@ -333,7 +503,7 @@ fn marked(
 /// At the close of `list`, behind everything recorded into it: the last
 /// timestamp, and all of them into the list's buffer.
 pub(crate) fn close(list: &HostList) {
-    if !on() {
+    if !on() && !(passes() && list.zones.key.load(Ordering::Relaxed) != 0) {
         return;
     }
     close_on(&list.list, &list.zones);
@@ -353,15 +523,18 @@ fn close_on(list: &ID3D12GraphicsCommandList, zones: &OnList) {
     // read-back first, into the buffer's second half, and a timestamp
     // behind it. The read-back that counts then takes that timestamp too.
     let probed = times() && PROBES.fetch_add(1, Ordering::Relaxed) % PROBE_EVERY == 0;
-    // SAFETY: an open list, its own heap and read-back buffer.
+    let first = stamps.first;
+    // SAFETY: an open list, its own heap and read-back buffer, or its own
+    // part of a shared one (`first`; those are never probed).
     unsafe {
-        list.EndQuery(&stamps.heap, D3D12_QUERY_TYPE_TIMESTAMP, count);
+        list.EndQuery(&stamps.heap, D3D12_QUERY_TYPE_TIMESTAMP, first + count);
         if probed {
             let half = u64::from(stamps.count) * 8;
             list.ResolveQueryData(&stamps.heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, count + 1, &stamps.back, half);
             list.EndQuery(&stamps.heap, D3D12_QUERY_TYPE_TIMESTAMP, count + 1);
         }
-        list.ResolveQueryData(&stamps.heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, count + 1 + u32::from(probed), &stamps.back, 0);
+        let (taken, at) = (count + 1 + u32::from(probed), u64::from(first) * 8);
+        list.ResolveQueryData(&stamps.heap, D3D12_QUERY_TYPE_TIMESTAMP, first, taken, &stamps.back, at);
     }
     (m.closed, m.probed) = (count as usize + 1, probed);
 }
@@ -669,7 +842,7 @@ fn row(queue: usize) -> Option<&'static larp_tracy::CardRow> {
 /// ran them: the list's zones, to the profiler. `sent`: how the list's
 /// submission was sent ([`sent_at`]).
 pub(crate) fn landed(queue: usize, list: &HostList, sent: Sending) {
-    if !on() {
+    if !on() && !(passes() && list.zones.key.load(Ordering::Relaxed) != 0) {
         return;
     }
     landed_on(queue, &list.zones, sent);
@@ -683,7 +856,7 @@ fn landed_on(queue: usize, zones: &OnList, sent: Sending) {
     };
     // SAFETY: the mapped buffer the list's run copied `closed` timestamps
     // into; the run is over.
-    let t = unsafe { std::slice::from_raw_parts(stamps.at, m.closed + usize::from(m.probed)) };
+    let t = unsafe { std::slice::from_raw_parts(stamps.at.add(stamps.first as usize), m.closed + usize::from(m.probed)) };
     if times() {
         sum(queue, &m.marks, t);
         // The list's end: its close, or behind the read-back a close that
@@ -700,6 +873,9 @@ fn landed_on(queue: usize, zones: &OnList, sent: Sending) {
             sent,
             last: m.marks[m.marks.len() - 1].name.clone(),
         });
+    }
+    if passes() {
+        sum(queue, &m.marks, t);
     }
     if !larp_tracy::ON || !larp_tracy::connected() {
         return;
@@ -993,6 +1169,51 @@ pub(crate) fn report() {
     }
 }
 
+/// The passes named in the line of [`report_passes`].
+const NAMED: usize = 25;
+
+/// Behind a window of [`passes`] that took `took`: what its frames' lists
+/// took on the card, one line.
+fn report_passes(took: std::time::Duration) {
+    let frames = f64::from(WINDOW_FRAMES);
+    let mut all: Vec<(f64, f64, String)> = Vec::new();
+    let mut queues = [0.0; 2];
+    for queue in 0..2 {
+        let Some(sums) = SUMS[queue].lock().unwrap_or_else(|e| e.into_inner()).take() else {
+            continue;
+        };
+        let Some(hz) = crate::host::host().and_then(|h| h.queue_clock(queue)).map(|(_, hz)| hz).filter(|&hz| hz != 0) else {
+            continue;
+        };
+        let tag = ["", " (compute queue)"][queue];
+        for (name, s) in sums {
+            let ms = s.ticks as f64 * 1e3 / hz as f64 / frames;
+            queues[queue] += ms;
+            all.push((ms, s.stretches as f64 / frames, format!("{name}{tag}")));
+        }
+    }
+    let (untimed, full) = (UNTIMED.swap(0, Ordering::Relaxed), FULL.swap(0, Ordering::Relaxed));
+    if all.is_empty() {
+        return;
+    }
+    tracing::info!(
+        "the card's time by pass (FIREBALL_PASS_TIMES=0 stops this), over {WINDOW_FRAMES} frames of {:.1} ms: graphics queue {:.2} ms, \
+         compute queue {:.2} ms a frame, {untimed} lists and {full} marks not timed; the heaviest of {} as ms a frame (times a frame): {}",
+        took.as_secs_f64() * 1e3 / frames,
+        queues[0],
+        queues[1],
+        all.len(),
+        heaviest(&mut all),
+    );
+}
+
+/// The [`NAMED`] heaviest of `all`, which are milliseconds, times and a name.
+fn heaviest(all: &mut [(f64, f64, String)]) -> String {
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let named: Vec<String> = all.iter().take(NAMED).map(|(ms, n, name)| format!("{name} {ms:.2} ({n:.1})")).collect();
+    named.join("; ")
+}
+
 /// What the name of a graphics pipeline's work starts with ([`pipeline`];
 /// [`report`] finds the draws by it).
 const DRAWS: &str = "draws: ";
@@ -1062,6 +1283,38 @@ mod tests {
         assert_eq!(state.load(Ordering::Relaxed), byte);
         assert_eq!(times(), expected);
         assert_eq!(draws_by_pipeline(), expected);
+    }
+
+    #[test]
+    fn a_few_frames_a_minute_are_timed_and_reported_once_they_landed() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let frame = Duration::from_millis(40);
+        let (mut at, mut timed, mut reports) = (Passes::Wait(None), Vec::new(), Vec::new());
+        // Three minutes of 25 frames a second.
+        for n in 0..4500u32 {
+            let (next, report) = at.next(start + frame * n);
+            at = next;
+            if matches!(at, Passes::Time(..)) {
+                timed.push(n);
+            }
+            if let Some(took) = report {
+                assert_eq!(took, frame * WINDOW_FRAMES);
+                reports.push(n);
+            }
+        }
+        assert_eq!(reports.len(), 2, "{reports:?}");
+        assert_eq!(timed.len() as u32, 2 * WINDOW_FRAMES);
+        assert_eq!(timed[0], 1500, "not in the first minute, which loads");
+        assert!(reports[0] >= timed[WINDOW_FRAMES as usize - 1] + SETTLE_FRAMES);
+    }
+
+    #[test]
+    fn the_heaviest_passes_are_named_first() {
+        let mut all: Vec<_> = (0..40).map(|i| (f64::from(i), 1.0, format!("pass {i}"))).collect();
+        let line = heaviest(&mut all);
+        assert!(line.starts_with("pass 39 39.00 (1.0); pass 38 "), "{line}");
+        assert_eq!(line.split("; ").count(), NAMED);
     }
 
     #[test]

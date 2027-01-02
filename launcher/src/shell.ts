@@ -12,6 +12,7 @@ import { updateCrashCard } from './pages/crash-card'
 import { refreshBindings } from './pages/keybinds'
 import { logsPage, renderLogActions, runLogAction } from './pages/logs'
 import { modsPage, refreshMods, runModAction } from './pages/mods'
+import { dismissNewCard } from './pages/settings/new'
 import { playHeading, playPage, updateFactsBar, updateQuickGraphics, updateShaderDrawer } from './pages/play'
 import { refreshSaveSources, runSaveAction, savesPage } from './pages/saves'
 import {
@@ -644,6 +645,11 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     case 'graphics-preset':
       applyGraphicsPreset(triggerBtn?.dataset.profile ?? '')
+      break
+    case 'dismiss-new':
+      dismissNewCard()
+      updateChrome()
+      el('topbar-launch')?.focus({ preventScroll: true })
       break
     case 'apply-best-preset':
       applyBestPreset()

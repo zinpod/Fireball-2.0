@@ -18,6 +18,7 @@ registerHooks({
     return next(specifier.startsWith('.') && !specifier.endsWith('.ts') ? specifier + '.ts' : specifier, context)
   },
 })
+const { featureRow, features } = await import('../src/features.ts')
 const { settingsSections, startOnly } = await import('../src/pages/settings/sections.ts')
 const { renderChoices } = await import('../src/ui.ts')
 const { highlighted, matchesTerms, searchAliases, searchTerms } = await import('../src/pages/settings/search.ts')
@@ -34,7 +35,7 @@ const definitions = [
 
 test('each editable launcher, title, path and binding setting has exactly one section', () => {
   const sections = settingsSections(definitions)
-  assert.equal(sections.length, 10)
+  assert.equal(sections.length, 11)
   assert.equal(raw.length, 81)
   assert.deepEqual(sections.find(s => s.id === 'experimental').keys, raw.map(m => m[1]))
   const actions = [...bindings.match(/const ACTION_KEYS:[^=]+= &(\[[^;]+\]);/)[1].matchAll(/"(\w+)"/g)].map(m => m[1])
@@ -42,7 +43,7 @@ test('each editable launcher, title, path and binding setting has exactly one se
     ...[...launchFields, ...pathFields, ...definitions].map(f => f.key),
     ...actions, ...Object.keys(bindingDefaults),
     'theme', 'palette', 'language', 'uiScale', 'version', 'importSaves', 'driverProfile',
-    'rememberWindowState', 'desktopShortcut',
+    'rememberWindowState', 'desktopShortcut', ...features.map(f => featureRow + f.id),
   ]
   const keys = sections.flatMap(s => s.keys)
   assert.equal(keys.length, new Set(keys).size)
@@ -234,7 +235,7 @@ test('Clear removes one colliding slot and saves once, preserving unrelated keys
 })
 
 function resetFixture() {
-  const names = ['changedSettings', 'resetActiveSettingsTab', 'isFieldModified', 'isTitleModified', 'isLaunchModified', 'settingValue']
+  const names = ['changedSettings', 'resetActiveSettingsTab', 'isFieldModified', 'isTitleModified', 'isLaunchModified', 'settingValue', 'resetFeature']
   const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
   const calls = []
   const state = {
@@ -245,6 +246,8 @@ function resetFixture() {
     values: { frame_rate: '30', draw_scale: '85%', bvh_quality: 'high' }, pendingSettingWrites: { frame_rate: '60' },
     bindingChanged, bindingsState: { ...bindingDefaults, invertY: true, keys: defaultKeys },
     hasCustomTokenOverrides: () => false, detectActivePreset: () => 'ember', readUiScale: () => 'auto',
+    featureRow, features, featureChanged: id => state.changedFeatures.has(id), changedFeatures: new Set(),
+    setFeature: id => state.changedFeatures.delete(id),
     confirmSection: async () => false, saveConfig: () => calls.push('config'),
     flushSettingWrites: () => calls.push({ ...state.pendingSettingWrites }), drawSettingsTabContent() {},
   }
@@ -281,4 +284,17 @@ test('section reset requires confirmation, cannot run through filters and only r
   assert.deepEqual(calls, [{ frame_rate: 'default' }, 'config'])
   assert.deepEqual(changed(), ['bindings', 'bvh_quality', 'draw_scale', 'invertY'])
   assert.equal(state.config.launch.console, 'series-s')
+})
+
+test('resetting New in 2.0 puts its changes back, leaves other settings alone and saves once', async () => {
+  const { state, calls, changed } = resetFixture()
+  const before = changed()
+  state.changedFeatures = new Set(['noRays', 'streetLamps'])
+  assert.deepEqual(changed(), [...before, 'feature-noRays', 'feature-streetLamps'].sort())
+  state.confirmSection = async () => true
+  state.pendingSettingWrites = {}
+  state.settingsTab = 'new'
+  await state.resetActiveSettingsTab({})
+  assert.deepEqual(calls, [{}, 'config'])
+  assert.equal(state.changedFeatures.size, 0)
 })

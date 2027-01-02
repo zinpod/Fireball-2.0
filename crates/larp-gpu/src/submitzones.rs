@@ -47,7 +47,12 @@ pub(crate) enum Place {
     Snapshots,
     PiecesSend,
     TextureSend,
+    /// The small copies gathered and recorded.
     SmallSend,
+    /// Their list closed, sent to the copy queue and its fence signalled.
+    CopySend,
+    /// The tile mappings of the reserved buffers and of the alias pool.
+    Tiles,
     CardBefore,
     /// The host's `ExecuteCommandLists` of the lists, its `Signal`, the
     /// card clock's signal.
@@ -114,6 +119,8 @@ fn of(place: Place) -> Zone {
         Place::PiecesSend => at!("submit: pieces_send"),
         Place::TextureSend => at!("submit: texture_send"),
         Place::SmallSend => at!("submit: small_send"),
+        Place::CopySend => at!("submit: the copies sent"),
+        Place::Tiles => at!("submit: tile mappings"),
         Place::CardBefore => at!("submit: card_before"),
         Place::Execute => at!("submit: execute and signal"),
         Place::After => at!("submit: after the send"),
@@ -211,7 +218,7 @@ const STAGES: usize = Place::Sync as usize + 2;
 const WAITS: usize = STAGES - 1;
 const NAMES: [&str; STAGES] = [
     "lock", "plan", "blocked", "sweep", "begin", "ask", "steps", "preludes", "flush", "snapshots", "pieces", "textures",
-    "small", "card", "execute", "after", "sync", "waits",
+    "small", "copies sent", "tiles", "card", "execute", "after", "sync", "waits",
 ];
 
 /// What an [`Opened`] did to its thread's clock.

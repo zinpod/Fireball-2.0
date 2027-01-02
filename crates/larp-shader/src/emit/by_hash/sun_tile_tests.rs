@@ -137,3 +137,21 @@ fn packed_byte_preserves_both_nibbles_before_any_store_conversion() {
     assert_eq!(pack(s20, s8), 32);
     assert_ne!(pack(s20, s8), (s20 << 4) | s8);
 }
+
+#[test]
+fn skin_tiles_are_in_force_unless_switched_off() {
+    const FNVS: [(usize, u64); 5] = [
+        (6848, 0x3cef_8a40_3016_1a36),
+        (6848, 0x3bbb_6549_5896_407a),
+        (6848, 0x9dd2_9952_fc07_0b5d),
+        (6848, 0xe473_eb23_b40f_8710),
+        (6912, 0x9896_7a3b_3b7e_6eea),
+    ];
+    for (len, fnv) in FNVS {
+        assert_eq!(super::skin_tile_rules(len, fnv, || true).count(), 3);
+        assert_eq!(super::skin_tile_rules(len, fnv, || false).count(), 0);
+        let on = super::skin_tiles_on();
+        assert_eq!(code_rules_for(len, fnv).count(), if on { 3 } else { 0 });
+    }
+    assert_eq!(super::SKIN_TILES.len(), 15);
+}

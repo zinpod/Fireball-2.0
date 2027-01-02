@@ -4,7 +4,7 @@
 // 1cd9bc634417a981 is this file as it is.
 // a9a0b814cd938ec0 defines SCATTER_LAYER: materials with a thin layer that lets light through, a second lobe of the
 // sun and of every light.
-// 48e74d16cbfa45e3 is the same program without the sun: WITHOUT_SUN.
+// 48e74d16cbfa45e3 and 1702071f810bed34 are the same two without the sun: WITHOUT_SUN.
 //
 // Written by hand to hold few values at a time and to wait seldom. The loop over the lights is most of the program,
 // and what a pixel keeps at the widest place anywhere decides how many pixels the card has in work at once. The
@@ -73,6 +73,13 @@ uint slot_of(uint word) { return min(word & 0x0fffffffu, NULL_SLOT); }
 
 Texture2D<float4> tex2(uint word) { return ResourceDescriptorHeap[slot_of(word)]; }
 Texture2D<uint4> tex2u(uint word) { return ResourceDescriptorHeap[slot_of(word)]; }
+
+// The picture of the stencils, declared as each program's translation declares it.
+#ifdef STENCILS_AS_FLOAT
+uint stencil_at(uint word, int3 to) { return asuint(tex2(word).Load(to).y); }
+#else
+uint stencil_at(uint word, int3 to) { return tex2u(word).Load(to).y; }
+#endif
 
 // Two neighbours of the first table.
 uint2 table_words(uint entry) { return table_list.Load2(((ud[ud[3].w + 2u].x >> 5u) << 2u) + (entry << 2u)); }
@@ -181,7 +188,9 @@ float layer_lobe(float layer)
 {
     const float thin = 0.2f * layer;
     const float e = exp2(rcp(max(0.0001f, thin)) * mad(squared(saturate(layer + layer)), 0.09137069f, -0.09617967f));
-    return 0.0f < thin ? (0.25f * e) * mad(e, e, 3.0f) : 0.0f;
+    // (In this order: whether the smallest of them are nought is asked for by `matte_of`.)
+    precise const float lobe = 0.0f < thin ? (0.25f * e) * mad(e, e, 3.0f) : 0.0f;
+    return lobe;
 }
 
 // What the layer sends on; `cos_v` is between the light and the view ray.
@@ -491,7 +500,10 @@ float3 rectangle_angle(float3 l, float3 u, float3 r, float half_u, float half_r,
     float3 in_axes;
     float z;
     {
-        r = r * rsqrt(max(dot3(r, r), SMALLEST));
+        // (Its front and upward sides need not be square to each other, and then the third is shorter than one.)
+        const float by = rsqrt(max(dot3(r, r), SMALLEST));
+        r = r * by;
+        half_r = half_r * rcp(by);
         const float3 w = cross(r, u);
         z = dot3(w, l);
         const float x = dot3(r, l), y = dot3(u, l);
@@ -1042,9 +1054,10 @@ float2 fill_light(float3 n, uint2 px, uint2 four, uint depths_word, float2 size,
     [branch] if (0.0f < fill.x || 0.0f < fill.y)
     {
         // Rippled as by water, on the side of the world the surface faces, chosen by a dither.
-        const float step = 5.588238f * (float)(frame_number & 63u);
+        // (Exact, for a last bit in here is another side for the pixel.)
+        precise const float step = 5.588238f * (float)(frame_number & 63u);
         const float time = 0.023873242f * seconds;
-        const float dither = fraction(52.982918f * fraction(mad(0.06711056f, step + whole.x, 0.00583715f * (step + whole.y))));
+        precise const float dither = fraction(52.982918f * fraction(mad(0.06711056f, step + whole.x, 0.00583715f * (step + whole.y))));
         const float3 side = saturate((abs(n) + -0.5f) * 2.0f);
         const float two = side.x + side.y;
         const float pick = (two + side.z) * dither;
@@ -1120,7 +1133,7 @@ PixelOut main(noperspective float4 pos : SV_Position)
         const float4 mark = tex2(words124.y).Load(to);
         const float4 shiny = tex2(words94.x).Load(to);
         const float kept = tex2(word73).Load(to).w;
-        const uint stencil = tex2u(word54).Load(to).y;
+        const uint stencil = stencil_at(word54, to);
         const float inside = tex2(word160).Load(to).x;
         const uint wet = tex2u(word61).Load(int3(min(tiles + 0xffffffffu, uint2(px.x, px.y >> 4u)), 0)).x;
         const uint words = light_grid.Load(int4(px >> 3u, 0, 0)).x;
@@ -1238,7 +1251,11 @@ PixelOut main(noperspective float4 pos : SV_Position)
             {
                 const float4 deep = asfloat(rim.Load4(144u + at_rim));
                 const float3 turned = asfloat(rim.Load3(164u + at_rim));
-                const float at_edge = mad(turned.y - turned.x, exp2(select(deep.w == 0.0f, 0.0f, deep.w * log2(saturate(1.0f - nv)))), turned.x);
+                // (Whether the exponent is nought is asked of its bits: a question of numbers may be left out by a driver, and where the
+                // surface is seen straight on the logarithm is endless, and nought times that is no number. What is too small to be
+                // normal is nought, as the cards take it, and so is minus nought.)
+                const bool flat = (asuint(deep.w) & 0x7f800000u) == 0u;
+                const float at_edge = mad(turned.y - turned.x, exp2(select(flat, 0.0f, deep.w * log2(saturate(1.0f - nv)))), turned.x);
                 part = (saturate(turned.z + p.n.z) * mad(deep.z - deep.y, saturate(over(depth, deep.x)), deep.y)) * at_edge;
             }
             const float3 more = asfloat(rim.Load3(at_rim)) * (asfloat(rim.Load(24u + at_rim)) * part);

@@ -14271,8 +14271,8 @@ impl Host {
         }
         crate::vmcalls::set(crate::vmcalls::Phase::Refresh);
         let mut noted = PreludeNotes::default();
-        // Only the raw reflection passes ask to be told of a signal.
-        let raw_reflections = cfg!(test) || crate::rrraw::armed();
+        // Only the reflections' passes of ours ask to be told of a signal.
+        let signals_asked = cfg!(test) || crate::rrraw::armed() || crate::rrraw::guides::kept_finish::keeps();
         let mut signalled_work: Vec<AfterSignal> = Vec::new();
         // Where groups of `lists` end ([`Host::send_groups`]).
         let mut ends = SUBMIT_ENDS.take();
@@ -14362,7 +14362,7 @@ impl Host {
                 // leave are the textures' from here.
                 list.layouts_submitted();
                 lists.push(Some((*list.list).clone()));
-                if raw_reflections {
+                if signals_asked {
                     list.take_after_signal(&mut signalled_work);
                 }
                 crate::hudless::submitted(list.take_hudless());
@@ -14497,6 +14497,7 @@ impl Host {
         if crate::heapfeed::queued() {
             self.heap_send(&mut submitted, this_submission, prelude_sends.as_mut(), &mut copy_batch, HeapDrain::Final);
         }
+        crate::submitzones::to(crate::submitzones::Place::CopySend);
         copy_batch.flush(self, this_submission);
         // `LARP_HEAP_DIRECT` / `LARP_OBJECT_DIRECT`: past the last take of
         // queued heap copies and object uploads, cut this submission so writes
@@ -14508,6 +14509,7 @@ impl Host {
         // Signal after the copy uploads so the fence can complete during
         // tile mapping and the rest of submission preparation.
         self.signal_copies();
+        crate::submitzones::to(crate::submitzones::Place::Tiles);
         // Tile mappings of reserved buffers (`crate::sparse`): the memory of
         // what the lists of this submission and later ones use, on the
         // graphics queue ahead of them.
@@ -19325,6 +19327,7 @@ impl Meter {
             let (stages, over) = std::mem::take(&mut self.stages);
             tracing::info!(frames = over, "submissions, ms per frame by stage: {}", stages.per_frame(over));
             crate::cardzones::report();
+            crate::pipeline::people_report();
             crate::rt::proxy_report(); // low-end mode only: the ray tracing proxies' counts
             crate::meshrecords::log_report(); // hosts without mesh shaders only
             crate::turnedoff::log_report(); // what this card runs without, if anything

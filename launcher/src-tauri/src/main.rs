@@ -5,6 +5,7 @@ mod budget;
 mod config;
 mod cpu;
 mod diagnostics;
+mod features;
 mod fireball_ui;
 mod first_run;
 mod hardware;

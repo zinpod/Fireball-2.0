@@ -101,6 +101,7 @@ function fixture(storage = new Map()) {
     tx: (key, ...params) => key.replace(/\{(\d+)\}/g, (_, index) => params[index]), icons: { close: 'X' },
     getLanguage: () => 'en', updateQuickGraphics() {}, saveConfig: async () => {},
     localStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
+    lowEndFits: () => false, matchesPreset: preset => preset.matches, graphicsPresets: () => app.presets,
     flushSettingWrites() { app.writes.push(app.pendingSettingWrites); app.pendingSettingWrites = {} },
   }
   runInNewContext(script, app)
@@ -239,6 +240,23 @@ test('6 GB stays over after Trim, explains the minimum in both views and keeps U
   app.handleFitAction('dismiss-fit')
   assert.equal(app.renderFitHint(), '')
   assert.ok(app.renderFitBar(app.currentFit()).includes(minimumVramAdvice))
+})
+
+test('a small card is pointed at the Low-end preset once nothing is left to trim, until it is chosen', () => {
+  const app = fixture()
+  app.hardware = { ...ampere, vramBytes: 6 * 2 ** 30 }
+  app.config = config()
+  app.values = {}
+  app.lowEndFits = () => true
+  app.presets = [{ id: 'low-end', matches: false }]
+  assert.match(app.renderFitHint(), /trim-fit/)
+  app.values = { upscaler_mode: 'performance' }
+  assert.match(app.renderFitHint(), /data-profile="low-end"/)
+  app.presets[0].matches = true
+  assert.equal(app.renderFitHint(), '')
+  app.presets[0].matches = false
+  app.handleFitAction('dismiss-fit')
+  assert.equal(app.renderFitHint(), '')
 })
 
 test('minimum warning uses physical memory before rounding and only applies when over', () => {

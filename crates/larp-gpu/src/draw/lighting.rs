@@ -22,7 +22,9 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::{Root, State};
-use crate::ambient::{AIR, ALPHA, DEPTH, LIGHT, MISS_DEPTH, MISS_LIGHT, MissNote, RADIANCE, Role, Views};
+use crate::ambient::{
+    AIR, ALPHA, CAMERAS, DEPTH, LIGHT, LIGHT_FURTHER, MISS_CAMERAS, MISS_DEPTH, MISS_LIGHT, MISS_RAYS, MissNote, RADIANCE, Role, Views,
+};
 use crate::descriptor::View;
 use crate::host::HostList;
 use crate::object::This;
@@ -266,10 +268,16 @@ impl State {
                 .find(|(desc, _)| fits(desc))
         };
         const R11G11B10_FLOAT: i32 = 26;
+        const R32_UINT: i32 = 42;
         let image = match role {
             Role::Miss => entry(ResourceType::Uav, at).or_else(|| {
                 scan(ResourceType::Uav, &|d| d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.Format.0 == R11G11B10_FLOAT)
             }),
+            Role::Resolve => {
+                let packed = |found: &(D3D12_RESOURCE_DESC, D3D12_GPU_DESCRIPTOR_HANDLE)| found.0.Format.0 == R32_UINT;
+                let usual = entry(ResourceType::Uav, at);
+                if !crate::surround::on() || usual.as_ref().is_some_and(packed) { usual } else { entry(ResourceType::Uav, LIGHT_FURTHER).filter(packed).or(usual) }
+            }
             _ => entry(ResourceType::Uav, at),
         };
         if water {
@@ -279,7 +287,7 @@ impl State {
                     && of.Format.0 == R11G11B10_FLOAT
                     && crate::ambient::spread_water(
                         list,
-                        &Views { image, depth: image, size: [of.Width as u32, of.Height], slices: 1, depth_size: [of.Width as u32, of.Height], exposed: Err("not asked for") },
+                        &Views { image, depth: image, size: [of.Width as u32, of.Height], slices: 1, depth_size: [of.Width as u32, of.Height], exposed: Err("not asked for"), camera: None, rays: None, stencil: None },
                     )
             });
         }
@@ -301,6 +309,17 @@ impl State {
             return true;
         }
         let usual_depth = |at: (u8, u32)| if stencil_at(at) { None } else { entry(ResourceType::Srv, at) };
+        // The stencil plane of the picture's depth, which says what is a vehicle, if the program reads it.
+        let stencil = |width: u64, height: u32| {
+            let of_stencil = t.used.iter().filter(|u| u.kind == ResourceType::Srv && u.root == RootType::Table).map(|u| (u.slot, u.table_offset_dwords)).filter(|&u| stencil_at(u));
+            // (Of a picture's odd size half is rounded up.)
+            let near = |(d, _): &(D3D12_RESOURCE_DESC, D3D12_GPU_DESCRIPTOR_HANDLE)| d.Width.abs_diff(width) <= 1 && d.Height.abs_diff(height) <= 1;
+            let found = of_stencil.filter_map(|u| entry(ResourceType::Srv, u)).find(near);
+            if found.is_some() {
+                once!(?role, "which parts of the picture are vehicles is known, for their light at night");
+            }
+            found.map(|f| f.1)
+        };
         let depth = match role {
             Role::Resolve => usual_depth(DEPTH).or_else(|| {
                 let size = image.as_ref().map(|(d, _)| (d.Width, d.Height));
@@ -326,16 +345,30 @@ impl State {
             }),
             Role::Radiance | Role::Air | Role::Alpha => image,
         };
+        let stencil_of_rays = |of: &D3D12_RESOURCE_DESC| {
+            crate::surround::on().then(|| stencil(of.Width * 2, of.Height * 2).or_else(|| stencil(of.Width, of.Height))).flatten()
+        };
         // The rays' image alone, for a miss program whose tables hold no depth of the picture
         // (`crate::ambient::without_depth`).
         let without_depth = |of: &D3D12_RESOURCE_DESC, image: D3D12_GPU_DESCRIPTOR_HANDLE| {
             role == Role::Miss
                 && of.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
                 && of.Format.0 == R11G11B10_FLOAT
-                && crate::ambient::without_depth(
-                    list,
-                    &Views { image, depth: image, size: [of.Width as u32, of.Height], slices: 1, depth_size: [of.Width as u32, of.Height], exposed: Err("not asked for") },
-                )
+                && {
+                    let size = [of.Width as u32, of.Height];
+                    let rays = |d: &D3D12_RESOURCE_DESC| d.Dimension == of.Dimension && d.Format.0 == R32_UINT && (d.Width, d.Height) == (of.Width, of.Height);
+                    let (camera, rays) = if crate::surround::on() {
+                        let rays = entry(ResourceType::Srv, MISS_RAYS).filter(|(d, _)| rays(d)).or_else(|| scan(ResourceType::Srv, &rays));
+                        (self.camera_of(t, &MISS_CAMERAS, size), rays.map(|r| r.1))
+                    } else {
+                        (None, None)
+                    };
+                    once!(camera = camera.is_some(), rays = rays.is_some(), "what the reflections' rays have to go by");
+                    crate::ambient::without_depth(
+                        list,
+                        &Views { image, depth: image, size, slices: 1, depth_size: size, exposed: Err("not asked for"), camera, rays, stencil: stencil_of_rays(of) },
+                    )
+                }
         };
         // The light around in every texel of the rays' image, whatever depth the tables hold
         // (`LARP_AMBIENT_SPECULAR_FILL=1`).
@@ -394,13 +427,59 @@ impl State {
         let ran = crate::ambient::after(
             list,
             role,
-            &Views { image, depth, size: [of.Width as u32, of.Height], slices: u32::from(of.DepthOrArraySize), depth_size: [seen.Width as u32, seen.Height], exposed },
+            &Views {
+                image,
+                depth,
+                size: [of.Width as u32, of.Height],
+                slices: u32::from(of.DepthOrArraySize),
+                depth_size: [seen.Width as u32, seen.Height],
+                exposed,
+                camera: if role == Role::Resolve { self.camera_of(t, &CAMERAS, [seen.Width as u32, seen.Height]) } else { None },
+                rays: None,
+                stencil: if role == Role::Resolve && crate::surround::on() { stencil(seen.Width, seen.Height) } else { None },
+            },
         );
         if ran && role == Role::Miss {
             crate::ambient::note_miss(MissNote::Ran(layer));
         }
         crate::ambient::note_role(role, if ran { crate::ambient::RoleNote::Ran } else { crate::ambient::RoleNote::Off });
         ran
+    }
+
+    /// The camera the program works for: of its constants at `places`, else of any of its own that are a
+    /// camera's, else the last frame's. (`crate::surround`; `None` with it off.)
+    fn camera_of(&self, t: &crate::pipeline::Translated, places: &[(u8, u32)], size: [u32; 2]) -> Option<crate::surround::Camera> {
+        if !crate::surround::on() {
+            return None;
+        }
+        let read = |(slot, offset): (u8, u32)| {
+            let Some(Root::Table(table)) = self.roots_ref(true).get(usize::from(slot)) else { return None };
+            let Some(View::Constant(address, size)) = crate::descriptor::view(table + u64::from(offset) * 4) else { return None };
+            let mut bytes = [0u8; 480];
+            (u64::from(size) >= 480 && crate::host::read_into(address as *const u8, &mut bytes)).then_some(())?;
+            crate::surround::Camera::of_bytes(&bytes)
+        };
+        let of_tables = || t.used.iter().filter(|u| u.kind == ResourceType::Cbv && u.root == RootType::Table).map(|u| (u.slot, u.table_offset_dwords));
+        let used = |place: &(u8, u32)| of_tables().any(|u| u == *place);
+        let found = places.iter().copied().filter(used).find_map(read).or_else(|| of_tables().find_map(read));
+        once!(known = found.is_some(), camera = ?found, "the camera of the title's light");
+        found.or_else(|| crate::surround::Camera::last(size))
+    }
+
+    /// After the program that measures light at places (`crate::surround::MEASURES`).
+    pub(super) fn after_measuring(&mut self, list: &HostList, p: &HostPipeline) {
+        let (slot, offset) = crate::surround::MEASURED;
+        let Some(Root::Table(table)) = self.roots_ref(true).get(usize::from(slot)) else { return };
+        let Some(view @ View::Unordered(..)) = crate::descriptor::view(table + u64::from(offset) * 4) else { return };
+        let Some((copy, address, len)) = crate::descriptor::host::buffer_copy(&view) else { return };
+        let count = self.miss_layer(p);
+        if count == u32::MAX {
+            return;
+        }
+        // (The program's own bind holds the copy for the list.)
+        if crate::ambient::measure(list, count, (copy.gpu(address), len.min(copy.left(address)))) {
+            self.host_compute_lost();
+        }
     }
 
     /// AURA: the buffer with one over the title's pre-exposure and the pre-exposure that `stage` reads at dword

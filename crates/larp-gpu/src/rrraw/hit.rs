@@ -40,7 +40,7 @@ impl Camera {
         Self { world_to_view, view_to_world, position, projection, jitter: [0.0; 2] }
     }
 
-    pub(in crate::rrraw) fn of_bytes(bytes: &[u8; 480]) -> Option<Self> {
+    pub(crate) fn of_bytes(bytes: &[u8; 480]) -> Option<Self> {
         let word = |at: usize| {
             let i = at * 4;
             f32::from_bits(u32::from_le_bytes([

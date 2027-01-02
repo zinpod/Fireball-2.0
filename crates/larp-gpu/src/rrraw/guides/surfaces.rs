@@ -34,7 +34,7 @@ pub(crate) const GLASS_OWNERS: Slot = (1, 40);
 pub(crate) const BIAS_BYTES: usize = water::BIAS_AT as usize + 4;
 
 const FRAMES_KEPT: usize = 8;
-const SURFACE_FORMATS: &[DXGI_FORMAT] =
+pub(in crate::rrraw) const SURFACE_FORMATS: &[DXGI_FORMAT] =
     &[DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_TYPELESS];
 const DEPTH_FORMATS: &[DXGI_FORMAT] = &[
     DXGI_FORMAT_R32_FLOAT,

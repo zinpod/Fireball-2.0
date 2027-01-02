@@ -124,6 +124,8 @@ pub(crate) struct Shader {
     container: Vec<u8>,
     /// Cached [`Shader::is_builder_spilled`] result (#1700).
     builder_spilled: OnceLock<bool>,
+    /// What its name says it draws (`make::people`), once asked.
+    named: OnceLock<u8>,
     /// Worker first-use bits (regular and quad, updated under QUEUE) and
     /// the independently published regular translation.
     compile_started: CompileState,
@@ -197,6 +199,7 @@ fn reload_dxil(container: &[u8], quad: bool) -> Option<Arc<[u8]>> {
 /// pipelines reload DXIL on demand via `Shader::dxil_bytes` without re-pinning.
 /// Only sheds a slot when the disk entry contains the held bytes.
 pub(crate) fn shed_dxil() {
+    pairs::report();
     if !shed_dxil_enabled() {
         return;
     }
@@ -232,10 +235,10 @@ fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Cow<'_, [u8]>) 
             let shader = Arc::new(Shader {
                 stage,
                 hash: full.to_hex()[..16].to_owned(),
-                lighting: if larp_shader::lowend() { crate::ambient::Parts::of(stage, &bytes) } else { Default::default() },
+                lighting: if larp_shader::lowend() { crate::ambient::Parts::of(stage, &full.to_hex()[..16], &bytes) } else { Default::default() },
                 cull: crate::cullfirst::on() && crate::cullfirst::of_container(stage, &bytes),
                 container: bytes.into_owned(),
-                builder_spilled: OnceLock::new(),
+                builder_spilled: OnceLock::new(), named: OnceLock::new(),
                 translated: OnceLock::new(),
                 compile_started: CompileState {
                     translation: Published::new(hot_flags_cache()),
@@ -355,7 +358,10 @@ impl Shader {
     }
     /// Sheds each of its translations that is safely reloadable: how many, and their bytes.
     fn shed_all_if_safe(&self) -> (u64, u64) {
-        self.shed_all_if_safe_with(shed_dxil_enabled(), &crate::shader_cache::cached_dxil)
+        let (count, bytes) = self.shed_all_if_safe_with(shed_dxil_enabled(), &crate::shader_cache::cached_dxil);
+        let (paired, paired_bytes) =
+            if shed_dxil_enabled() && crate::shader_cache::on_disk() { pairs::shed(self) } else { (0, 0) };
+        (count + paired, bytes + paired_bytes)
     }
     fn shed_all_if_safe_with(&self, enabled: bool, probe: &dyn Fn(&[u8], bool) -> Option<Vec<u8>>) -> (u64, u64) {
         [
@@ -800,7 +806,7 @@ pub(crate) fn records_vertex_stage(mesh_hash: &str, mut host: larp_shader::emit:
         cull: false,
         container: Vec::new(),
         lighting: Default::default(),
-        builder_spilled: OnceLock::new(),
+        builder_spilled: OnceLock::new(), named: OnceLock::new(),
         translated,
         compile_started: Default::default(),
         unreplaced: OnceLock::new(),
@@ -841,7 +847,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         cull: false,
         container: Vec::new(),
         lighting: Default::default(),
-        builder_spilled: OnceLock::new(),
+        builder_spilled: OnceLock::new(), named: OnceLock::new(),
         translated,
         compile_started: Default::default(),
         unreplaced: OnceLock::new(),
@@ -1197,6 +1203,11 @@ pub(crate) fn quad_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     }
     let p = pipeline(this);
     make::ready(p.quad.get_or_init(|| make::shared(make::Pending::quad_of(&p.host))))
+}
+
+/// Behind the frame line: what draws of people waited for (`make::people`).
+pub(crate) fn people_report() {
+    make::people::report();
 }
 
 /// Host pipelines queued and not made yet.
@@ -1574,6 +1585,7 @@ pub(crate) mod host;
 pub(crate) mod samplers;
 mod make;
 mod manifest;
+mod pairs;
 
 pub use host::compiler_guard::with_offline_shader;
 
@@ -1872,7 +1884,7 @@ mod shed_tests {
     use super::*;
     // Each fixture changes the same process-wide retained blob and byte counts.
     // Keep the store/shed/cleanup sequences from overlapping the counter assertions.
-    static DXIL_FIXTURES: Mutex<()> = Mutex::new(());
+    pub(super) static DXIL_FIXTURES: Mutex<()> = Mutex::new(());
 
     // Ported from DarlingLucia 03ad2d8 (LARP_SHED_DXIL).
     fn host_shader(dxil: Vec<u8>) -> larp_shader::emit::HostShader {
@@ -1901,6 +1913,10 @@ mod shed_tests {
             packed_shifts: false,
         }
     }
+    /// A translation of `host` whose code is held elsewhere.
+    pub(super) fn bare(host: larp_shader::emit::HostShader) -> Translated {
+        Translated { host, used: Vec::new(), stores: false, stores_by_address: false, stores_images: false, threads: None, replaced: false, dxil: Mutex::new(None), plan: OnceLock::new() }
+    }
     pub(super) fn translated(dxil: Vec<u8>, replaced: bool) -> Translated {
         let mut t = Translated { host: host_shader(dxil), used: Vec::new(), stores: false, stores_by_address: false, stores_images: false, threads: None, replaced, dxil: Mutex::new(None), plan: OnceLock::new() };
         t.store_dxil();
@@ -1911,7 +1927,7 @@ mod shed_tests {
         let _ = translated.set(normal);
         let quad_lock = OnceLock::new();
         let _ = quad_lock.set(quad);
-        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: container.to_vec(), lighting: Default::default(), builder_spilled: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock, rr_raw: OnceLock::new() }
+        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: container.to_vec(), lighting: Default::default(), builder_spilled: OnceLock::new(), named: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock, rr_raw: OnceLock::new() }
     }
     fn rebalance(t: &Translated) {
         if let Some(bytes) = t.dxil.lock().unwrap().take() {
@@ -2053,7 +2069,7 @@ mod rr_raw_gate_tests {
             cull: false,
             lighting: Default::default(),
             container: Vec::new(),
-            builder_spilled: OnceLock::new(),
+            builder_spilled: OnceLock::new(), named: OnceLock::new(),
             compile_started: Default::default(),
             translated: OnceLock::new(),
             unreplaced: OnceLock::new(),

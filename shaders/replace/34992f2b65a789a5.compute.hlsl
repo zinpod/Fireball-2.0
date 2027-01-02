@@ -247,7 +247,8 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         uint v271 = uint(int(v266));
         uint v272 = uint(int(v270));
         uint4 v273 = maskBits.Load(int3(v271, v272, 0u));
-        bool v275 = 4294967295u != v273.x;
+        // (Bit 29: the ray budget left this ray out, and nobody wrote its colour this frame.)
+        bool v275 = 4294967295u != v273.x && 0u == (536870912u & v273.x);
         float v285;
         float v286;
         float v287;

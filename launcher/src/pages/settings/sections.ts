@@ -3,12 +3,14 @@ import {
   gameTabPathKeys, graphicsTabFields, keybindGroups, postfxFields, settingsTabs, stickFields, upscalingTabFields, worldFields,
 } from '../../controls'
 import type { Definition, SettingsTab } from '../../types'
+import { featureRow, features } from '../../features'
 import { bindingDefaults } from './bindings'
 
 export type Section = { id: SettingsTab; label: string; keys: string[] }
 
 export function settingsSections(definitions: Iterable<Definition>, overrides: readonly string[] = []): Section[] {
   const sections: Record<SettingsTab, string[]> = {
+    new: features.map(feature => featureRow + feature.id),
     graphics: graphicsTabFields,
     upscaling: upscalingTabFields,
     quality: worldFields,

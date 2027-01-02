@@ -1207,7 +1207,8 @@ fn dlssg_key(on: bool, count: u32, retain: bool) -> u32 {
 
 /// DLSS-G on with the tagged formats, or off (`None`) using the last formats,
 /// for the presents after this; given only where it changes. Temporary pauses retain
-/// resources for a fast restart. Leaving DLSS-G releases them.
+/// resources for a fast restart. They are released some presents after
+/// DLSS-G is left (`crate::dlssfg`).
 /// Returns `Some(active_count)` on success (possibly stepped down to what the
 /// card supports), or `None` if Streamline refused even 1 generated frame.
 pub(crate) fn dlssg(formats: Option<DlssgFormats>, count: u32, retain: bool) -> Option<u32> {

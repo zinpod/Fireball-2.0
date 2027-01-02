@@ -21,6 +21,7 @@ mod record_room;
 mod run;
 mod shader;
 mod subrender;
+mod title_fixes;
 mod title_guards;
 mod title_image;
 mod title_opt;

@@ -316,6 +316,20 @@ pub unsafe fn patch(target: usize, old: &[u8], new: &[u8]) -> Result<(), DetourE
     Ok(())
 }
 
+/// [`patch`] of the bytes from `at` on alone: `with` over them, the rest of `old` as it stands.
+///
+/// # Safety
+/// As [`patch`], for the bytes that come out of it.
+pub unsafe fn patch_part(target: usize, old: &[u8], at: usize, with: &[u8]) -> Result<(), DetourError> {
+    if at + with.len() > old.len() {
+        return Err(DetourError::Displacement(at));
+    }
+    let mut new = old.to_vec();
+    new[at..at + with.len()].copy_from_slice(with);
+    // SAFETY: this function's contract.
+    unsafe { patch(target, old, &new) }
+}
+
 /// Puts `stub` (position-independent code that ends in `ret` and leaves
 /// every register the title's code at `target` still needs) in a page of
 /// ours near `target` and writes a call to it over the instructions `old`

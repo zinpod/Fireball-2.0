@@ -197,17 +197,21 @@ const PROMOTIONS: &[(&str, [&str; 4])] = &[
     promotion_contract!("577248728544d74b.compute"),
     promotion_contract!("5d31643ffcd84085.compute"),
     promotion_contract!("5e197ce95da2d6ad.compute"),
+    promotion_contract!("65de113e23fa4fdd.compute"),
     promotion_contract!("731a39171b568298.compute"),
     promotion_contract!("756fa3f4e4b4e935.compute"),
     promotion_contract!("776d835da5ffa646.compute"),
+    promotion_contract!("804b342cb4b9d1e9.compute"),
     promotion_contract!("84eafa50504bc9ef.compute"),
     promotion_contract!("85f8e9aba7fde2a6.compute"),
     promotion_contract!("87df99711607dd60.compute"),
     promotion_contract!("8a7b68076089f7a8.compute"),
+    promotion_contract!("8cb27ccf2d50c606.compute"),
     promotion_contract!("8bbcbda6008eaa37.compute"),
     promotion_contract!("90f66a7ce8cd6085.compute"),
     promotion_contract!("915ed81ea580a276.compute"),
     promotion_contract!("919bafe017d59512.compute"),
+    promotion_contract!("922e1d0ee1e19a85.compute"),
     promotion_contract!("940c2635dc1312f4.compute"),
     promotion_contract!("982f3cccd5c04294.compute"),
     promotion_contract!("9c6637ef8c1f1d96.compute"),
@@ -217,6 +221,7 @@ const PROMOTIONS: &[(&str, [&str; 4])] = &[
     promotion_contract!("b4939788e50c1ed7.compute"),
     promotion_contract!("bba90b2f0ff2eada.compute"),
     promotion_contract!("bc6ca78d5425c179.compute"),
+    promotion_contract!("be6ce5d849d51127.compute"),
     promotion_contract!("c33149466b5352ed.compute"),
     promotion_contract!("c7feccae4e01e454.compute"),
     promotion_contract!("ce30cb330ef34306.compute"),
@@ -390,6 +395,10 @@ const SHADOW: ReplacementKey = (ReplacementHash(0x191e_caed_66ee_a3b1), "compute
 /// `CS_GenerateMaterialMasks`.
 const MATERIAL_MASKS: ReplacementKey = (ReplacementHash(0xf0c9_1b4d_2578_f5bf), "compute");
 
+/// The glass reflections' temporal resolve. Its replacement takes no colour of a ray that was not
+/// traced (`larp_shader::emit::untraced_rays_on`).
+const GLASS_RESOLVE: ReplacementKey = (ReplacementHash(0x3499_2f2b_65a7_89a5), "compute");
+
 // iws322112 via lucasreis1 (vodka-rdna #51) and m0rsec (VODKA #1192,
 // RX 7900 GRE on RADV). The portable CS_FormulaOperation uses the
 // null slot and shared constant-buffer view from view_heap_layout.hlsli.
@@ -460,6 +469,20 @@ const ADDED: &[u64] = &[
     0xfd46_5200_3220_8bed,
 ];
 
+/// Whether the reflections fade out over rough surfaces by a noise that averages out.
+/// `LARP_REFLECTION_NOISE=0` runs the program's translation instead of its replacement: the
+/// title's own noise, which stands still under an upscaler's jitter.
+fn steady_noise_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = crate::enabled_by_default("LARP_REFLECTION_NOISE");
+        if !on {
+            tracing::info!("shader replacement: the title's own reflection noise (FIREBALL_REFLECTION_NOISE=0)");
+        }
+        on
+    })
+}
+
 fn added_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -471,9 +494,46 @@ fn added_on() -> bool {
     })
 }
 
-/// The compute replacement of the volumetric upsample, written and measured for
-/// NVIDIA only (Tequila 0.4.0). Its translation runs everywhere else.
-const NVIDIA_ONLY: u64 = 0x5772_4872_8544_d74b;
+/// The shorter programs of 2.0: the tiled lighting without the sun, the sun's
+/// shadow in tiles and the light probes' update. `LARP_SHORTER_SHADERS=0` runs
+/// their translations instead, and so does `LARP_NEW_SHADERS=0`.
+const SHORTER: &[u64] = &[
+    0x1702_071f_810b_ed34,
+    0x48e7_4d16_cbfa_45e3,
+    0x65de_113e_23fa_4fdd,
+    0x804b_342c_b4b9_d1e9,
+    0x8cb2_7ccf_2d50_c606,
+    0x922e_1d0e_e1e1_9a85,
+    0xbe6c_e5d8_49d5_1127,
+];
+
+fn shorter_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = crate::enabled_by_default("LARP_SHORTER_SHADERS");
+        if !on {
+            tracing::info!("shader replacement: the shorter programs are left out (FIREBALL_SHORTER_SHADERS=0)");
+        }
+        on
+    })
+}
+
+/// The sun's shadow in the tiles that are lit in part. NVIDIA's drivers 616 to
+/// 620 hang on RTX 50 cards over other replacements of these two, and no such
+/// card has made these: their translations run there.
+const NOT_ON_RTX50: [u64; 2] = [0x922e_1d0e_e1e1_9a85, 0xbe6c_e5d8_49d5_1127];
+
+/// The replacements written for NVIDIA only: the volumetric upsample (Tequila
+/// 0.4.0), the sun's shadow in tiles and the light probes' update. Their
+/// translations run everywhere else.
+const NVIDIA_ONLY: &[u64] = &[
+    0x5772_4872_8544_d74b,
+    0x65de_113e_23fa_4fdd,
+    0x804b_342c_b4b9_d1e9,
+    0x8cb2_7ccf_2d50_c606,
+    0x922e_1d0e_e1e1_9a85,
+    0xbe6c_e5d8_49d5_1127,
+];
 
 /// The replacements that declare `[WaveSize(32)]`. A card whose largest wave is
 /// narrower (some Intel Arc drivers report 8 to 16 lanes) cannot make their
@@ -523,7 +583,9 @@ const WAVE32_ONLY: &[u64] = &[
     0x7ec1_22fc_9eed_f367,
     0x8137_8347_8ebb_80e6,
     0x8816_46f6_29ed_5b13,
+    0x8cb2_7ccf_2d50_c606,
     0x8e5d_070d_8d47_93ea,
+    0x922e_1d0e_e1e1_9a85,
     0x940c_2635_dc13_12f4,
     0x96cc_b14e_f981_fd85,
     0x9701_445d_b7a7_e2f9,
@@ -543,6 +605,7 @@ const WAVE32_ONLY: &[u64] = &[
     0xb8f3_f797_9d6b_bc50,
     0xbe1e_7049_f0bd_75d0,
     0xbe59_cd59_3738_e557,
+    0xbe6c_e5d8_49d5_1127,
     0xc078_2359_1d4c_66c0,
     0xc2d3_fdef_fa83_9418,
     0xc446_97c4_f620_d86e,
@@ -564,11 +627,11 @@ const WAVE32_ONLY: &[u64] = &[
     0xffd9_788b_a9fe_c033,
 ];
 
-/// Whether the card can run replacement `hash`: [`NVIDIA_ONLY`] needs NVIDIA,
+/// Whether the card can run replacement `hash`: the [`NVIDIA_ONLY`] ones need NVIDIA,
 /// and the [`WAVE32_ONLY`] programs a largest wave of at least 32 lanes (0: not
 /// known, and they run as they always did).
 fn host_allows(hash: u64, nvidia: bool, max_wave: u32) -> bool {
-    (hash != NVIDIA_ONLY || nvidia) && (max_wave == 0 || max_wave >= 32 || !WAVE32_ONLY.contains(&hash))
+    (nvidia || !NVIDIA_ONLY.contains(&hash)) && (max_wave == 0 || max_wave >= 32 || !WAVE32_ONLY.contains(&hash))
 }
 
 #[cfg(test)]
@@ -719,7 +782,20 @@ impl Replacements {
         if key == MATERIAL_MASKS && crate::rrraw::state::requested() {
             return None;
         }
+        // The replacement's noise differs from the title's, which the translation keeps.
+        if key == MATERIAL_MASKS && !steady_noise_on() {
+            return None;
+        }
+        if key == GLASS_RESOLVE && !larp_shader::emit::untraced_rays_on() {
+            return None;
+        }
         if ADDED.contains(&key.0.0) && !added_on() {
+            return None;
+        }
+        if SHORTER.contains(&key.0.0) && !(shorter_on() && added_on()) {
+            return None;
+        }
+        if NOT_ON_RTX50.contains(&key.0.0) && crate::vendor::blackwell_gpu() {
             return None;
         }
         let (nvidia, max_wave) = card();
@@ -1355,7 +1431,7 @@ fn tsrvs_of(text: &str) -> Result<(Option<u32>, Vec<(u8, u8, u32, u8)>), String>
 
 const MOST_TABLE_UAVS: usize = 16;
 
-/// 1-DWORD descriptor-table texture UAVs a `.tuavs` sidecar declares (`space2`).
+/// 1-DWORD descriptor-table texture and typed buffer UAVs a `.tuavs` sidecar declares (`space2`).
 fn read_tuavs(path: &Path) -> Result<Vec<(u8, u8, u32, u8)>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("unreadable: {e}"))?;
     tuavs_of(&text)
@@ -1377,6 +1453,8 @@ fn tuavs_of(text: &str) -> Result<Vec<(u8, u8, u32, u8)>, String> {
         let slot: u8 = slot_s.parse().map_err(|_| bad("root parameter slot out of range"))?;
         let entry: u32 = entry_s.parse().map_err(|_| bad("entry index out of range"))?;
         let shape: u8 = match shape_s {
+            "buf" => 10,
+            "bufu" => 10 | 0x80,
             "tex1d" => 1,
             "tex1du" => 1 | 0x80,
             "tex2d" => 2,
@@ -2021,9 +2099,11 @@ mod tests {
     #[test]
     fn a_replacement_runs_only_on_a_card_that_can_make_it() {
         use super::{NVIDIA_ONLY, WAVE32_ONLY, host_allows};
-        assert!(host_allows(NVIDIA_ONLY, true, 32) && !host_allows(NVIDIA_ONLY, false, 64));
+        for &hash in NVIDIA_ONLY {
+            assert!(host_allows(hash, true, 32) && !host_allows(hash, false, 64), "{hash:016x}");
+        }
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../shaders/replace");
-        for hash in super::ADDED {
+        for hash in super::ADDED.iter().chain(super::SHORTER).chain(NVIDIA_ONLY).chain(&super::NOT_ON_RTX50) {
             let there = |stage: &str| std::path::Path::new(folder).join(format!("{hash:016x}.{stage}.hlsl")).exists();
             assert!(there("compute") || there("pixel"), "{hash:016x}");
         }
@@ -2034,7 +2114,12 @@ mod tests {
             }
             let name = path.file_name().unwrap().to_str().unwrap();
             let hash = ReplacementHash::parse(name.split('.').next().unwrap()).unwrap().0;
-            let asks = std::fs::read_to_string(&path).unwrap().lines().any(|l| l.trim_start().starts_with("[WaveSize(32)]"));
+            let mut source = std::fs::read_to_string(&path).unwrap();
+            // A program made of another one's file, with a part more.
+            if let Some(of) = source.lines().find_map(|l| l.strip_prefix("#include \"")?.strip_suffix(".hlsl\"")) {
+                source = std::fs::read_to_string(path.with_file_name(format!("{of}.hlsl"))).unwrap();
+            }
+            let asks = source.lines().any(|l| l.trim_start().starts_with("[WaveSize(32)]"));
             assert_eq!(WAVE32_ONLY.contains(&hash), asks, "{name}");
             for wave in [8, 16] {
                 assert_eq!(host_allows(hash, true, wave), !asks, "{name}");
@@ -2047,6 +2132,21 @@ mod tests {
         super::TEST_CARD.set(Some((true, 16)));
         assert!(folder.active(key, false).is_none());
         super::TEST_CARD.set(None);
+    }
+
+    /// Run once as it is and once with `LARP_SHORTER_SHADERS=0` or
+    /// `LARP_NEW_SHADERS=0`, each reads its switch once.
+    #[test]
+    fn the_shorter_programs_follow_their_switch() {
+        let off = |name| std::env::var(name).is_ok_and(|v| v == "0");
+        let shorter = !off("LARP_SHORTER_SHADERS") && !off("LARP_NEW_SHADERS");
+        for (hash, expected) in super::SHORTER.iter().map(|&h| (h, shorter)).chain([(0x940c_2635_dc13_12f4, true)]) {
+            for stage in ["compute", "pixel"] {
+                let key = (ReplacementHash(hash), stage);
+                let folder = Replacements { files: [(key, test_file(1))].into(), shadow_od: OnceLock::new() };
+                assert_eq!(folder.active(key, false).is_some(), expected, "{hash:016x}");
+            }
+        }
     }
 
     #[test]
@@ -2362,13 +2462,14 @@ mod tests {
     fn a_tuavs_sidecar_declares_table_uavs() {
         let text = "# outputs\n0 1 16 tex2d\n1 1 17 tex2du # packed\n\n2 0 3 tex3d\n3 1 20 tex2darray\n";
         assert_eq!(super::tuavs_of(text), Ok(vec![(0, 1, 16, 2), (1, 1, 17, 0x82), (2, 0, 3, 4), (3, 1, 20, 7)]));
+        assert_eq!(super::tuavs_of("0 1 4 bufu\n1 1 5 buf\n"), Ok(vec![(0, 1, 4, 10 | 0x80), (1, 1, 5, 10)]));
         for bad in [
             "",
             "# nothing\n",
             "0 1 16",
             "0 1 16 raw",
             "0 1 16 texcube",
-            "0 1 16 buf",
+            "0 1 16 buffer",
             "256 1 16 tex2d",
             "0 1 16 tex2d\n0 1 17 tex2d",
             "u0 1 16 tex2d",

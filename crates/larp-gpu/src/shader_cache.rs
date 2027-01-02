@@ -422,6 +422,17 @@ pub(crate) fn host_shader_quad_unpromoted(container: &[u8]) -> Result<HostShader
     translation(container, Variant::QuadUnpromoted)
 }
 
+/// The form of a vertex, mesh or pixel program that passes its 16-bit pairs packed
+/// (`larp_shader::emit::translate_paired`), from the cache when there is one: an entry of its own.
+pub(crate) fn host_shader_paired(container: &[u8], quad: bool) -> Result<HostShader, String> {
+    translation(container, if quad { Variant::PairedQuad } else { Variant::Paired })
+}
+
+/// Whether translations are kept on disk.
+pub(crate) fn on_disk() -> bool {
+    CACHE.disk.get().is_some()
+}
+
 /// The raw reflection sibling of one of the five reflection programs
 /// (`larp_shader::emit::translate_rr_raw`), from the cache when there is one:
 /// an entry of its own under `shader-rr-raw.dxil`, and for the cull program one
@@ -444,6 +455,8 @@ fn translate_uncached(c: &[u8], variant: Variant, strips: Strips) -> Result<Host
         Variant::Base | Variant::BaseUnpromoted => emit::translate(c),
         Variant::Quad | Variant::QuadUnpromoted => emit::translate_quad_masked(c),
         Variant::RrRaw(raw) => emit::translate_rr_raw(c, raw),
+        Variant::Paired => emit::translate_paired(c, false),
+        Variant::PairedQuad => emit::translate_paired(c, true),
     };
     emit::with_postfx_strips(strips, || match variant {
         Variant::BaseUnpromoted | Variant::QuadUnpromoted => emit::with_promote_cbvs_disabled(translate),
@@ -459,6 +472,8 @@ enum Variant {
     BaseUnpromoted,
     QuadUnpromoted,
     RrRaw(emit::RrRaw),
+    Paired,
+    PairedQuad,
 }
 
 fn variant_id(variant: Variant) -> &'static str {
@@ -468,6 +483,8 @@ fn variant_id(variant: Variant) -> &'static str {
         Variant::BaseUnpromoted => "shader-replace-base.dxil",
         Variant::QuadUnpromoted => "shader-quad-mask-lean.dxil",
         Variant::RrRaw(_) => "shader-rr-raw.dxil",
+        Variant::Paired => "shader-paired.dxil",
+        Variant::PairedQuad => "shader-quad-mask-paired.dxil",
     }
 }
 
@@ -509,7 +526,11 @@ fn basis(state: &BuildState, table: Option<&Manifest>, container: &[u8], variant
     let covered = match variant {
         Variant::Base => Covered::Base,
         Variant::Quad => Covered::Quad,
-        Variant::BaseUnpromoted | Variant::QuadUnpromoted | Variant::RrRaw(_) => return KeyBasis::Source,
+        Variant::BaseUnpromoted
+        | Variant::QuadUnpromoted
+        | Variant::RrRaw(_)
+        | Variant::Paired
+        | Variant::PairedQuad => return KeyBasis::Source,
     };
     match table.and_then(|m| m.expected(profile, blake3::hash(container).as_bytes(), covered)) {
         Some(Expected::Digest(digest)) => KeyBasis::Output {

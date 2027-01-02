@@ -4,9 +4,9 @@ mod redact;
 mod tests;
 
 use crate::{
-    Config, Launcher, Reply, budget, hardware,
+    Config, Launcher, Reply, budget, features, hardware,
     process::{self, Kind, Line, crash::Crash},
-    runtimes, settings, updater,
+    runtimes, setting_names, settings, updater,
 };
 use redact::Redactor;
 use serde::Serialize;
@@ -453,8 +453,12 @@ fn report(
                 active.join(", ")
             );
         }
+        let changed: Vec<String> = features::environment(&config.features)
+            .map(|(name, value)| format!("{}={value}", setting_names::shown(name)))
+            .collect();
         let launch = serde_json::json!({
             "configFit": fit,
+            "changedFeatures": changed,
             "console": opt.console, "resolution": opt.resolution, "rt": opt.rt,
             "dlssPreset": opt.dlss_preset, "dlssInt8": opt.dlss_int8,
             "useMfgUnlocker": opt.use_mfg_unlocker, "asyncCompute": opt.async_compute,

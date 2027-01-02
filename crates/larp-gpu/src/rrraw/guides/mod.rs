@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -7,6 +8,7 @@ use super::energy::{GUIDES_READ, ReadView, WriteView, check_extent, check_textur
 use super::hit::Camera;
 
 pub(crate) mod glass;
+pub(crate) mod kept_finish;
 pub(crate) mod specular_motion;
 pub(crate) mod surfaces;
 pub(crate) mod water;
@@ -209,43 +211,75 @@ impl Target {
         {
             return Ok(resource.clone());
         }
-        let host = crate::host::host().ok_or("raw reflection guide target has no device")?;
-        let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            Width: u64::from(render[0]),
-            Height: render[1],
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            Format: format,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-            ..Default::default()
-        };
-        let heap = D3D12_HEAP_PROPERTIES {
-            Type: D3D12_HEAP_TYPE_DEFAULT,
-            ..Default::default()
-        };
-        let mut resource = None;
-        unsafe {
-            host.device.CreateCommittedResource(
-                &heap,
-                D3D12_HEAP_FLAG_NONE,
-                &desc,
-                GUIDES_READ,
-                None,
-                &mut resource,
-            )
-        }
-        .map_err(|_| "raw reflection guide target creation failed")?;
-        let resource =
-            resource.ok_or("raw reflection guide target creation returned no resource")?;
-        crate::hostmem::committed(crate::hostmem::Pool::Sharpen, &heap, &resource);
+        let resource = texture(render, format)?;
         *target = Some((render, resource.clone()));
         Ok(resource)
     }
+}
+
+/// The guides that the ordinary Ray Reconstruction can go without: after the card had no room for the textures of one,
+/// none of them asks for more for [`REFUSED_FRAMES`]. Asked again in every frame, a full card would be made to look
+/// for room each time.
+static ROOM: Room = Room::new();
+
+const REFUSED_FRAMES: u64 = 120;
+
+struct Room {
+    /// The frame from which the card is asked again.
+    again: AtomicU64,
+}
+
+impl Room {
+    const fn new() -> Self {
+        Self { again: AtomicU64::new(0) }
+    }
+
+    /// What `make` makes of new textures in frame `now`.
+    fn ask<T>(&self, now: u64, make: impl FnOnce() -> Result<T, &'static str>) -> Result<T, &'static str> {
+        if now < self.again.load(Relaxed) {
+            return Err("the card had no room for a guide's texture a moment ago");
+        }
+        make().inspect_err(|_| self.again.store(now + REFUSED_FRAMES, Relaxed))
+    }
+}
+
+/// A texture of ours that shaders write, at rest in [`GUIDES_READ`].
+fn texture(render: [u32; 2], format: DXGI_FORMAT) -> Result<ID3D12Resource, &'static str> {
+    let host = crate::host::host().ok_or("raw reflection guide target has no device")?;
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Width: u64::from(render[0]),
+        Height: render[1],
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        ..Default::default()
+    };
+    let heap = D3D12_HEAP_PROPERTIES {
+        Type: D3D12_HEAP_TYPE_DEFAULT,
+        ..Default::default()
+    };
+    let mut resource = None;
+    unsafe {
+        host.device.CreateCommittedResource(
+            &heap,
+            D3D12_HEAP_FLAG_NONE,
+            &desc,
+            GUIDES_READ,
+            None,
+            &mut resource,
+        )
+    }
+    .map_err(|_| "raw reflection guide target creation failed")?;
+    let resource =
+        resource.ok_or("raw reflection guide target creation returned no resource")?;
+    crate::hostmem::committed(crate::hostmem::Pool::Sharpen, &heap, &resource);
+    Ok(resource)
 }
 
 const SURFACE: &str = r#"
@@ -307,6 +341,18 @@ mod tests {
             ],
             jitter: [0.0; 2],
         }
+    }
+
+    #[test]
+    fn a_full_card_is_not_asked_for_room_in_every_frame() {
+        let room = Room::new();
+        assert_eq!(room.ask(1000, || Ok(1)), Ok(1));
+        assert_eq!(room.ask(1000, || Err::<u32, _>("full")), Err("full"));
+        for now in [1000, 1001, 999 + REFUSED_FRAMES] {
+            assert!(room.ask(now, || -> Result<u32, _> { panic!("asked in frame {now}") }).is_err());
+        }
+        assert_eq!(room.ask(1000 + REFUSED_FRAMES, || Ok(2)), Ok(2));
+        assert_eq!(room.ask(1001 + REFUSED_FRAMES, || Ok(3)), Ok(3));
     }
 
     #[test]

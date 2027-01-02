@@ -17,6 +17,16 @@ pub fn on(name: &str) -> bool {
     value_on(name, std::env::var_os(name).as_deref())
 }
 
+/// Read the switch `name`, for one that is on by default: on when unset or empty, else as [`on`].
+pub fn on_by_default(name: &str) -> bool {
+    value_on_by_default(name, std::env::var_os(name).as_deref())
+}
+
+/// [`on_by_default`] of a value already read.
+fn value_on_by_default(name: &str, value: Option<&OsStr>) -> bool {
+    value.is_none_or(|v| v.to_string_lossy().trim().is_empty()) || value_on(name, value)
+}
+
 /// Read a switch from a value already read, as [`on`] does; `name` is only
 /// for the warning.
 fn value_on(name: &str, value: Option<&OsStr>) -> bool {
@@ -85,6 +95,13 @@ mod tests {
 
     fn said_str(value: &str) -> Said<'_> {
         said(Some(OsStr::new(value)))
+    }
+
+    #[test]
+    fn a_switch_on_by_default_goes_off_by_an_off_word_alone() {
+        let on = |value: Option<&str>| super::value_on_by_default("LARP_TEST", value.map(OsStr::new));
+        assert!(on(None) && on(Some("")) && on(Some(" ")) && on(Some("1")) && on(Some("on")));
+        assert!(!on(Some("0")) && !on(Some(" OFF ")) && !on(Some("false")) && !on(Some("no")));
     }
 
     #[test]

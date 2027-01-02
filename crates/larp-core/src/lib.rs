@@ -12,6 +12,7 @@ pub mod pad;
 pub mod policy;
 pub mod setting_names;
 pub mod switch;
+pub mod title_code;
 
 pub use config::Config;
 pub use policy::{PolicyError, ensure_outside_repo};

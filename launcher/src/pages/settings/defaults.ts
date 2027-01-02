@@ -1,4 +1,5 @@
 import { pinKeys, type Pin } from '../../runner-settings'
+import { featureChanged, featureRow, features, setFeature } from '../../features'
 import { flashSaved } from '../../feedback'
 import { t } from '../../i18n'
 import { applyThemeToDocument, buildThemeForPreset, detectActivePreset, hasCustomTokenOverrides } from '../../palette'
@@ -20,6 +21,8 @@ export function changedSettings(sections: Section[]): Set<string> {
       } else if (key.startsWith('runner-') && state.config.linux) {
         const id = key.slice(7) as Pin
         if (state.config.linux.pins[id] !== state.boot.platform.defaultPins?.[id]) changed.add(key)
+      } else if (key.startsWith(featureRow)) {
+        if (featureChanged(key.slice(featureRow.length))) changed.add(key)
       } else if (key === 'theme') {
         if (detectActivePreset(state.config.theme) !== 'ember' || hasCustomTokenOverrides(state.config.theme)) changed.add(key)
       } else if (key === 'language') {
@@ -84,6 +87,9 @@ export async function resetActiveSettingsTab(hooks: ResetHooks): Promise<void> {
     if (Object.hasOwn(state.boot.defaultLaunch, key)) {
       Object.assign(state.config.launch, { [key]: state.boot.defaultLaunch[key as keyof typeof state.boot.defaultLaunch] })
       launchChanged = true
+    } else if (key.startsWith(featureRow)) {
+      resetFeature(key)
+      launchChanged = true
     } else if (state.definitions.has(key)) {
       delete state.values[key]
       state.pendingSettingWrites[key] = 'default'
@@ -95,8 +101,13 @@ export async function resetActiveSettingsTab(hooks: ResetHooks): Promise<void> {
   views.drawSettingsTabContent()
   await Promise.all(writes)
   for (const key of keys) {
-    if (!state.definitions.has(key) && !Object.hasOwn(state.boot.defaultLaunch, key)) await resetSetting(key, hooks)
+    if (!key.startsWith(featureRow) && !state.definitions.has(key) && !Object.hasOwn(state.boot.defaultLaunch, key)) await resetSetting(key, hooks)
   }
+}
+
+function resetFeature(key: string): void {
+  const feature = features.find(item => featureRow + item.id === key)
+  if (feature) setFeature(feature.id, !feature.off)
 }
 
 export async function resetSetting(key: string, hooks: ResetHooks): Promise<void> {
@@ -106,7 +117,10 @@ export async function resetSetting(key: string, hooks: ResetHooks): Promise<void
     await hooks.changePath(key, '')
     return
   }
-  if (key === 'rememberWindowState') {
+  if (key.startsWith(featureRow)) {
+    resetFeature(key)
+    await saveConfig(t('New in 2.0'))
+  } else if (key === 'rememberWindowState') {
     await saveConfig(undefined, { key, value: true })
     flashSaved(t('Saved'))
   } else if (key === 'uiScale') {

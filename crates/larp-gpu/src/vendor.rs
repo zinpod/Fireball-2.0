@@ -170,6 +170,8 @@ pub(crate) struct HostPolicy {
     pub skip_amd_glass_prepass: bool,
     glass_setting: &'static str,
     pub compiler_guard: bool,
+    /// Whether pipelines pass the console's 16-bit attribute pairs packed (`crate::pipeline::pairs`).
+    pub packed_pairs: bool,
     pub pipeline_worker_cap: Option<usize>,
     pub probe_large_heap: bool,
     pub radeon_descriptor_holds: bool,
@@ -222,6 +224,7 @@ impl HostPolicy {
             (None, "n/a")
         };
         let setting = |key: &str| read(key).ok();
+        let rtx = vendor == Vendor::Nvidia && name.split_ascii_whitespace().any(|s| s.eq_ignore_ascii_case("RTX"));
         // Fireball 0.9.0: native AMD by default too. Upstream left AMD
         // opt-in as "measured only on native NVIDIA" (no fault reported). On
         // an 8 GB RX 7600 the placed layout held 1,387 MB for the ~275 MB of
@@ -242,7 +245,7 @@ impl HostPolicy {
         Self {
             translator: TranslatorPolicy::resolve(wine, amd && !wine, family, &read),
             translation_supported: match vendor {
-                Vendor::Nvidia => name.split_ascii_whitespace().any(|s| s.eq_ignore_ascii_case("RTX")),
+                Vendor::Nvidia => rtx,
                 Vendor::Amd => matches!(family, GpuFamily::Rdna2 | GpuFamily::Rdna3 | GpuFamily::Rdna4),
                 _ => false,
             },
@@ -259,6 +262,7 @@ impl HostPolicy {
             glass_setting,
             compiler_guard: cfg!(all(windows, target_env = "msvc", target_arch = "x86_64"))
                 && compiler_guard(amd, wine, setting("LARP_COMPILER_GUARD").as_deref()),
+            packed_pairs: packed_pairs(setting("LARP_HALF_PAIRS").as_deref()),
             pipeline_worker_cap: amd.then_some(8),
             probe_large_heap: probe_large_heap(wine, amd, setting("LARP_UNCAPPED_VIEWS").as_deref()),
             radeon_descriptor_holds: amd,
@@ -330,6 +334,7 @@ impl HostPolicy {
             (self.same_pso_binds_take_turns, "bind-turns"),
             (self.skip_amd_glass_prepass, "skip-glass"),
             (self.compiler_guard, "compiler-guard"),
+            (self.packed_pairs, "packed-pairs"),
             (!self.probe_large_heap, "portable-heap"),
             (self.radeon_descriptor_holds, "descriptor-holds"),
             (self.cbv_stride_word, "cbv-stride"),
@@ -586,6 +591,11 @@ fn compiler_guard(amd: bool, wine: bool, value: Option<&str>) -> bool {
     amd && !wine && !value.is_some_and(|v| ["0", "off", "false"].iter().any(|s| v.trim().eq_ignore_ascii_case(s)))
 }
 
+/// Off until somebody has seen the game run with it. It is meant for RTX cards under Windows.
+fn packed_pairs(asked: Option<&str>) -> bool {
+    asked.is_some_and(|v| ["1", "on", "true", "yes"].iter().any(|s| v.trim().eq_ignore_ascii_case(s)))
+}
+
 fn drop_unbuilt_for(amd: bool, asked: Option<&str>) -> bool {
     match asked.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("1" | "on" | "true") => true,
@@ -809,6 +819,28 @@ mod tests {
             let family = GpuFamily::detect(Vendor::Amd, id, "");
             assert_eq!(family == Rdna2, emit::rdna2_device(id), "{id:#06x}");
             assert_eq!(family == Rdna4, matches!(id, 0x7550 | 0x7590), "{id:#06x}");
+        }
+    }
+
+    #[test]
+    fn packed_pairs_are_off_unless_asked_for() {
+        for (pci, name) in [
+            (NVIDIA, "NVIDIA GeForce RTX 3090"),
+            (NVIDIA, "NVIDIA GeForce GTX 1660 SUPER"),
+            (AMD, "AMD Radeon RX 7900 XT"),
+            (0x8086, "Intel(R) Arc(TM) A770"),
+        ] {
+            for wine in [false, true] {
+                let with = |value: Option<&str>| {
+                    HostPolicy::detect(Vendor::from(pci), 0, name, wine, || None, |key| {
+                        value.filter(|_| key == "LARP_HALF_PAIRS").map(str::to_owned).ok_or(VarError::NotPresent)
+                    })
+                    .packed_pairs
+                };
+                assert!(!with(None));
+                assert!(!with(Some("unknown")));
+                assert!(with(Some(" 1 ")) && !with(Some("0")) && !with(Some("OFF")));
+            }
         }
     }
 

@@ -103,9 +103,9 @@ thread_local! {
     };
 }
 
-/// The pixel shaders of the title's decoration bake (the title:
+/// Four pixel shaders of the title's decoration bake (the title:
 /// `PS_BakeDecorations_*`), by the first 16 hex digits of their hash as the
-/// frame listings print it. They draw into a 256x256 corner of 2048x2048
+/// frame listings print it. (All are known by name too, `pipeline::make::people`.) They draw into a 256x256 corner of 2048x2048
 /// targets and name no texture in a table.
 pub(crate) const BAKE_PIXEL_SHADERS: [&str; 4] =
     ["c0a7fe77b1862e10", "0d1575a396dfe513", "b7cfd8dda91ebb6b", "280967ad158cee0b"];
@@ -6166,9 +6166,9 @@ fn trace_graphics_bind(
     measured
 }
 
-/// Whether `p` is one of the hair resolve's programs ([`crate::hairtables`]).
-fn hair_resolve(p: &HostPipeline) -> bool {
-    p.compute && p.stages.first().is_some_and(|s| crate::hairtables::resolves(&s.shader.hash))
+/// Where `p` holds the views of the hair's tables, if it reads any ([`crate::hairtables`]).
+fn hair_views(p: &HostPipeline) -> Option<crate::hairtables::ViewsAt> {
+    p.stages.first().filter(|_| p.compute).and_then(|s| crate::hairtables::views_at(&s.shader.hash))
 }
 
 impl State {
@@ -7238,11 +7238,11 @@ impl State {
         ready
     }
 
-    /// Remember the two colour textures bound by the hair resolve.
-    fn note_hair_tables(&self) {
+    /// Remember the hair's tables a program is dispatched with.
+    fn note_hair_tables(&self, views_at: crate::hairtables::ViewsAt) {
         if let Some(&Root::Table(first)) = self.compute.first() {
-            crate::hairtables::note(crate::hairtables::VIEWS_AT.map(|at| {
-                let handle = first.checked_add(at)?;
+            crate::hairtables::note(views_at.map(|at| {
+                let handle = first.checked_add(at?)?;
                 self.heap_of(handle)?;
                 crate::descriptor::view(handle)
             }));
@@ -9072,8 +9072,8 @@ impl State {
             once!("reflections' miss program left out for opaque surfaces: low-end mode (FIREBALL_RAYMISS_KEEP=1 runs it)");
             return;
         }
-        if hair_resolve(p) {
-            self.note_hair_tables();
+        if let Some(views_at) = hair_views(p) {
+            self.note_hair_tables(views_at);
         }
         if !self.bind(list, p, true) {
             #[cfg(feature = "diagnostics")]
@@ -9147,11 +9147,17 @@ impl State {
         if crate::rrraw::armed() && ![x, y, z].contains(&0) {
             self.raw_dispatched(list, p);
         }
+        if p.material_masks {
+            self.finish_dispatched(list);
+        }
         // Low-end mode: the stand-ins for traced light after the programs they follow (`lighting`).
         if let Some(role) = p.stages.first().and_then(|s| s.shader.lighting.ambient)
             && ![x, y, z].contains(&0)
         {
             self.after_lighting(list, p, role);
+        }
+        if p.stages.first().is_some_and(|s| s.shader.lighting.measures) && ![x, y, z].contains(&0) {
+            self.after_measuring(list, p);
         }
     }
 
@@ -10359,6 +10365,14 @@ impl State {
             p.raw_executed(list, program, token, boot, self.host_pipeline);
         }
         if crate::rrraw::dispatched(list, program, &|slot, dwords| self.raw_view_at(true, slot, dwords), boot) {
+            self.after_foreign(list);
+        }
+    }
+
+    /// Behind the title's program that picks the layer its reflections come from, whose tables are still bound: the
+    /// wet films and the clear coats it found are kept for Ray Reconstruction.
+    fn finish_dispatched(&mut self, list: &HostList) {
+        if crate::rrraw::guides::kept_finish::dispatched(list, &|slot, dwords| self.raw_view_at(true, slot, dwords)) {
             self.after_foreign(list);
         }
     }
@@ -14369,8 +14383,10 @@ impl State {
             once!("reflections' miss program left out for opaque surfaces: low-end mode (FIREBALL_RAYMISS_KEEP=1 runs it)");
             return false;
         }
-        if kind == DISPATCH && hair_resolve(p) {
-            self.note_hair_tables();
+        if kind == DISPATCH
+            && let Some(views_at) = hair_views(p)
+        {
+            self.note_hair_tables(views_at);
         }
         let (arguments, len, count) = (records.address, records.bytes, records.counter);
         let Some(args) = self.memo.take_indirect(&mut self.indirect_args_pin, arguments, len, Asker::Indirect) else {
@@ -14725,6 +14741,9 @@ impl State {
                     None if counter.is_none() => self.raw_dispatched(list, p),
                     None => {}
                 }
+            }
+            if p.material_masks {
+                self.finish_dispatched(list);
             }
             // Low-end mode: the stand-in for reflections after the sky miss program (`lighting`).
             if let Some(role @ (crate::ambient::Role::Miss | crate::ambient::Role::Alpha)) =

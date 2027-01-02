@@ -49,6 +49,9 @@ pub const LATER_SWITCHES: &[&str] = &[
     "LARP_WATER_TAPS",
     // Fireball 0.9.1 (RDNA 1): keyed only when set.
     "LARP_PS_NONUNIFORM_FIRST_LANE",
+    // Fireball 2.0: keyed only when set.
+    "LARP_SKIN_TILES",
+    "LARP_UNTRACED_RAYS",
 ];
 pub const EMULATION: &[&str] = &[
     "LARP_VIEW_LIMIT",

@@ -49,6 +49,7 @@ pub mod pieces;
 // Fireball low-end mode, from AURA (nogueiraaaabb/aura) and Darner, GPL-3.0.
 #[allow(dead_code, reason = "its live choices have no menu rows here yet")]
 mod ambient;
+mod surround;
 #[allow(dead_code, reason = "marks are made by a key that is not bound here")]
 mod lighttrace;
 mod firefly;
@@ -167,6 +168,7 @@ mod planes;
 mod stall;
 #[cfg(feature = "diagnostics")]
 pub use stall::ticks;
+pub use surround::hour::title_clock_at;
 pub mod streamed;
 pub mod tablefill;
 mod vendor;

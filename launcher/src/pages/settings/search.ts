@@ -1,4 +1,5 @@
 import { friendlyDescriptions, keybindGroups, launchFields, pathFields, segmentedTitleControls } from '../../controls'
+import { featureRow, features, featureTags } from '../../features'
 import { t } from '../../i18n'
 import type { Definition } from '../../types'
 import { esc } from '../../ui'
@@ -33,6 +34,8 @@ export function searchAliases(key: string, def?: Definition): string[] {
     ...(def?.choices ?? []), ...(launch?.choices?.flat() ?? []),
     ...(segmentedTitleControls[key] ?? []).map(o => o.label),
   ]
+  const feature = features.find(item => featureRow + item.id === key)
+  if (feature) parts.push(feature.label, feature.description, feature.needs && featureTags[feature.needs])
   if (key.startsWith('runner-')) parts.push('Launch overrides', 'Inherit')
   if (key === 'neural_rendering' || key === 'neural_rendering_scale') parts.push('DLSS5', 'DLSS 5')
   if (key === 'importSaves') parts.push('Import saves')

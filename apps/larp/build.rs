@@ -102,12 +102,20 @@ fn dxc() -> PathBuf {
     "dxc".into()
 }
 
+/// Whether a program asks for its arithmetic to stay as it is written (no
+/// reordering, no product and sum joined): a line `// dxc: -Gis` of its source.
+fn strict(source: &str) -> bool {
+    source.lines().any(|line| line.trim_end() == "// dxc: -Gis")
+}
+
 /// One file compiled; written beside the output and renamed, so a reader
 /// never sees half a file, and on failure the old output stays.
 fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, opt: &str) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
+    let source = std::fs::read_to_string(from).map_err(|e| format!("{}: {e}", from.display()))?;
     let run = Command::new(dxc)
         .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", opt, "-Qstrip_reflect"])
+        .args(strict(&source).then_some("-Gis"))
         .arg(from)
         .arg("-Fo")
         .arg(&part)

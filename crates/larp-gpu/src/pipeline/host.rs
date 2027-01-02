@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{Interface, PCSTR};
 
-use super::{Shader, Translated};
+use super::{Shader, Translated, pairs};
 use crate::host::host;
 
 pub(crate) use super::make::{QuadVariant, quad_variant};
@@ -1144,6 +1144,9 @@ pub(crate) struct BuiltPipeline {
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
     /// Precomputed `(root_param, dword_index)` for `USER_GROUP_BASE` on compute pipelines.
     pub(crate) group_base: Option<(u32, u32)>,
+    /// Whether it is the title's `CS_GenerateMaterialMasks`, which knows the wet films and the clear coats that the
+    /// G-buffer does not hold (`crate::rrraw::guides::kept_finish`).
+    pub(crate) material_masks: bool,
     /// Fireball 0.9.1: a mesh pipeline on a host without mesh shaders
     /// ([`MeshRecords`]): this pipeline draws the records (`mesh` true, our
     /// vertex shader and the title's pixel stage), the compute one writes
@@ -1434,7 +1437,7 @@ impl HostPipeline {
             });
         }
         let lean = if guarded { LeanStages::All } else { LeanStages::None };
-        let built = BuiltPipeline::build(shaders, g, quad, false, lean)?;
+        let built = BuiltPipeline::build(shaders, g, quad, false, lean, crate::vendor::policy().packed_pairs)?;
         // Derive bind-only metadata after all root-budget and fallback retries.
         for stage in &built.stages {
             stage.plan.promoted_slots.get_or_init(|| {
@@ -1724,13 +1727,16 @@ use super::BuiltPipeline as HostPipeline;
 impl HostPipeline {
     /// With `fallback`, replaced stages run their translation instead; with
     /// `lean`, the stages it names (a quad mask variant included) run their
-    /// translation with nothing promoted.
+    /// translation with nothing promoted; with `pack`, two stages that fit pass
+    /// their 16-bit pairs packed (`super::pairs`), tried once: never again after
+    /// a refusal.
     pub(super) fn build(
         shaders: &[Arc<Shader>],
         g: Option<&GraphicsState>,
         quad: bool,
         fallback: bool,
         lean: LeanStages,
+        pack: bool,
     ) -> Option<HostPipeline> {
         let _zone = larp_tracy::zone!("host pipeline", "{shaders:?}");
         // For the report when the host device is removed: what this thread
@@ -1805,6 +1811,7 @@ impl HostPipeline {
             tracing::warn!(?shaders, "host pipeline: shader DXIL unavailable");
             return None;
         }
+        let mut signature_linked = false;
         if let Some(ms) = mesh.filter(|_| dxils.len() == 2) {
             let original = translation(ms, false, fallback, lean.of(0))?;
             if !original.replaced && !ms.container.is_empty() {
@@ -1814,6 +1821,7 @@ impl HostPipeline {
                 match linked {
                     Ok(None) => {}
                     Ok(Some(mut linked)) => {
+                        signature_linked = true;
                         let bytes = std::mem::take(&mut linked.dxil);
                         if linked != original.host {
                             return refuse("linked mesh binding ABI changed", shaders);
@@ -1842,6 +1850,30 @@ impl HostPipeline {
             return refuse("graphics state not kept (plain description)", shaders);
         }
         let host = host()?;
+        // The stages' 16-bit pairs packed where both take them so: other code, the same bindings.
+        let mut packed = false;
+        if pack
+            && !fallback
+            && lean == LeanStages::None
+            && !signature_linked
+            && let (&[(first, _, _), (ps, _, masked)], Some(g)) = (&stages[..], g)
+            && pairs::fits(&pairs::Shape {
+                mesh: mesh.is_some(),
+                triangles: matches!(g.topology.0, QUADS) || g.topology == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
+                solid: g.rasterizer.FillMode == D3D12_FILL_MODE_SOLID,
+                samples: g.samples.Count,
+                barycentrics: host.barycentrics() && !larp_shader::emit::host_no_barycentrics(),
+            })
+            && let Some([first, pixel]) = pairs::code(
+                (first, translation(first, false, false, false)?),
+                (ps, translation(ps, masked, false, false)?),
+                dxils[1].as_ref()?,
+                masked,
+            )
+        {
+            dxils = vec![Some(first), Some(pixel)];
+            packed = true;
+        }
         let any_stage_stores = stages
             .iter()
             .enumerate()
@@ -2298,10 +2330,10 @@ impl HostPipeline {
                     SAID.call_once(|| {
                         tracing::warn!(?shaders, root_dwords, ?next, "host root signature: retrying over-budget layout");
                     });
-                    return Self::build(shaders, g, quad, fallback, next);
+                    return Self::build(shaders, g, quad, fallback, next, false);
                 }
                 if pair && can_fallback {
-                    return Self::build(shaders, g, quad, true, LeanStages::None);
+                    return Self::build(shaders, g, quad, true, LeanStages::None, false);
                 }
             }
             return refuse("root signature still exceeds 64 DWORDs", shaders);
@@ -2314,7 +2346,7 @@ impl HostPipeline {
                     ?shaders,
                     "host root signature: refused with a shader replacement, retrying with the translation"
                 );
-                return Self::build(shaders, g, quad, true, LeanStages::None);
+                return Self::build(shaders, g, quad, true, LeanStages::None, false);
             }
             Err(e) if retry_lean(can_reduce, &e) => {
                 tracing::warn!(
@@ -2325,7 +2357,7 @@ impl HostPipeline {
                     samplers = samplers.len(),
                     "host root signature: retrying invalid layout without promotions"
                 );
-                return Self::build(shaders, g, quad, fallback, LeanStages::All);
+                return Self::build(shaders, g, quad, fallback, LeanStages::All, false);
             }
             Err(e) => {
                 tracing::warn!(
@@ -2347,12 +2379,15 @@ impl HostPipeline {
                 return None;
             }
             host.log_messages();
-            if can_fallback {
+            if packed {
+                tracing::warn!(%error, ?shaders, kind, "host pipeline: refused with packed pairs, made again without them");
+                Self::build(shaders, g, quad, fallback, lean, false)
+            } else if can_fallback {
                 tracing::warn!(%error, ?shaders, kind, "host pipeline: retrying without shader replacements");
-                Self::build(shaders, g, quad, true, LeanStages::None)
+                Self::build(shaders, g, quad, true, LeanStages::None, false)
             } else if retry_lean(can_reduce, &error) {
                 tracing::warn!(%error, ?shaders, kind, root_dwords, quad, "host pipeline: retrying without promotions");
-                Self::build(shaders, g, quad, fallback, LeanStages::All)
+                Self::build(shaders, g, quad, fallback, LeanStages::All, false)
             } else {
                 // Name what the card lacks where it is known (Fireball 0.9.0).
                 let needs = if kind == "graphics"
@@ -2440,6 +2475,7 @@ impl HostPipeline {
                 quad_stage: false,
                 card_name: std::sync::OnceLock::new(),
                 group_base,
+                material_masks: shaders.iter().any(|s| s.hash == "f0c91b4d2578f5bf"),
                 records: None,
             });
         }
@@ -2484,7 +2520,10 @@ impl HostPipeline {
                 Ok(pso) => pso,
                 Err(e) => return rejected("mesh", e),
             };
-            tracing::trace!(?shaders, "host mesh pipeline: made");
+            tracing::trace!(?shaders, packed, "host mesh pipeline: made");
+            if packed {
+                pairs::made();
+            }
             crate::host::name(&pso, || format!("{shaders:?}"));
             let pso_unk = pso.cast::<windows::core::IUnknown>().ok();
             let root_unk = root.cast::<windows::core::IUnknown>().ok();
@@ -2508,6 +2547,7 @@ impl HostPipeline {
                 quad_stage: quad_stage.is_some(),
                 card_name: std::sync::OnceLock::new(),
                 group_base: None,
+                material_masks: false,
                 records: None,
             });
         }
@@ -2642,7 +2682,10 @@ impl HostPipeline {
             Ok(pso) => pso,
             Err(e) => return rejected("graphics", e),
         };
-        tracing::trace!(?shaders, "host pipeline: made");
+        tracing::trace!(?shaders, packed, "host pipeline: made");
+        if packed {
+            pairs::made();
+        }
         crate::host::name(&pso, || format!("{shaders:?}"));
         tracing::trace!(
             ?shaders,
@@ -2682,6 +2725,7 @@ impl HostPipeline {
             quad_stage: quad_stage.is_some(),
             card_name: std::sync::OnceLock::new(),
             group_base: None,
+            material_masks: false,
             records: None,
             state: {
                 let (d, r, b) = (&g.depth, &g.rasterizer, &g.blend.RenderTarget[0]);
@@ -3152,7 +3196,7 @@ pub(super) mod tests {
             cull: false,
             container: Vec::new(),
             lighting: Default::default(),
-            builder_spilled: OnceLock::new(),
+            builder_spilled: OnceLock::new(), named: OnceLock::new(),
             compile_started: Default::default(),
             translated: OnceLock::new(),
             unreplaced: OnceLock::new(),

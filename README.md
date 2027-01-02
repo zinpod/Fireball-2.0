@@ -16,6 +16,8 @@ It's free. If it works for you, give us a star at the top of the page so more pe
 
 It isn't really an emulator. The console has the same kind of processor as your PC, so the game's code runs as it is. Fireball stands in for the console's system software and translates the graphics to DirectX 12.
 
+2.0 is our biggest update yet. Cars reflect the street around them on cards without ray tracing, reflections are less grainy, people show up with their clothes on, and dozens of crashes in the game itself are caught. Nearly every change has its own switch under **Settings → New in 2.0**.
+
 You can upscale with DLSS, FSR or XeSS, play on an ultrawide or HDR screen, use a controller or your own key bindings, and load mods. If an update runs worse for you, the launcher can put an older version back without touching your saves.
 
 It's still an early build, so expect some jank. Read [what's broken right now](#known-problems) before you turn on frame generation.
@@ -87,7 +89,7 @@ Use the Series S profile on all of these.
 | --- | --- |
 | RTX, 8 to 12 GB | DLSS Balanced or Quality, Reflex on. Medium textures if you have 8 GB |
 | Radeon, 8 GB | FSR Balanced, low ray tracing, medium textures, low or medium Mirror quality |
-| GTX 16 series | FSR Performance, low textures, Low-end mode on Auto |
+| GTX 16 series | The **Low-end** preset on Home, Low-end mode on Auto |
 
 Leave frame generation off at first. If the game already runs at 40 fps or more, try 2×. Anything higher adds more input delay and more trails behind moving things. On a GTX 16 card, use FSR 2× if you try it at all.
 

@@ -74,6 +74,22 @@ On the command line, `FIREBALL_MODS_DIR` adds a search folder and `FIREBALL_NO_M
 
 Most settings are in the launcher under **Settings** and in the game under **F10**. The game reads the launcher's changes at its next start. F10 changes most things right away and says when one needs a restart.
 
+### New in 2.0
+
+**Settings → New in 2.0** lists what 2.0 changed in the picture, the characters and the stability, with a switch for each. Changes your card doesn't use are greyed out. If something looks wrong, switch that one change off and restart the game. Turning **Smoother skin**, **Fewer stray specks** or **Packed geometry data** on or off translates shaders again at the next start.
+
+Three are off by default because nobody has measured what they cost yet:
+
+- **Far street lamps** light the road much farther ahead at night.
+- **Far sun shadows** reach about four times as far. Low-end mode only.
+- **Packed geometry data** makes objects take less room on the card while they are drawn. RTX cards only. Switch it off if anything flickers or crashes.
+
+The variables behind these switches are in the [list below](#diagnosing-long-frames).
+
+### Low-end preset
+
+On cards in Low-end mode, and on any card with less than about 7.5 GB of video memory, **Home** offers a **Low-end** preset: Series S, Performance upscaling, textures one level down, 70% draw distance, half the crowds and traffic, blur off, local shadows on Low and one high-detail vehicle at a time. Nothing changes until you pick it.
+
 ### Upscaling
 
 `upscaler_mode` takes `native` (DLAA with DLSS), `ultra quality`, `quality`, `balanced`, `performance` or `ultra performance`. With DLSS, FSR or XeSS, Auto picks Quality on Series S and Performance on Series X.
@@ -294,6 +310,25 @@ Optional environment variables for troubleshooting are listed below. Restart the
 | `FIREBALL_VEH_FREELIST_GUARD=0`, `FIREBALL_VIEW_FINISH_GUARD=0`, `FIREBALL_NODE_LOCK_PAIR=0` | Each turns off one of the guards against the game freezing for good. |
 | `FIREBALL_HAIR_TILE_SHADOWS=0` | Leave hair without sun shadows when ray-traced local shadows are at Low, as the game does. |
 | `FIREBALL_SL_REFLEX_SLEEP=always` | RTX cards with DLSS: let NVIDIA's driver decide when each frame begins, as in 0.9.9. By default Fireball does that itself while Reflex is on, V-Sync is off and frame generation is off or is the card's own DLSS 2x. |
+| `FIREBALL_NO_RAYS=0` | Low-end mode: let the game do its ray tracing work again, as in 0.9.10. `FIREBALL_NO_RAYS_KEEP=world,picture,lamps,sun,reflections` keeps only the parts you name. |
+| `FIREBALL_AMBIENT_SURROUND=0` | Low-end mode: leave out the light remembered around the camera. Cars and shiny things get one light without a direction, as in 0.9.10. |
+| `FIREBALL_AMBIENT_SURROUND_SHINE=0`, `FIREBALL_AMBIENT_SURROUND_LIGHT=0.6`, `FIREBALL_AMBIENT_SURROUND_SHARP=0` | Low-end mode: no directed reflections, how much off-screen light counts (0 to 1), and 32 instead of 128 directions a side. |
+| `FIREBALL_AMBIENT_SURROUND_WALLS=0` | Low-end mode: reflections may show light from behind walls. Saves some work on the card. |
+| `FIREBALL_AMBIENT_NIGHT_CARS=1` | Low-end mode: how much of the light around cars keep at night, from 0 to 2. |
+| `FIREBALL_AMBIENT_MEASURED=0` | Low-end mode: leave the light the game measures for a phone's screen as it is. |
+| `FIREBALL_REFLECTION_NOISE=0`, `FIREBALL_JITTER_STEPS=0`, `FIREBALL_UNTRACED_RAYS=0` | Each brings back one of the game's own ways of handling reflections: the noise that fades them, the steps the view moves by, and the colours of rays that were not traced. |
+| `FIREBALL_SHORTER_SHADERS=0` | Run the game's own lamp, sun shadow and light probe programs in place of the seven shorter ones added in 2.0. Five of them are for NVIDIA cards only. `FIREBALL_NEW_SHADERS=0` leaves them out too. |
+| `FIREBALL_SKIN_TILES=0` | Spread light under skin as 0.9.10 did. |
+| `FIREBALL_PEOPLE_FIRST=0`, `FIREBALL_DECORATIONS_BY_NAME=0` | Don't make the programs for people first, or wait longer only for four of the clothing and tattoo programs. |
+| `FIREBALL_HAIR_WIDTHS_NOW=0` | Read the thickness of hair strands later, as in 0.9.10. |
+| `FIREBALL_RR_FINISH_GUIDE=0` | Don't tell Ray Reconstruction about wet surfaces and clear coats. |
+| `FIREBALL_FG_LATE_RELEASE=0` | Free the memory of DLSS frame generation at the moment it is turned off. |
+| `FIREBALL_DRAWN_BESIDE=0` | Let items on shop shelves count as moving, which restarts the light around them. |
+| `FIREBALL_FAULT_GUARD=0`, `FIREBALL_WORLD_CLEAR=0`, `FIREBALL_BROKEN_HALVES=0`, `FIREBALL_WHEEL_CONTACTS=0`, `FIREBALL_MISSING_PART=0` | Each turns off one guard against known crashes in the game itself. `FIREBALL_FAULT_GUARD_SKIP=name,name` leaves single places alone. |
+| `FIREBALL_TEXTURE_ROOM=0` | Keep the game's own room for textures, which it stops at when full. |
+| `FIREBALL_STEADY_NEAR_DETAIL=0`, `FIREBALL_FIRST_MOVE=0`, `FIREBALL_LIGHT_CACHE_CLEAR=0` | Each turns off one fix: small things near you vanishing, new objects counted as moving, old light kept after a settings change. |
+| `FIREBALL_STREET_LAMPS=1`, `FIREBALL_SUN_SHADOW_FAR=1`, `FIREBALL_HALF_PAIRS=1` | The three experimental switches of **New in 2.0**. Off by default. |
+| `FIREBALL_PASS_TIMES=0` | Don't time a few frames a minute for the log. The line starts with `the card's time by pass`. |
 | `FIREBALL_HITCH_MS=100` | Log frames of 100 ms or longer. Set to `0` to disable these reports. |
 | `FIREBALL_HOST_RAM_FLOOR_MB=768` | Skip new optional GPU copies when free system memory drops below 768 MiB. Off by default. Host copies may take more memory and run slower. |
 | `FIREBALL_THIN_PRIORITY=normal` | Restore the previous translator thread priority and Windows power policy. |

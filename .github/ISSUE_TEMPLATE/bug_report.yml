@@ -14,7 +14,7 @@ body:
     attributes:
       label: Fireball version
       description: It's at the bottom of the launcher's sidebar.
-      placeholder: v0.9.6
+      placeholder: v2.0.0
     validations:
       required: true
 

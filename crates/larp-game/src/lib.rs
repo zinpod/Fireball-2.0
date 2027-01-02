@@ -4,6 +4,7 @@
 
 pub mod hooks;
 pub mod mips;
+pub mod places;
 pub mod prompts;
 pub mod settings;
 pub mod sgd5;

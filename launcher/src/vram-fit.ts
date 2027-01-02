@@ -1,6 +1,6 @@
 import { evaluateConfigFit, fitSignature, minimumVramAdvice, trimEdits, type ConfigFit } from './budget'
 import { icons } from './controls'
-import { applyPreset } from './graphics-presets'
+import { applyPreset, graphicsPresets, lowEndFits, matchesPreset } from './graphics-presets'
 import { getLanguage } from './i18n'
 import { tx } from './render'
 import { state } from './state'
@@ -73,9 +73,23 @@ export function renderFitBar(fit: ConfigFit): string {
   </div>`
 }
 
+/** The estimate leaves out texture quality, so on a small card it cannot tell the Low-end preset fits. */
+function lowEndHint(fit: ConfigFit): string | undefined {
+  if (!fit.budget_gb || dismissed || lastTrim || fit.verdict !== 'over' || fit.trim_actions.length || !lowEndFits()) return
+  const preset = graphicsPresets().find(item => item.id === 'low-end')
+  if (!preset || matchesPreset(preset)) return ''
+  return `<div class="fit-hint over">
+    <span>${tx('The Low-end preset suits your card best. It uses less video memory.')}</span>
+    <button type="button" class="link-btn" data-action="graphics-preset" data-profile="low-end">${tx('Use Low-end')}</button>
+    <button type="button" class="btn sm ghost icon-only" data-action="dismiss-fit" aria-label="${tx('Dismiss')}">${icons.close}</button>
+  </div>`
+}
+
 export function renderFitHint(): string {
   const fit = currentFit()
   if (!fit.budget_gb || dismissed || (!lastTrim && fit.verdict !== 'over')) return ''
+  const lowEnd = lowEndHint(fit)
+  if (lowEnd !== undefined) return lowEnd
   const over = fit.verdict === 'over'
   return `<div class="fit-hint${over ? ' over' : ''}">
     <span>${over ? (fit.reasons[0].key === minimumVramAdvice ? reasonText(fit.reasons[0])

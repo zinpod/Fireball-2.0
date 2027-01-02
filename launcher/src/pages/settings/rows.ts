@@ -14,6 +14,7 @@ import { state } from '../../state'
 import { esc } from '../../ui'
 import { renderKeybindsTab } from '../keybinds'
 import { renderLauncherRows } from '../settings-launcher-rows'
+import { renderNewSection } from './new'
 import { renderDlssRuntimeCallouts, renderUpscalingPreset } from './presets'
 import type { Section } from './sections'
 
@@ -166,6 +167,8 @@ function group(label: string, contents: string): string {
 
 export function renderSection(section: Section, filtering: boolean): string {
   switch (section.id) {
+    case 'new':
+      return renderNewSection(filtering)
     case 'upscaling':
       return (filtering ? '' : renderFrameGenNote() + renderUpscalingPreset() + renderDlssRuntimeCallouts()) + fields(section.keys)
     case 'keybinds':

@@ -2,6 +2,7 @@ import { pinKeys } from '../runner-settings'
 import { presetAdvice } from '../budget'
 import { fitBadges, icons, launchFields, settingsTabs } from '../controls'
 import { currentFit, renderFitBar } from '../vram-fit'
+import { features, setFeature } from '../features'
 import { setNotice, updateSyncPill } from '../feedback'
 import { t } from '../i18n'
 import { flushSettingWrites, saveConfig } from '../persistence'
@@ -98,6 +99,14 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
     return
   }
   setLaunchOptionValue(key, value)
+}
+
+function toggleFeature(id: string, on: boolean): void {
+  const feature = features.find(item => item.id === id)
+  if (!feature) return
+  setFeature(id, on)
+  void saveConfig(`${t(feature.label)}: ${on ? t('On') : t('Off')}`).catch(() => undefined)
+  refreshSettingsViewPreservingFocus()
 }
 
 function renderSettings(): string {
@@ -296,4 +305,5 @@ export {
   setLaunchOptionValue,
   settingsPage,
   syncSliderInPlace,
+  toggleFeature,
 }

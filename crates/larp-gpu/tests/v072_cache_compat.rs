@@ -97,11 +97,11 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 fn translation_inputs() {
     // build() hashes both the translator and shader_cache.rs itself. 0.9.10 moved
     // this one on purpose (raw reflections, light probes, cables): every shader is
-    // translated again once.
+    // translated again once. So did 2.0.0 (skin tiles, untraced rays, packed pairs).
     pin(
         "translator",
         larp_shader::sources().iter().copied().chain([SHADER]),
-        "f49d10c045f66c0383ce90cf4f5f7cff395a4b7f8770af3edaaf3d30052acc40",
+        "d751de59ebedf6d68a8a9de9add71f00c7377bf227346a6465448b3cb0eb1232",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/larp-shader/src/emit");
@@ -117,7 +117,7 @@ fn translation_inputs() {
     pin(
         "per-program rules",
         rules,
-        "d01b17fad6607478a3f92dd54fc115848811bd64084673f51a5e8c370180bb5d",
+        "d0cb8d13b840650c3e7470da1932b4a7b2ed71ef23d1b7db73372c788c819c19",
     );
 }
 
@@ -142,7 +142,7 @@ fn pipeline_keys() {
     // names of the pipelines without one stay (`places_lookup_encodes_title_and_unlisted_with_generation`),
     // and so do all of them with the option off. 0.9.10 moved the first again:
     // `apply` stands in the same section and got the checks for the added shaders.
-    // `identity` itself is as it was.
+    // `identity` itself is as it was. So did 2.0.0, for the shorter shaders' switch.
     pin(
         "warm identity",
         [
@@ -153,7 +153,7 @@ fn pipeline_keys() {
                 "fn folder()",
             ),
         ],
-        "4dee13688e9d6be9f37b0510ff2c4d7b68e5f0cc910f2994faabfe4b23a3718e",
+        "f1cb6fa2a7b9da64190382fc1d7bdf010f2e6ee6da5eb448d56657a333c89c7d",
     );
     // Only the constant for `stalled-pipelines.txt`, a new file beside the ones
     // in this section, moved this one: 4000 pipelines get the same keys and blob
@@ -174,7 +174,8 @@ fn pipeline_keys() {
     // root even before the first root parameter is pushed. Start at fn build(
     // because HostPipeline::new intentionally routes only the two NVIDIA
     // sun-tile compute shaders to lean=true without altering fn build or any
-    // other pipeline's root signature or blob key.
+    // other pipeline's root signature or blob key. 2.0.0 moved this one for the packed
+    // pairs, which swap the code of two stages and leave the bindings; they are off.
     pin(
         "root signature and blob inputs",
         [
@@ -183,7 +184,7 @@ fn pipeline_keys() {
             section(HOST, "fn build(", "let make = |desc:"),
             section(HOST, "fn code_bytes", "\n#[cfg(test)]"),
         ],
-        "61052757e23da2363822cee1fb904ee20b21c7a1314d8c443d9c8a5570832e6d",
+        "e5347476e0d7a3fdc45aa98cf924311b652a9a7f3e1eacd2a4f15b70b2a68d1c",
     );
     // Include the conversion both to and from sampler words, as well as
     // the ordered table and the places appended to the serialized root.
@@ -232,7 +233,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "50d2404033030273b4e728a22153f16c29a1655785ee865e3bccf59345b0d4c1",
+        "4d07d7efa568a9090978f394fe13a4996db2972baaa94e9aae6873529f65b69c",
     );
 }
 
@@ -294,7 +295,7 @@ fn shipped_replacements() {
             (name, digest)
         })
         .collect();
-    assert_eq!(expected.len(), 437);
+    assert_eq!(expected.len(), 466);
     let mut names = Vec::new();
     for path in files(&dir) {
         let name = path
@@ -342,7 +343,9 @@ fn shipped_replacements() {
 // 3ec24ca5f8824e6763a60c37feed94fe34be5ff3247b14a75859376bae2a2948), so an update
 // keeps players' prepared shaders. Two are newer, changed in 0.9.5 on purpose:
 // 07c93bfb77fecebb.compute.dxil and 4e816e1ef600ddcf.compute.dxil. 0.9.10 added
-// 55 shaders and their declarations; the rest are as they were. Built with
+// 55 shaders and their declarations. 2.0.0 added six with theirs and changed five:
+// 1cd9bc634417a981, 48e74d16cbfa45e3, a9a0b814cd938ec0 (pixel), 34992f2b65a789a5 and
+// f0c91b4d2578f5bf (compute); the rest are as they were. Built with
 // Windows SDK 10.0.26100.0 DXC from a checkout with CRLF line endings: the text
 // files' hashes follow those too.
 const SHA256SUMS: &str = "\
@@ -394,6 +397,10 @@ d45189009df6fd8408d51daf5e9776d93ef3e44a478d519397ee0b05a83a3ffd  11bbed94ee7a32
 c8b62a1eb34995a03d110cd3c3a23d278e9ae392687ca9e7e2ed36047b071525  1250dc0656b3c091.compute.dxil
 2f3cfc3457fca89e447a4d5699b0f5c7e7948cc7f3088dea93697047c05056fd  1250dc0656b3c091.compute.views
 a18afaaec5b07e741e5f7ff2a1e2c689f2a79f6e52138afaf46c9113b0d82a83  136986812880cead.compute.dxil
+bb956a87eab22dc5f24a77105b5e906f4b8e10d23b8b1f39c9981f95424f8d64  1702071f810bed34.pixel.cbvs
+a667fc270e11fe196d7365b07b5067a051142a2bbdf4001efc279fb5e28ddcf1  1702071f810bed34.pixel.dxil
+e87485f821060fe319d630f116f774d667c810a2f832ad65a82a8a637cc4e089  1702071f810bed34.pixel.srvs
+32cf083f40cdc1f74387d010b00b4fe64f9b0a9982fd577c969396ac12dd8a65  1702071f810bed34.pixel.tsrvs
 0e64167f4421b4d21ebae25806494f873bf8be56dd164df7ee9ca9d982cf5626  17829ac71aab4e8d.compute.dxil
 7bb487730bb950575d38746ffb8f4e572831a30d0ed40f514c53f6cac51c47b3  17829ac71aab4e8d.compute.views
 4fda3d7a6f808d71c5fba0b600c0008e4ef76138248e7918ecd1ea34c8fb9d1a  191ecaed66eea3b1.compute.dxil
@@ -402,7 +409,7 @@ a18afaaec5b07e741e5f7ff2a1e2c689f2a79f6e52138afaf46c9113b0d82a83  136986812880ce
 f9f5798b43a71bf4e27bf22f59efffcc2b52705c05885ce00c87dc31bcc12692  19acd330dacc8f32.pixel.tsrvs
 b168302fea8bf1c70e9805c1863323992486e8356960153581df225090286c80  1aa247ed3653b616.compute.dxil
 c489910351d5d2fc0f47b1d2ee061e40613d720357a2a7ec774f0b14fc262bfa  1cd9bc634417a981.pixel.cbvs
-30f596dca838359b14aeaeaaceb9bf2918e0461cb459dbec466247231f4dd259  1cd9bc634417a981.pixel.dxil
+6d5418062f5931e46f271bcc6ad77aa97e80a7c0135e707c928ac3883c62ae2a  1cd9bc634417a981.pixel.dxil
 ebdfb463baa51fea7818a5f7f6fef12a06441f43bee72191cc955bda80bb1799  1cd9bc634417a981.pixel.srvs
 7e291d1986c1976fe24600015cb465df21dbe871b2abcbe02e5e2757c6f9edd5  1cd9bc634417a981.pixel.tsrvs
 77d4d84216f4e3df078fcd687e597dcff446351456d765f1f5b5e4679ea346c1  1f1fbd86759b3da2.compute.dxil
@@ -441,7 +448,7 @@ f3ad218639a6aad1a8110a4f27006ce13f083bad981818e0b0377a8d49ab2b23  306e8053bb5c7b
 9a134469c1f4a7fb99836716156a1e447a0d028570c46be6d90446c638a9112e  32ed072b9f845048.compute.dxil
 d913c2d182243a86697638bccffd4e40758be4360444768a9152bdd06361fd06  32ed072b9f845048.compute.views
 9af531f6273c89c7192e35a01dc0095fba7e340291af5a53f7332f57b3f72b33  34992f2b65a789a5.compute.cbvs
-be9181b25157bbb2b469fbd242de1697e1e5da86ff59059533c0d73bc77372fe  34992f2b65a789a5.compute.dxil
+6f85e97429b9edb131d06a7223f828d68675a0eb23f9e784690d1c102d20e919  34992f2b65a789a5.compute.dxil
 fd61d24da0a98a35b3741fee7aa5b7a4669e99e46147444f37eeca15ad60755c  34992f2b65a789a5.compute.srvs
 7287cb66f5fb25f0b2b2fa9c271f30874868d2f48eaa7e977ce5cbf61bbd3237  34992f2b65a789a5.compute.tsrvs
 e6c00f07ce946aaa1475d63fd29c0f2f984768deeca52a55bcc8c260f5243d8b  34992f2b65a789a5.compute.tuavs
@@ -477,7 +484,7 @@ c3ea9cc1dadd1c7f59e5a63a785d63ccb7222cd3e9ee01b805aee48f90a425f4  488b12f581b37b
 90b813195f8ea6f5b14237b1c835482b817415ba9669d4ec3261969b37e7de37  488b12f581b37bfc.compute.tsrvs
 4a0e8f093f08a03ed2757ee12de8dae193f54f6202b987c0e17bab1fe7d52e8c  488b12f581b37bfc.compute.tuavs
 fb91406f8d48451d03ca2301d6febdef2e8f797c4077d9d3398e5ccff7edabc3  48e74d16cbfa45e3.pixel.cbvs
-125121c87d5ae1a187755f09f94099da43c7867f51d2d433dfa7b093ee1e021b  48e74d16cbfa45e3.pixel.dxil
+662e2e18a9d3350378af4ba2a7bded9be45c08e4b020e738e695622834635856  48e74d16cbfa45e3.pixel.dxil
 960415a673b04a7f7cbf3f794da71a99431c217bbb81b252e028666b2cbf47e7  48e74d16cbfa45e3.pixel.srvs
 600fdfbf816034d56f36a4f5fdb05fbdc466c92560dd2778dfdd811326cca54e  48e74d16cbfa45e3.pixel.tsrvs
 6ffb1072ef76f8a82ce0acbaad876281abd320f044739ba12de4473a7f0f6825  4e816e1ef600ddcf.compute.dxil
@@ -514,6 +521,11 @@ f1903fdc38e9a6facfbe02204bc8f6924651508acbf4b20beeb786a6a24b726e  5f13c9550dc4ab
 f472dc8898949a3481d4d40b7fc1abd742858fafbf08b93e42f355cce8c25523  6318f669e4f17d65.pixel.tsrvs
 a138cc76dc1d4d4c33a14a3fda1dc5141a307986312650444141689cf2e52635  645f920002a6a43f.compute.dxil
 1f85d50d059838331326db437973151d08f2c38c06f85f00938ef58c51c0970d  645f920002a6a43f.compute.views
+1b43ffc5cb3cf7e757d02883debbf3bb9eab18879b358f983151dc32d0254c25  65de113e23fa4fdd.compute.cbvs
+d521a6bb96ea9cdf33f41880e616951ea4b71ba0fe010e6829f9988396675de5  65de113e23fa4fdd.compute.dxil
+afcf6a917ccbadcd26c812529998953f6eea2772ed81b03432b565b99cabe01e  65de113e23fa4fdd.compute.srvs
+0d2ddba38c40f2fbb5f7c59fd1a32a97fa1ac15f14ecfa611de2798eaefde27f  65de113e23fa4fdd.compute.tsrvs
+9d80cb1a5f95dc8822f9f44ea95b9ef905e71e4c6d8e40b809e482b8eeb2978e  65de113e23fa4fdd.compute.tuavs
 4ea09ac3276ed428362a11e0b8a123d71b35fe67c1252d5663dd35e00d00cb0a  6871d6e4b3ac9a10.compute.dxil
 14f776ab49318aed18cd36f4d4c8ab767907c90a9afa06569c1baa8b07b3182c  693d1d787d4a22eb.compute.dxil
 682e4e34d150c0028d266860a2f601e2c487b8598e93676371ccc8ec6546fd96  693d1d787d4a22eb.compute.views
@@ -543,6 +555,11 @@ e6c0d426e3de539a423d71b26f4214dded58c7a2473dc3ea453c6bad017c01dd  7c1419b5888b6d
 0fd58f67e92e898d55ed3aa62da2af300bebbcd4620da8e8a69ab9973db16852  7e39ed4b99383eeb.pixel.tsrvs
 d6871bca3c9ad4e1cb0b14dcfd511f26d135b71532ab6f8bcb0e0ce587528455  7ec122fc9eedf367.compute.dxil
 57617723f910e011eba98652829bc17e23253fce4e69a800bcd22895841fc27b  7ec122fc9eedf367.compute.views
+2208170669b3237e10af323fba6576cc3df0baf10a9e4e70c43233c317f2c5d1  804b342cb4b9d1e9.compute.cbvs
+b5cf67db705772a81d91882f85443fb35183ab5691b76b4336ac8bd22606093f  804b342cb4b9d1e9.compute.dxil
+80cc437a6faf671dfcfb167a7d6b8f5ee800dc4637620de81eaea5fbc84a54ec  804b342cb4b9d1e9.compute.srvs
+5e5f082b421a73fff961c1de43a95b070034d6dd434ecf8a21d74b7c2c611cbb  804b342cb4b9d1e9.compute.tsrvs
+c2f404c52c26f3e6c73fb31d907bf6f3becf3bcae6b356cbd18b71f30b631c64  804b342cb4b9d1e9.compute.tuavs
 ca13b230d9c1cbb77cb2b1e48fcccb53a7cc0339acd7968c6094f67bdbdde70c  813783478ebb80e6.compute.dxil
 d81c1849900a9777cb9f8caebf042117d74818e1e19153d63e834d98acc1ca68  813783478ebb80e6.compute.views
 7a8e70a38a53f02530e69ccf6740e7aa34bc81e45ce073cde18b4bbbfd665835  84eafa50504bc9ef.compute.cbvs
@@ -572,6 +589,11 @@ cbb62e76e10a6db46d7a9f75f09acbf30289401c13bd45acae44dc611b37aee3  8bbcbda6008eaa
 9e805280c9097a79d081e9218df56ac9660f6cf148090a28d4e9f9f766856360  8bbcbda6008eaa37.compute.srvs
 10f14b3dcd6e2bd6032e592c4c8b6acc95a8ef26a3a82df8b2c5332021ee8d92  8bbcbda6008eaa37.compute.tsrvs
 25ab63fb4a6e27a2336cdcf20c71c1b61a40fe34b6d5e8eb08112f15aafb295e  8bbcbda6008eaa37.compute.tuavs
+6d555942580830294724c5e52a726c1398b801bef1c765305379e76c912960d9  8cb27ccf2d50c606.compute.cbvs
+b6d3fc078344289e8d6e15e5b2f2fbb07ce8c075b0e8a387542cdd12a266d1cc  8cb27ccf2d50c606.compute.dxil
+36d1efaa84b8e2ef46a8ca1c8437ddb6e8711148168fefc756c44af293c59a0f  8cb27ccf2d50c606.compute.srvs
+0d564b2ea6e433fe9af70367ed30f90c713838604ec9300f7ed45b6803117217  8cb27ccf2d50c606.compute.tsrvs
+b8ab0ff4fa63e2650b2b13a967cbf53ed2cf2cb13af8bd2f34f6d94c610c4741  8cb27ccf2d50c606.compute.tuavs
 5d373670e922246c49b846d7aceb607b84d1523874e9d18490f5b2512967c0fe  8e5d070d8d4793ea.compute.dxil
 e015b0b586be0d04af7dc5b7ca47a604dda085d17eebb0e0d463b54efbbc4a77  8e5d070d8d4793ea.compute.views
 345fa5dd04851836064f9208708972c353bb03f09e9caa261c5c6cca685535c5  90f66a7ce8cd6085.compute.cbvs
@@ -589,6 +611,11 @@ e55b98701aaf3fe8bb7a6899af7dd259c6a339a86ce35e11db134f703a9bbb72  915ed81ea580a2
 73ddaf419d8614efc7b8b7690da6a3e6784afd04366b391c9ee6d6f1e85489af  919bafe017d59512.compute.srvs
 ad0b591fa1eb8b0f75a72dff02d06ee794035672ff8a90c5fa69dd0bca48e345  919bafe017d59512.compute.tsrvs
 e55b98701aaf3fe8bb7a6899af7dd259c6a339a86ce35e11db134f703a9bbb72  919bafe017d59512.compute.tuavs
+6168e3b31dc338c4987d4f8dee50f03a7c205414853d20e56533701a7ee62da1  922e1d0ee1e19a85.compute.cbvs
+49c71d29c42decf98836b1eb0edd126fc473b357e1fde19868166a9bb55de594  922e1d0ee1e19a85.compute.dxil
+38133f3d8f492499594209d9342c850e91ad10ddc40db9e98cc5cc2841c98869  922e1d0ee1e19a85.compute.srvs
+527108cf2d0e2b5cd7c47fed46e4c1c70487da3bc748412c3b1b7f58b06399cb  922e1d0ee1e19a85.compute.tsrvs
+7b83b680b2623ae6ce9430bd1c67eed21dd3e2ec5969896cd58662f4d4821a4e  922e1d0ee1e19a85.compute.tuavs
 3c430989aace01a84b125431d5681badf04a48e0f3bc2b7334064eb8cfb37b72  926c46bab3b86bd6.compute.dxil
 f6a18ec0bbb2953207457cc2e9c29839d015702d8ac50a50d4323b4e7b90d7a5  940c2635dc1312f4.compute.cbvs
 a51006becc1e6ade02297fd20beb8a7ce7adaf023b61b0d8f695f03919122e55  940c2635dc1312f4.compute.dxil
@@ -632,7 +659,7 @@ e55b98701aaf3fe8bb7a6899af7dd259c6a339a86ce35e11db134f703a9bbb72  a76402b7158613
 72ccbe68966be4de78f26cb19f94b992a4648241700f5be5eb39df271a4dc6d1  a96bb7e19625fc8d.compute.dxil
 d978574555e3679ccebc4ad9a757836aa928804ee483191085be7b8ec2065361  a96bb7e19625fc8d.compute.views
 f06f5e535d064840570c2eb52a398e454b11e793d8afc136f2861475eab1b92f  a9a0b814cd938ec0.pixel.cbvs
-5bcd570dd9f683a62d93b5dbcbe2de949659e546964c5eb90b8153bf42f1059b  a9a0b814cd938ec0.pixel.dxil
+616c0438010edade146b9e327cedf2222549575cecd5da1a50c10e1a811ff4f8  a9a0b814cd938ec0.pixel.dxil
 f32d0c9b065e24fb0035f1e40ac976b41a4aff21122a3bd2d400dec820b7482f  a9a0b814cd938ec0.pixel.srvs
 048f44e4e8b6219e514a90a90f9bd90e101eabf856fda9280d54e329732d1bbb  a9a0b814cd938ec0.pixel.tsrvs
 2b9ac74ef09d50dcdf050e4d08c54eeb1cbff66964a56e144bdb9878eb86071b  aeb93e0888250bd3.compute.dxil
@@ -678,6 +705,11 @@ e55b98701aaf3fe8bb7a6899af7dd259c6a339a86ce35e11db134f703a9bbb72  bc6ca78d5425c1
 a7ba78180833b496085a59299d7b3cc6f94ac833f6e0676cba60761ab9b0f0a4  be1e7049f0bd75d0.compute.views
 8cffc939e1c54aee8f564c9d212e88521498d306fe140717c2ba742eea685ac9  be59cd593738e557.compute.dxil
 a6f86a0caa0f06a5f343daaf510f43aaa47d851f916d8b4c769691174ccdc96a  be59cd593738e557.compute.views
+88024c2f34cd269521cd9f6b76403ea448df1c4675dadba427fa7fc65e613e58  be6ce5d849d51127.compute.cbvs
+d67527e4d64f1de016b8250624c1a900ed55f498cdbb574548cb2fa964f7435f  be6ce5d849d51127.compute.dxil
+2036e715f389fdff14af835c5d2502c28f61218f92ce29880e64fda41ed4a205  be6ce5d849d51127.compute.srvs
+42003ae517c62ff75df84d540b084114a0a7d7ce12e1932b90d00ddb55ba0701  be6ce5d849d51127.compute.tsrvs
+4f284ecef2fdaa88be9fc2cca21aa9cad99e32ac7ac708cc50420be286bddd33  be6ce5d849d51127.compute.tuavs
 1023a9c014f086d5907f42c4c0a163c898d5c19f8e970ed865c1cc837ccd16fd  c07823591d4c66c0.compute.dxil
 8789c1873ec8883a9be0c8d510f79c37eadb5e5a882ec5361b36b082511e04e6  c2d3fdeffa839418.compute.dxil
 88de9a33971c12d67111e4393dc358d1195a679b488dc97f37f0bbd1c95dbfc3  c2d3fdeffa839418.compute.views
@@ -761,7 +793,7 @@ c30c2ad58a1892e8745c9b3f8c02b47004a3c4ed7c2d766a2a948559c3a151b7  e9c39e7efe3c50
 c1e45b0133882e7805b9b6d9732da96a5f7106a64441841644b786c9187b31ae  ede59e0c382bd4d9.compute.tsrvs
 e55b98701aaf3fe8bb7a6899af7dd259c6a339a86ce35e11db134f703a9bbb72  ede59e0c382bd4d9.compute.tuavs
 213ce2daed189219d4f5a3b143db0521c515bdc5a4b93d84a8658a912d971a05  f0c91b4d2578f5bf.compute.cbvs
-534fc24301376deb35f9bec9d96442ae788cba505955022f090a1fd5678a2036  f0c91b4d2578f5bf.compute.dxil
+0392a97d2b718da2c070a0ded9e545ed278616b35313392d99f0b078f2b0a1d7  f0c91b4d2578f5bf.compute.dxil
 c8b6ec191632cfbd71d9af936c598ad188aee49defd83695e8032b18fe970e7a  f0c91b4d2578f5bf.compute.srvs
 ca9081bc46269143b3da59970dea61563e7bf9a0a59e3d0ddcb28be1d981d628  f0c91b4d2578f5bf.compute.tsrvs
 8066f333027e7747c5b810ea9d7d1fad9492fb1ead76e86a56804ad6fc4e2e15  f0c91b4d2578f5bf.compute.tuavs

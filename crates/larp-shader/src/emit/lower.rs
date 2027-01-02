@@ -1522,6 +1522,16 @@ struct Lower<'a> {
     /// Vertex and mesh outputs holding 16-bit values: row, whether two per
     /// dword, and the row packed after it.
     half_outputs: HashMap<u8, (bool, Option<u8>)>,
+    /// The parameters of 16-bit pairs that travel packed ([`super::hpairs`]), a producer's
+    /// outputs or a pixel's inputs: by first row, each one's element in the host's signature
+    /// and its dwords.
+    pairs: HashMap<u8, (usize, u8)>,
+    /// The program is translated with its pairs packed: its barycentrics are taken by kind
+    /// ([`Self::barycentric`]).
+    pairs_on: bool,
+    /// A pixel's input signature is the one its packed pairs make: its 16-bit inputs are laid
+    /// out from the console's ([`Self::layout_inputs`]).
+    inputs_paired: bool,
     /// How lane masks become data.
     mask_data: MaskData,
     /// The instruction being lowered may read lane masks as data.
@@ -3691,7 +3701,7 @@ pub(super) fn reads_mask_as_data(st: &Structured, i: &Inst) -> bool {
 /// TEXCOORD4's second dword stays zero.
 type PackedLayout = Vec<(u8, Vec<(u8, u8, u8, u8)>)>;
 
-fn packed_layout(elements: &[SigElement], packs: &[(u8, Option<u8>)]) -> PackedLayout {
+pub(super) fn packed_layout(elements: &[SigElement], packs: &[(u8, Option<u8>)]) -> PackedLayout {
     let of_row = |r: u8| {
         let mut of: Vec<&SigElement> = elements
             .iter()
@@ -3753,7 +3763,7 @@ fn packed_half(
 
 /// The pixel inputs packing two 16-bit rows per dword, as (first row,
 /// second row) ([`packed_layout`]).
-fn input_packs(io: &StageIo, inputs: &[SigElement]) -> Vec<(u8, Option<u8>)> {
+pub(super) fn input_packs(io: &StageIo, inputs: &[SigElement]) -> Vec<(u8, Option<u8>)> {
     let StageIo::Ps {
         inputs: entries, ..
     } = io
@@ -3778,7 +3788,7 @@ fn input_packs(io: &StageIo, inputs: &[SigElement]) -> Vec<(u8, Option<u8>)> {
 /// Vertex or mesh outputs of 16-bit values (see [`Lower::half_outputs`]):
 /// a packed row's partner is the next 16-bit row of the signature that no
 /// output entry names, taken in row order.
-fn half_outputs(io: &StageIo, outputs: &[SigElement]) -> HashMap<u8, (bool, Option<u8>)> {
+pub(super) fn half_outputs(io: &StageIo, outputs: &[SigElement]) -> HashMap<u8, (bool, Option<u8>)> {
     let entries = match io {
         StageIo::Vs { outputs, .. } => outputs,
         StageIo::Ms(ms) => &ms.outputs,
@@ -3881,6 +3891,21 @@ impl<'a> Lower<'a> {
         let mut s = Shader::new(x.native.stage == HwStage::Ps);
         s.inputs = x.inputs.clone();
         s.outputs = x.outputs.clone();
+        let pairs_on = super::hpairs::packing();
+        let mut pairs = HashMap::default();
+        let mut inputs_paired = false;
+        if pairs_on {
+            let side = if s.pixel { &x.inputs } else { &x.outputs };
+            if let Some((host, at)) = super::hpairs::paired(&x.native.io, side) {
+                pairs = at;
+                inputs_paired = s.pixel;
+                if s.pixel {
+                    s.inputs = host;
+                } else {
+                    s.outputs = host;
+                }
+            }
+        }
         let quad_mask = s.pixel && QUAD_MASK.get();
         s.quad_mask = quad_mask;
         if quad_mask && !s.inputs.iter().any(|e| e.kind == 3) {
@@ -4257,6 +4282,9 @@ impl<'a> Lower<'a> {
             compacts: Vec::new(),
             compact_of: HashMap::default(),
             lane_bits: HashMap::default(),
+            pairs,
+            pairs_on,
+            inputs_paired,
             phi_at: &shared.phi_at,
             readers: &shared.readers,
             mask_phis: HashMap::default(),
@@ -5701,16 +5729,44 @@ impl<'a> Lower<'a> {
             };
             return self.load_any_input(id, index + 1);
         }
-        // One element per interpolation mode (the console's own, if its
-        // signature declares one): DXIL allows two.
+        // With the 16-bit pairs on, one element per kind of interpolation (the console's own, if
+        // its signature declares one). DXIL takes two at most, one perspective and one
+        // noperspective (META.BARYCENTRICSTWOPERSPECTIVES), so a read of another mode of a kind
+        // already read takes that kind's element as it is: the same values on a target of one
+        // sample a pixel; under MSAA a centroid or sample read moves to the element's own location.
+        // (`evalCentroid` and `evalSampleIndex` on the element pass the validator, but a card was
+        // seen to read 0 through them.) In order: a read element of this mode,
+        // then of this kind; an unread one (declared by the console) of this kind, then of any; a
+        // new one. Off, as before the pairs: an element of this mode or an unread one, else a new
+        // one (a second mode of one kind takes a second element, which DXIL refuses).
         let bary = |e: &SigElement| e.kind == 28;
-        let id = match self
-            .s
-            .inputs
-            .iter()
-            .position(|e| bary(e) && (e.interp == mode || e.usage == 0))
-        {
-            Some(id) => id,
+        let found = if self.pairs_on {
+            let perspective = |m: u8| matches!(m, 2 | 3 | 6);
+            let kind = perspective(mode);
+            let inputs = &self.s.inputs;
+            let read = |e: &SigElement| bary(e) && e.usage != 0;
+            let unread = |e: &SigElement| bary(e) && e.usage == 0;
+            inputs
+                .iter()
+                .position(|e| read(e) && e.interp == mode)
+                .map(|id| (id, mode))
+                .or_else(|| {
+                    inputs
+                        .iter()
+                        .position(|e| read(e) && perspective(e.interp) == kind)
+                        .map(|id| (id, inputs[id].interp))
+                })
+                .or_else(|| inputs.iter().position(|e| unread(e) && perspective(e.interp) == kind).map(|id| (id, mode)))
+                .or_else(|| inputs.iter().position(unread).map(|id| (id, mode)))
+        } else {
+            self.s
+                .inputs
+                .iter()
+                .position(|e| bary(e) && (e.interp == mode || e.usage == 0))
+                .map(|id| (id, mode))
+        };
+        let (id, mode) = match found {
+            Some(found) => found,
             None => {
                 let index = self.s.inputs.iter().filter(|e| bary(e)).count() as u32;
                 if index >= 2 {
@@ -5730,9 +5786,14 @@ impl<'a> Lower<'a> {
                     usage: 0,
                     half: false,
                 });
-                self.s.inputs.len() - 1
+                (self.s.inputs.len() - 1, mode)
             }
         };
+        self.barycentric_of(id, mode, index)
+    }
+
+    /// Barycentric `index` (0 i, 1 j) from barycentrics element `id`, declared in DXIL mode `mode`.
+    fn barycentric_of(&mut self, id: usize, mode: u8, index: u8) -> Val {
         let e = &mut self.s.inputs[id];
         if e.col != 0 || e.cols < 3 {
             return Val::Missing("a console barycentrics element without i and j");
@@ -16215,8 +16276,31 @@ impl<'a> Lower<'a> {
             _ => return Err(inst.name()),
         };
         let r = self.raw_compare(inst, r)?;
+        let r = self.traced_compare(inst, r)?;
         self.lane_bits_for(inst, r);
         Ok(())
+    }
+
+    /// The result `r` of the compare `inst`: where `by_hash::UNTRACED_RAYS` names it,
+    /// `v_cmpx_ne_u32 -1, ray` holds for a ray traced this frame alone.
+    fn traced_compare(&mut self, inst: &Inst, r: V) -> Result<V, Why> {
+        if super::by_hash::current_lowering().untraced_ray != Some(inst.machine.offset)
+            || inst.name() != "v_cmpx_ne_u32"
+        {
+            return Ok(r);
+        }
+        let Fields::Valu(v) = &inst.fields else {
+            return Ok(r);
+        };
+        let Some(Operand::Vector { dwords: 1, .. }) = v.src.get(1) else {
+            return Ok(r);
+        };
+        let ray = self.src(inst, 1)?;
+        let (c, m) = (self.cur, &mut self.s.m);
+        let (bit, zero) = (m.i32(super::by_hash::NOT_TRACED), m.i32(0));
+        let marked = m.bin(c, Bin::And, ray, bit);
+        let traced = m.cmp(c, pred::EQ, marked, zero);
+        Ok(m.bin(c, Bin::And, r, traced))
     }
 
     fn lane(&mut self, inst: &Inst, value: Option<bool>) {
@@ -16264,6 +16348,31 @@ impl<'a> Lower<'a> {
         let Operand::Vector { reg, .. } = dst else {
             return Err("an interpolation");
         };
+        // A parameter of 16-bit pairs that travels packed ([`super::hpairs`]): one u32 component
+        // per console dword, declared constant. Read flat a whole dword at a time
+        // (`v_interp_mov_f32` P0), its bits as they are; its halves are interpolated from the
+        // three vertices' dwords below ([`Self::pair_half`]).
+        let (Interp::Interpolated { attribute, .. } | Interp::Vertex { attribute, .. } | Interp::Weighted { attribute }) = *interp;
+        let pair = self.pairs.get(&attribute.row).copied();
+        if let Some((id, dwords)) = pair {
+            match *interp {
+                Interp::Vertex { vertex: 2, .. } if !attribute.high => {
+                    let x = if attribute.channel < dwords {
+                        match self.load_any_input(id, attribute.channel) {
+                            Val::I32(x) => x,
+                            _ => return Err("an input"),
+                        }
+                    } else {
+                        self.s.m.i32(0)
+                    };
+                    // A pixel interpolates in every lane; guards only hide inactive ones.
+                    self.write(inst, Reg::V(reg), x, None);
+                    return Ok(());
+                }
+                Interp::Vertex { .. } => return Err("a vertex difference of a packed 16-bit pair"),
+                _ => {}
+            }
+        }
         // A float operand of the instruction.
         let float = |l: &mut Self, op: Option<Operand>| -> Result<V, Why> {
             let x = l.operand(inst, &op.ok_or("an interpolation operand")?)?;
@@ -16279,8 +16388,8 @@ impl<'a> Lower<'a> {
                 ..
             } => {
                 let mode = interp_mode(barycentric).ok_or("pull-model interpolation")?;
-                let eval = if self.per_vertex(attribute.row) {
-                    // The element is read per vertex elsewhere, so it is
+                let eval = if self.per_vertex(attribute.row) || pair.is_some() {
+                    // The element is read per vertex elsewhere (or travels packed), so it is
                     // constant: weigh its vertices with SV_Barycentrics.
                     let mut ij = [None; 2];
                     for (index, w) in ij.iter_mut().enumerate() {
@@ -16355,7 +16464,7 @@ impl<'a> Lower<'a> {
                 .find(|i| i.row == attribute.row && i.fp16)
                 .map(|i| {
                     let packs = if i.pack2 {
-                        input_packs(&self.x.native.io, &self.s.inputs)
+                        input_packs(&self.x.native.io, self.layout_inputs())
                     } else {
                         Vec::new()
                     };
@@ -16383,8 +16492,18 @@ impl<'a> Lower<'a> {
                 // 16-bit values: one in the low half of each dword, or two
                 // per dword (`packed_half`); the host's are 32-bit floats.
                 let half = |l: &mut Self, h: u8| -> Result<Option<V>, Why> {
+                    if let Some((id, dwords)) = pair {
+                        if h / 2 >= dwords {
+                            return Ok(None);
+                        }
+                        let x = l.pair_half(id, h / 2, h % 2 == 1, eval)?;
+                        return Ok(Some(match add {
+                            Some(a) => l.s.m.bin(l.cur, Bin::Add, a, x),
+                            None => x,
+                        }));
+                    }
                     let src = if pack2 {
-                        packed_half(&l.s.inputs, &packs, attribute.row, h)
+                        packed_half(l.layout_inputs(), &packs, attribute.row, h)
                     } else {
                         h.is_multiple_of(2).then_some((attribute.row, h / 2))
                     };
@@ -16504,6 +16623,67 @@ impl<'a> Lower<'a> {
         }
         let acc = acc.ok_or("an interpolation")?;
         Ok(self.as_int(acc))
+    }
+
+    /// The input signature a pixel's 16-bit parameters are laid out from (`input_packs`,
+    /// `packed_half`): where the pairs replaced the pixel's signature (a parameter packs, or an
+    /// unread 16-bit input is left out), the console's (the host's leaves those elements out);
+    /// otherwise (off, or on and nothing packs or is left out) the host's as lowered so far, as
+    /// before the pairs (a barycentrics element read is no longer in its row there). So where the
+    /// signature was replaced, a 16-bit value behind a console barycentrics element read first
+    /// stays behind it, and its read fails the translation.
+    fn layout_inputs(&self) -> &[SigElement] {
+        if self.inputs_paired {
+            &self.x.inputs
+        } else {
+            &self.s.inputs
+        }
+    }
+
+    /// Half `high` of dword `dword` of a parameter of 16-bit pairs that travels packed
+    /// ([`super::hpairs`]: input element `id`, declared constant) evaluated as `eval` says, as a
+    /// float: each vertex's dword, its half widened as the console widens it (`legacyF16ToF32`,
+    /// exact), weighed as [`Self::eval_channel`] weighs a constant element's vertices.
+    fn pair_half(&mut self, id: usize, dword: u8, high: bool, eval: Eval) -> Result<V, Why> {
+        let widen = |l: &mut Self, raw: V| -> V {
+            let c = l.cur;
+            let x = if high {
+                let k16 = l.s.m.i32(16);
+                l.s.m.bin(c, Bin::LShr, raw, k16)
+            } else {
+                raw
+            };
+            let f32t = l.s.t.f32;
+            l.s.op(c, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x])
+        };
+        let (p0, i, j) = match eval {
+            Eval::Weights { p0, i, j } => (p0, i, j),
+            // Flat: the provoking vertex's.
+            Eval::Mode(1) => {
+                let Val::I32(raw) = self.load_any_input(id, dword) else {
+                    return Err("an input");
+                };
+                return Ok(widen(self, raw));
+            }
+            Eval::Mode(_) => return Err("a packed 16-bit pair interpolated by the host"),
+        };
+        let vertex = |l: &mut Self, k: u8| -> V {
+            let f = l.vertex_input(id, dword, k);
+            let raw = l.as_int(f);
+            widen(l, raw)
+        };
+        let v0 = vertex(self, 0);
+        let mut acc = p0.then_some(v0);
+        for (k, w) in [(1, i), (2, j)] {
+            let Some(w) = w else { continue };
+            let vk = vertex(self, k);
+            let d = self.s.m.bin(self.cur, Bin::Sub, vk, v0);
+            acc = Some(match acc {
+                Some(a) => self.fmad(w, d, a),
+                None => self.s.m.bin(self.cur, Bin::Mul, w, d),
+            });
+        }
+        acc.ok_or("an interpolation")
     }
 
     /// Vertex `k` (0 the provoking vertex, as `barycentric` orders them)
@@ -18324,10 +18504,25 @@ impl<'a> Lower<'a> {
             &self.s.outputs
         };
         let by_kind = |kind: u8| outputs.iter().position(|o| o.kind == kind);
+        // (Packed parameters leave rows out of the host's signature, not of the console's.)
+        let layout = if self.pairs_on && !primitive { &self.x.outputs } else { outputs };
+        // A parameter of 16-bit pairs that travels packed ([`super::hpairs`]): each dword as it
+        // is, one u32 component.
+        let pair = match e.target {
+            Target::Param { usage, row } => param_row(usage, row).and_then(|r| self.pairs.get(&r).copied()),
+            _ => None,
+        };
+        if let Some((id, dwords)) = pair {
+            for ch in 0..dwords.min(4) {
+                if let Some(value) = e.values[usize::from(ch)] {
+                    stores.push((id, ch, value, None));
+                }
+            }
+        }
         // 16-bit vertex outputs: the halves each dword carries, as (output
         // element, channel, high half) per channel.
         let halves = match e.target {
-            Target::Param { usage, row } => {
+            Target::Param { usage, row } if pair.is_none() => {
                 param_row(usage, row).and_then(|r| self.half_outputs.get(&r).map(|&h| (r, h)))
             }
             _ => None,
@@ -18346,7 +18541,7 @@ impl<'a> Lower<'a> {
                 for high in [false, true] {
                     let h = 2 * ch + u8::from(high);
                     let src = if pack2 {
-                        packed_half(outputs, &packs, row, h)
+                        packed_half(layout, &packs, row, h)
                     } else {
                         (!high).then_some((row, ch))
                     };
@@ -18366,7 +18561,7 @@ impl<'a> Lower<'a> {
             let Some(value) = e.values[usize::from(ch)] else {
                 continue;
             };
-            if halves.is_some() {
+            if halves.is_some() || pair.is_some() {
                 break;
             }
             let found = match e.target {
@@ -18638,9 +18833,10 @@ impl<'a> Lower<'a> {
                 .iter()
                 .any(|o| o.param & 0x80 == 0 && o.usage != Usage::Other(0) && u32::from(o.row) == r)
         };
-        let free: std::collections::BTreeSet<u32> = self
-            .s
-            .outputs
+        // The console's signature, as with the 16-bit pairs packed (`super::hpairs`) the host's
+        // leaves rows out.
+        let outputs = if self.pairs_on { &self.x.outputs } else { &self.s.outputs };
+        let free: std::collections::BTreeSet<u32> = outputs
             .iter()
             .filter(|o| o.kind == 0)
             .filter_map(|o| o.row)
@@ -19961,6 +20157,27 @@ pub(super) mod int_image_load_tests {
             names.push(chars.iter().map(|&c| c as u8 as char).collect());
         });
         names
+    }
+
+    /// The compare of a ray with all ones asks for the mark of an untraced one where the rule
+    /// names it, and nowhere else.
+    #[test]
+    fn a_ray_that_was_not_traced_counts_as_none_where_it_is_named() {
+        use super::super::by_hash::{Lowering, NOT_TRACED, enter_lowering};
+        // v_cmpx_ne_u32 -1, v5 right behind the load of v5, then v_mov_b32 v0, v5.
+        let body = [0x7C00_0000 | 0xD5 << 17 | 5 << 9 | 0xC1, vop1(0x001, 0, 256 + 5)];
+        // (two moves, two loads of descriptors, four moves, the image load)
+        const AT: usize = 4 * (2 + 2 + 2 + 4 + 2);
+        let asks = |at: Option<usize>| {
+            let _lowering = enter_lowering(Lowering { untraced_ray: at, ..Lowering::default() });
+            let mut found = false;
+            dxil_records(&emit_image_load_cs(&body), |block, code, ops| {
+                found |= (block, code) == (11, 4) && ops[0] == u64::from(NOT_TRACED) << 1;
+            });
+            found
+        };
+        assert!(asks(Some(AT)));
+        assert!(!asks(None) && !asks(Some(AT + 4)));
     }
 
     #[test]

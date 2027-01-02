@@ -360,9 +360,10 @@ export const launchFields: LaunchFieldMeta[] = [
   },
 ]
 
-type SettingsIcon = 'tabScreen' | 'tabBolt' | 'tabPicture' | 'tabCamera' | 'tabKeyboard' | 'tabPad' | 'tabFlame' | 'folder' | 'tabSliders' | 'tabFlask'
+type SettingsIcon = 'tabStar' | 'tabScreen' | 'tabBolt' | 'tabPicture' | 'tabCamera' | 'tabKeyboard' | 'tabPad' | 'tabFlame' | 'folder' | 'tabSliders' | 'tabFlask'
 
 export const settingsTabs: { id: SettingsTab; label: string; icon: SettingsIcon }[] = [
+  { id: 'new', label: 'New in 2.0', icon: 'tabStar' },
   { id: 'graphics', label: 'Display', icon: 'tabScreen' },
   { id: 'upscaling', label: 'Upscaling & Frame Gen', icon: 'tabBolt' },
   { id: 'quality', label: 'Quality & World', icon: 'tabPicture' },
@@ -633,7 +634,7 @@ export const friendlyDescriptions: Record<string, string> = {
   left_stick_curve: 'Controller only. Quadratic softens small movements and keeps full speed at the edge.',
   right_stick_sensitivity: 'Controller only. Below 100%, a full push no longer reaches full speed.',
   right_stick_curve: 'Controller only. Quadratic softens small movements and keeps full speed at the edge.',
-  gamma: '',
+  gamma: 'Higher values look brighter.',
   scaling_mode: 'Sets the render resolution when upscaling is off.',
   taa: 'Smooths jagged edges over several frames.',
   motion_blur_limit: '',
@@ -794,6 +795,7 @@ export const runtimeHighlights: Record<string, string> = {
 export const icons = {
   // Fireball logo and sidebar icons
   github: `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>`,
+  tabStar: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.6l2.2 4.7 5.1.6-3.8 3.5 1 5.1L10 14l-4.5 2.5 1-5.1L2.7 7.9l5.1-.6z"/></svg>`,
   tabFlame: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 18c3.3 0 5.5-2.3 5.5-5.4 0-3.6-3-5.6-3.6-9.1-1.9 1.3-3 3.3-2.8 5.4-1.1-.6-1.8-1.7-2-3C5.4 7.5 4.5 9.7 4.5 12.6 4.5 15.7 6.7 18 10 18Z"/><path d="M10 18c-1.4 0-2.4-1-2.4-2.4 0-1.5 1.2-2.4 1.8-3.8.9.7 1.4 1.6 1.4 2.4.5-.3.9-.8 1.1-1.3.4.7.5 1.3.5 2.7 0 1.4-1 2.4-2.4 2.4Z"/></svg>`,
   tabSliders: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h4M12 5h4M4 10h8M4 15h2M10 15h6"/><circle cx="10" cy="5" r="2"/><circle cx="14" cy="10" r="2"/><circle cx="8" cy="15" r="2"/></svg>`,
   // The F10 menu draws these too: larp-overlay's `Icon`.

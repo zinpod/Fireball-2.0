@@ -264,7 +264,7 @@ and `.interface` files there (`apps/larp/build.rs`, which says when a file is co
 dxc and flags), so `cargo build` of the program is enough and a file that fails fails the build. A launch
 refuses a source changed since the build. One file by hand, into a folder of one's own:
 dxc with the build script's flags (validated, so the container's digest is set, and
-reflection stripped). A container compiled without
+reflection stripped). A line `// dxc: -Gis` in a source has its arithmetic left as written (IEEE strict). A container compiled without
 validation (`-Vd`, digest zero) is accepted: the layer sets the digest native D3D12 checks and says so in the
 log line.
 

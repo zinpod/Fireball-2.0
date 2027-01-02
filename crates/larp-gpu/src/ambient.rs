@@ -21,9 +21,9 @@
 //! its surroundings they cover, as a directional value (first-order harmonics
 //! at 160x90 points, taken between them by depth).
 //!
-//! What it assumes: what is not on screen sends out what is (with a slow
-//! mean of the last seconds, so that turning into a dark corner is not black
-//! at once). No occlusion but the creases'.
+//! What is not on screen is as it was last seen ([`crate::surround`]); without
+//! that, it sends out what is on screen (with a slow mean of the last seconds,
+//! so that turning into a dark corner is not black at once). No occlusion but the creases'.
 //!
 //! With the builder running the title's rays find something and its traced
 //! diffuse light is its own; but while the structures its rays walk are
@@ -136,11 +136,14 @@ pub(crate) struct Parts {
     pub(crate) hits: bool,
     /// A pixel program's part in a mirror's view (`crate::mirror`).
     pub(crate) mirror: Option<crate::mirror::Part>,
+    /// The program that measures light at places of the title's choosing ([`crate::surround::MEASURES`]).
+    pub(crate) measures: bool,
 }
 
 impl Parts {
-    pub(crate) fn of(stage: &str, container: &[u8]) -> Self {
+    pub(crate) fn of(stage: &str, hash: &str, container: &[u8]) -> Self {
         Self {
+            measures: hash == crate::surround::MEASURES && crate::surround::measured_on(),
             ambient: (stage == "compute").then(|| role(container)).flatten(),
             hits: stage == "compute" && is_variant(container, HITS),
             mirror: (stage == "pixel").then(|| crate::mirror::part(container)).flatten(),
@@ -181,6 +184,8 @@ fn is_variant(container: &[u8], text: Text) -> bool {
 /// and reads the scene's depth, and where the other writes the light of
 /// visible surfaces: root parameter and place in its table, in dwords.
 pub(crate) const LIGHT: (u8, u32) = (1, 176);
+/// Two of its programs write the packed light here, and at [`LIGHT`] another image.
+pub(crate) const LIGHT_FURTHER: (u8, u32) = (1, 184);
 pub(crate) const DEPTH: (u8, u32) = (0, 464);
 pub(crate) const RADIANCE: (u8, u32) = (1, 16);
 /// AURA: where the resolve reads the pre-exposure it stores that light with, in the frame's table, and where
@@ -197,6 +202,11 @@ pub(crate) const ALPHA: (u8, u32) = (1, 24);
 /// of the picture's size).
 pub(crate) const MISS_LIGHT: (u8, u32) = (1, 104);
 pub(crate) const MISS_DEPTH: (u8, u32) = (0, 1000);
+/// Its rays: a word each of an image of the same size ([`crate::surround`]).
+pub(crate) const MISS_RAYS: (u8, u32) = (1, 88);
+/// The title's camera constants of the two: the first that is one's.
+pub(crate) const CAMERAS: [(u8, u32); 2] = [(1, 216), (1, 224)];
+pub(crate) const MISS_CAMERAS: [(u8, u32); 1] = [(1, 120)];
 /// The miss program's first root constant: which surfaces its rays are of.
 pub(crate) const MISS_OPAQUE: u32 = 0;
 pub(crate) const MISS_ALPHA: u32 = 1;
@@ -1159,7 +1169,8 @@ ByteAddressBuffer exposed : register(t1);
 // the same two numbers as the final pass is given them.
 #define FINAL (OUTDOORS + 11)
 // Two a cell for `gather`: where it is and its whole weight, then its light with the brightest held
-// (`ready`).
+// (`ready`). After the picture's cells come those of what is not in it (`surround.hlsl`), if ALL_CELLS
+// has them.
 #define READY (OUTDOORS + 13)
 // Fireball: what the brightest cells of a room have over `spot_cap`, over the picture, as it has come and
 // gone in time (`mean`); in `a` whether there is one.
@@ -1168,6 +1179,10 @@ RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
 RWStructuredBuffer<float4> points : register(u2);
 #define POINTS_READY (PX * PY * 3)
+// The cells `gather` goes through.
+#ifndef ALL_CELLS
+#define ALL_CELLS CELLS
+#endif
 static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 // AURA (`FIREBALL_AMBIENT_EDGE`, [`edge`]): of the four points a texel takes its light between,
 // those farther than 1 / (2 EDGE) of its depth from its plane count for nothing (0: as Darner
@@ -1639,7 +1654,7 @@ void gather(uint3 at : SV_DispatchThreadID, uint me : SV_GroupIndex) {
     float4 held = cells[HELD];
     float whole = 0;
     float3 toward = 0, light = 0, red = 0, green = 0, blue = 0;
-    for (uint i = 0; i < CELLS; i++) {
+    for (uint i = 0; i < ALL_CELLS; i++) {
 #ifdef EACH_POINT
         float4 c = cells[CELLS + 1 + i];
         float3 L = cells[i].rgb;
@@ -2026,7 +2041,7 @@ const AXES_AT: usize = 38;
 const CELLS: u64 = 64 * 36;
 // The last eight: `HELD`, `STATS`, `SPOILT`, `STREET`, `SKY`, `WATCH`, `OWN` and `RULE` in the shaders.
 // (And one for `SPOTS`.)
-const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + 1 + KEPT + 1 + 2 * CELLS) * 16;
+const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + 1 + KEPT + 1 + 2 * (CELLS + crate::surround::PATCHES)) * 16;
 const KEPT: u64 = 11;
 // Includes the readiness element at POINTS_READY in the shaders.
 const POINT_BYTES: u64 = (160 * 90 * 3 + 1) * 16;
@@ -2089,6 +2104,8 @@ struct Pass {
     note: Option<ID3D12PipelineState>,
     cells: ID3D12Resource,
     points: ID3D12Resource,
+    /// What lies around the camera. `None`: off, or it did not compile.
+    surround: Option<crate::surround::Passes>,
 }
 // SAFETY: D3D12 objects are free-threaded.
 unsafe impl Send for Pass {}
@@ -2096,11 +2113,11 @@ unsafe impl Send for Pass {}
 unsafe impl Sync for Pass {}
 
 /// One descriptor at register 0 of its kind, in a table.
-fn one(kind: D3D12_DESCRIPTOR_RANGE_TYPE) -> D3D12_DESCRIPTOR_RANGE {
+pub(crate) fn one(kind: D3D12_DESCRIPTOR_RANGE_TYPE) -> D3D12_DESCRIPTOR_RANGE {
     D3D12_DESCRIPTOR_RANGE { RangeType: kind, NumDescriptors: 1, ..Default::default() }
 }
 
-fn table(range: &D3D12_DESCRIPTOR_RANGE) -> D3D12_ROOT_PARAMETER {
+pub(crate) fn table(range: &D3D12_DESCRIPTOR_RANGE) -> D3D12_ROOT_PARAMETER {
     D3D12_ROOT_PARAMETER {
         ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
         Anonymous: D3D12_ROOT_PARAMETER_0 {
@@ -2150,8 +2167,12 @@ fn make(device: &ID3D12Device, ready: bool, buffer: impl Fn(u64) -> Option<ID3D1
     let mean = pipeline("KEEP", s!("mean"))?;
     let place = pipeline("PLACE", s!("place"))?;
     let ready = if ready { Some(pipeline("READY_CELLS", s!("ready"))?) } else { None };
-    let points = if ready.is_some() { "GATHER" } else { "GATHER\n#define EACH_POINT" };
-    let gather = pipeline(points, s!("gather"))?;
+    let surround = (ready.is_some() && crate::surround::on())
+        .then(|| crate::surround::make(device, &buffer))
+        .and_then(|made| made.inspect_err(|e| tracing::warn!(error = %e, "the stand-in knows what is in the picture alone")).ok());
+    let all = CELLS + if surround.is_some() { crate::surround::PATCHES } else { 0 };
+    let points = format!("GATHER\n#define ALL_CELLS {all}{}", if ready.is_some() { "" } else { "\n#define EACH_POINT" });
+    let gather = pipeline(&points, s!("gather"))?;
     let map = {
         use larp_shader::emit::{VOXEL_CELL, VOXEL_HEADER, VOXELS_X, VOXELS_Y, VOXELS_Z};
         format!(
@@ -2192,6 +2213,7 @@ fn make(device: &ID3D12Device, ready: bool, buffer: impl Fn(u64) -> Option<ID3D1
         note,
         cells: made(CELL_BYTES)?,
         points: made(POINT_BYTES)?,
+        surround,
     })
 }
 
@@ -2409,6 +2431,11 @@ pub(crate) struct Views {
     /// AURA, for [`Role::Resolve`]: where on the card the pre-exposure is that the title's program just
     /// made the image with, or why it is not known ([`units`]).
     pub(crate) exposed: Result<u64, &'static str>,
+    /// The camera the title's program works for, and the rays of the reflections ([`crate::surround`]).
+    pub(crate) camera: Option<crate::surround::Camera>,
+    pub(crate) rays: Option<D3D12_GPU_DESCRIPTOR_HANDLE>,
+    /// A view of the scene's stencil, if the program's tables have one.
+    pub(crate) stencil: Option<D3D12_GPU_DESCRIPTOR_HANDLE>,
 }
 
 /// What came of a dispatch the diffuse stand-ins follow, for the line every ten seconds
@@ -2601,9 +2628,36 @@ pub(crate) fn without_depth(list: &HostList, views: &Views) -> bool {
     for (to, v) in words.iter_mut().zip([miss_share(share, outdoors), sky_reflected(sky, outdoors), far_light]) {
         *to = v.to_bits();
     }
-    words[HOLD_BY..STREET_AT].copy_from_slice(&estimator_words(estimator(), tune(), 0.0, 0));
+    let estimate = estimator_words(estimator(), tune(), 0.0, 0);
+    words[HOLD_BY..STREET_AT].copy_from_slice(&estimate);
+    if let (Some(surround), Some((camera, rays))) = (&pass.surround, crate::surround::shines(views)) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::info!(size = ?views.size, ?camera, "reflections take what was seen where their rays go"));
+        list.keep(&surround.memory);
+        crate::cardzones::own(list, "layer: the stand-in for reflections, by what is around");
+        let [undirected, sky, far] = [0, 1, 2].map(|n| f32::from_bits(words[n]));
+        let given = crate::surround::Given {
+            undirected,
+            sky,
+            far,
+            share,
+            night: crate::surround::night_cars(outdoors),
+            map: crate::surround::walls_on().then(crate::rtproxy::voxels_address).flatten(),
+            ..crate::surround::given(views, f32::from_bits(estimate[0]), 0.0, 0.0, 0)
+        };
+        let bound = crate::surround::Bound { depth: None, rays: Some(rays), stencil: views.stencil, image: Some(views.image), cells: &pass.cells, points: &pass.points };
+        surround.reflect(&list.list, &crate::surround::Given { camera: Some(camera), ..given }, &bound, views.size);
+        return true;
+    }
     bound_pass(list, pass, bound, views, words);
     true
+}
+
+/// After the program that measures light at places of the title's choosing ([`crate::surround::measure`]).
+pub(crate) fn measure(list: &HostList, count: u32, places: (u64, u64)) -> bool {
+    let Set::Estimate(level) = set() else { return false };
+    let Some(pass) = pass() else { return false };
+    pass.surround.as_ref().is_some_and(|s| crate::surround::measure(list, s, &pass.cells, &pass.points, level, count, places))
 }
 
 /// Records `pso`, a pass over the reflections' image alone, with `words` for its constants.
@@ -3230,6 +3284,10 @@ pub(crate) fn spread_water(list: &HostList, views: &Views) -> bool {
     true
 }
 
+/// The near plane and half the height at a distance of one of the last picture resolved, as the bits of
+/// floats: the usual ones until the title's camera is known.
+static LENS: AtomicU64 = AtomicU64::new((0.1f32.to_bits() as u64) << 32 | 0.45f32.to_bits() as u64);
+
 /// After the title's program of that role, in `list` with the program's view
 /// heap set. Replaces the list's compute root signature and pipeline; false
 /// if it recorded nothing.
@@ -3329,6 +3387,22 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
         Role::Miss => "layer: the stand-in for reflections",
     });
     let l = &list.list;
+    // What is around goes by the title's own camera, so the cells have to as well.
+    if let Some(camera) = views.camera.filter(|_| pass.surround.is_some() && role == Role::Resolve) {
+        LENS.store(u64::from(camera.near.to_bits()) << 32 | u64::from(camera.half[1].to_bits()), AtomicOrdering::Relaxed);
+    }
+    if pass.surround.is_some() {
+        let lens = LENS.load(AtomicOrdering::Relaxed);
+        (words[4], words[5]) = ((lens >> 32) as u32, lens as u32);
+    }
+    let around = pass.surround.as_ref().map(|s| {
+        list.keep(&s.memory);
+        (s, crate::surround::given(views, f32::from_bits(words[HOLD_BY]), f32::from_bits(words[11]), dt, turn))
+    });
+    let bound = crate::surround::Bound { depth: Some(views.depth), rays: None, stencil: views.stencil, image: Some(views.image), cells: &pass.cells, points: &pass.points };
+    if let (Role::Resolve, Some((surround, given)), true) = (role, &around, constant == 0.0) {
+        surround.look(l, given, &bound);
+    }
     // SAFETY: an open list with the heap of the views set; the title's
     // program has just used both views, so their textures are in the states
     // these views need; buffers the list keeps.
@@ -3353,6 +3427,9 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
             Role::Radiance => {
                 run(&pass.keep, 8, 9, 1);
                 run(&pass.mean, 1, 1, 1);
+                if let Some((surround, given)) = &around {
+                    surround.remember(l, given, &bound);
+                }
                 exposure::note_mean(list, &pass.cells);
             }
             Role::Air | Role::Alpha => {
@@ -3789,6 +3866,9 @@ mod on_a_card {
         }
     }
 
+    /// What lies around the camera ([`crate::surround`]).
+    mod surround;
+
     /// The light trace's copies of the final pass's target: three rows of a full HD picture and the mark
     /// after them arrive in their own slot, and what they cost.
     #[test]
@@ -3940,7 +4020,7 @@ mod on_a_card {
         use larp_shader::emit::{VOXEL_CELL, VOXEL_HEADER, VOXELS_X, VOXELS_Y, VOXELS_Z};
         let (sizes, header) = ([VOXELS_X, VOXELS_Y, VOXELS_Z].map(|n| n as usize), VOXEL_HEADER as usize);
         let cells = sizes[0] * sizes[1] * sizes[2];
-        let bytes = header + cells / 8;
+        let bytes = header + cells / 8 * 2;
         let up = resource(&rig.device, D3D12_HEAP_TYPE_UPLOAD, false, bytes as u64);
         let map = resource(&rig.device, D3D12_HEAP_TYPE_DEFAULT, false, bytes as u64);
         let mut at = std::ptr::null_mut();
@@ -3949,11 +4029,12 @@ mod on_a_card {
             up.Map(0, None, Some(&mut at)).unwrap();
             let words = std::slice::from_raw_parts_mut(at.cast::<u32>(), bytes / 4);
             words.fill(0);
-            words[3] = 1;
+            (words[3], words[7]) = (1, 1);
             for n in 0..cells {
                 let q = [n % sizes[0], n / sizes[0] % sizes[1], n / sizes[0] / sizes[1]];
                 if solid(std::array::from_fn(|a| (q[a] as f32 - (sizes[a] / 2) as f32) * VOXEL_CELL + VOXEL_CELL / 2.0)) {
                     words[header / 4 + n / 32] |= 1 << (n % 32);
+                    words[header / 4 + (cells + n) / 32] |= 1 << (n % 32);
                 }
             }
             up.Unmap(0, None);
@@ -4947,7 +5028,7 @@ mod tests {
         let hits = Text::of(b"ExShadeHit_");
         assert!(is_variant(b"ex_wall:ExShadeHit_f21e9178_Wrapped", hits));
         assert!(!is_variant(b"ex_wall:ExShadeHit_Tiled_f21e9178_Wrapped", hits));
-        assert!(!Parts::of("compute", b"..ExMiss_de6b91a6_Wrapped..").hits);
+        assert!(!Parts::of("compute", "", b"..ExMiss_de6b91a6_Wrapped..").hits);
     }
 
     /// The keep and raise as they act on the light, frame after frame, for

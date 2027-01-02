@@ -9,7 +9,7 @@ function preparationPaths(): string {
 
 function preparationInputs(): string {
   const effects = ['depth_of_field', 'vignette', 'aim_vignette', 'dark_edges', 'heat_haze']
-  return JSON.stringify([preparationPaths(), state.config.launch.prepareMode,
+  return JSON.stringify([preparationPaths(), state.config.launch.prepareMode, state.config.features ?? {},
     ...effects.map(key => state.values[key])])
 }
 

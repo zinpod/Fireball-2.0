@@ -31,6 +31,7 @@ import { type LogLine, type ProcessKind } from '../types'
 import { esc } from '../ui'
 import { type Page, views } from '../views'
 import { renderFitHint } from '../vram-fit'
+import { renderNewCard } from './settings/new'
 import { firstRunPlayHint, firstRunReady, firstRunSubtitle, renderFirstRunSetup, showFirstRun, updateFirstRunActions } from './first-run'
 import { invoke } from '@tauri-apps/api/core'
 
@@ -252,7 +253,7 @@ function renderQuickGraphicsInner(): string {
         renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
       up === 'xess' && !wantsXessFg ? runtimeNote('xess') : '')}
     ${row(t('Frame generation'), frameGenNote() || (pins?.frame_generation ? pinned
-      : askedFrameGen() ? t('Costs some real FPS. If the game crashes, turn this off first.') : ''),
+      : askedFrameGen() ? t('Costs some real FPS.') : ''),
       renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) + generatorSelect(generatorDisabled),
       wantsXessFg ? runtimeNote('xess') : runtimeNote('dlss'), frameGenOff() ? ' is-off-now' : '')}
     ${row(t('FPS cap'), pins?.frame_rate ? pinned : '', renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate))}
@@ -309,6 +310,18 @@ function updateHeroStatus(): void {
   run.textContent = showFirstRun() ? '' : runSummary()
 }
 
+// Hardware detection ends after the page is drawn, and it decides which changes to show.
+function updateNewCard(): void {
+  const card = el('fb-new')
+  if (!card) return
+  const html = renderNewCard()
+  card.hidden = !html
+  if (lastFacts.get(card) !== html) {
+    card.innerHTML = html
+    lastFacts.set(card, html)
+  }
+}
+
 function renderTrouble(): string {
   return `<section class="fb-trouble" aria-labelledby="fb-trouble-title">
       <div>
@@ -351,6 +364,7 @@ function renderPlay(): string {
         </dl>
       </div>
 
+      ${setup ? '' : `<section class="fb-new-card" id="fb-new" aria-labelledby="fb-new-title"></section>`}
       ${setup ? '' : `<section class="fb-quick-card" aria-label="${tx('Quick graphics settings')}">
         <div class="section-head">
           <h2 class="section-title">${tx('Graphics')}</h2>
@@ -393,6 +407,7 @@ const playPage: Page = {
     if (showFirstRun()) updateFirstRunActions()
     updateFactsBar()
     updateHeroStatus()
+    updateNewCard()
     const quick = el('quick-graphics-body')
     if (quick) quick.classList.toggle('playing', isPlaying())
     if (!state.process?.active || state.process.kind !== 'shaders') updateShaderDrawer()

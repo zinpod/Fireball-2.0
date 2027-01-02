@@ -1,12 +1,15 @@
-//! Snapshot hair colour uploads when recording the copy (#4932, larpcity/larp#3450).
+//! Snapshot the hair's table uploads when recording the copy (#4932, larpcity/larp#3450).
 //!
-//! The title fills two small textures from a buffer every frame. Each character
-//! references rows whose positions can change as characters come and go. At
+//! The title fills three small textures from buffers every frame: two of colours
+//! and one of the strands' widths. Each character references rows whose positions can change as characters come and go. At
 //! 30 fps the title can reuse the buffer before submission, so a deferred copy
-//! can pair this frame's row indices with next frame's colours.
+//! can pair this frame's row indices with next frame's rows: hair of another
+//! colour, or as thick as another character's.
 //!
-//! The hair resolve's descriptor table identifies the two textures ([`note`]).
-//! Subsequent uploads to either texture are read at recording in `crate::list`.
+//! The descriptor tables of the hair resolve, and of the program that makes the
+//! strands' vertices, identify the textures ([`note`]). Subsequent uploads to
+//! any of them are read at recording in `crate::list`.
+//! `LARP_HAIR_WIDTHS_NOW=0` leaves the widths to the submission.
 
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -23,20 +26,29 @@ const RESOLVE: [&str; 8] = [
     "0c0380d9ec648626",
     "54bcc8478432ba15",
 ];
-/// Where the resolve's first table (root slot 0) holds their views, in bytes.
-pub(crate) const VIEWS_AT: [u64; 2] = [31 * 32, 32 * 32];
+/// The program that makes the strands' vertices, with the table of widths.
+const STRANDS: &str = "72f552f4553fb5f9";
 
-/// The two textures, as the last resolve named them (0: none yet).
-struct Tables([AtomicUsize; 2]);
+/// Where a program's first table (root slot 0) holds the views of the three
+/// textures, in bytes; none for one it does not read.
+pub(crate) type ViewsAt = [Option<u64>; 3];
+
+/// The resolve's: the two of colours.
+const RESOLVE_VIEWS: ViewsAt = [Some(31 * 32), Some(32 * 32), None];
+/// That of [`STRANDS`]: the widths.
+const STRANDS_VIEWS: ViewsAt = [None, None, Some(30 * 32)];
+
+/// The three textures, as the last program that reads them named them (0: none yet).
+struct Tables([AtomicUsize; 3]);
 
 static TABLES: Tables = Tables::new();
 
 impl Tables {
     const fn new() -> Tables {
-        Tables([const { AtomicUsize::new(0) }; 2])
+        Tables([const { AtomicUsize::new(0) }; 3])
     }
 
-    fn note(&self, views: [Option<View>; 2]) {
+    fn note(&self, views: [Option<View>; 3]) {
         for (table, view) in self.0.iter().zip(views) {
             if let Some(View::Shader(resource, _)) = view {
                 table.store(resource, Relaxed);
@@ -60,13 +72,24 @@ impl Tables {
     }
 }
 
-/// Whether the program `hash` is one of the hair resolve's.
-pub(crate) fn resolves(hash: &str) -> bool {
-    RESOLVE.contains(&hash)
+fn widths() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !std::env::var("LARP_HAIR_WIDTHS_NOW")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    })
 }
 
-/// The hair resolve runs with these views at [`VIEWS_AT`].
-pub(crate) fn note(views: [Option<View>; 2]) {
+/// Where the compute program `hash` holds the tables' views, if it reads any.
+pub(crate) fn views_at(hash: &str) -> Option<ViewsAt> {
+    if hash == STRANDS {
+        return widths().then_some(STRANDS_VIEWS);
+    }
+    RESOLVE.contains(&hash).then_some(RESOLVE_VIEWS)
+}
+
+/// A program runs with these views where [`views_at`] says.
+pub(crate) fn note(views: [Option<View>; 3]) {
     TABLES.note(views);
 }
 
@@ -83,7 +106,7 @@ pub(crate) fn read_at_recording(footprint: bool, resource: usize) -> bool {
     let read = !footprint && TABLES.holds(resource);
     if read {
         static LOGGED: std::sync::Once = std::sync::Once::new();
-        LOGGED.call_once(|| tracing::info!("hair tables: snapshotting colour uploads at recording (#4932)"));
+        LOGGED.call_once(|| tracing::info!("hair tables: snapshotting their uploads at recording (#4932)"));
     }
     read
 }
@@ -97,33 +120,33 @@ mod tests {
         let tables = Tables::new();
         // Before the first resolve none is, the null object neither.
         assert!(!tables.holds(0) && !tables.holds(0x10));
-        tables.note([Some(View::Shader(0x10, None)), Some(View::Shader(0x20, None))]);
+        tables.note([Some(View::Shader(0x10, None)), Some(View::Shader(0x20, None)), None]);
         assert!(tables.holds(0x10) && tables.holds(0x20) && !tables.holds(0x30));
         // A view that is missing or of another kind leaves the one known.
-        tables.note([None, Some(View::Constant(0x30, 256))]);
+        tables.note([None, Some(View::Constant(0x30, 256)), None]);
         assert!(tables.holds(0x10) && tables.holds(0x20) && !tables.holds(0x30));
         // Made again by the title: the new one, and no longer the old.
-        tables.note([Some(View::Shader(0x40, None)), None]);
+        tables.note([Some(View::Shader(0x40, None)), None, None]);
         assert!(tables.holds(0x40) && !tables.holds(0x10));
     }
 
     #[test]
     fn a_released_table_is_forgotten_and_only_it() {
         let tables = Tables::new();
-        tables.note([Some(View::Shader(0x10, None)), Some(View::Shader(0x20, None))]);
+        tables.note([Some(View::Shader(0x10, None)), Some(View::Shader(0x20, None)), None]);
         tables.forget(0x10);
         assert!(!tables.holds(0x10) && tables.holds(0x20));
         // Another object released: the tables stay.
         tables.forget(0x30);
         assert!(tables.holds(0x20));
         // Named again by a later resolve: a table again.
-        tables.note([Some(View::Shader(0x10, None)), None]);
+        tables.note([Some(View::Shader(0x10, None)), None, None]);
         assert!(tables.holds(0x10) && tables.holds(0x20));
     }
 
     #[test]
     fn only_a_copy_into_a_table_texture_is_read_at_recording() {
-        TABLES.note([Some(View::Shader(0x7a10, None)), Some(View::Shader(0x7a20, None))]);
+        TABLES.note([Some(View::Shader(0x7a10, None)), Some(View::Shader(0x7a20, None)), None]);
         assert!(read_at_recording(false, 0x7a10) && read_at_recording(false, 0x7a20));
         // Into a buffer by footprint, or into any other texture: at the submission.
         assert!(!read_at_recording(true, 0x7a10));
@@ -146,7 +169,21 @@ mod tests {
 
     #[test]
     fn the_resolve_is_told_by_its_whole_hash() {
-        assert!(resolves("1c8165626a581de4") && resolves("54bcc8478432ba15"));
-        assert!(!resolves("1c81") && !resolves(""));
+        assert!(RESOLVE.iter().all(|h| views_at(h) == Some(RESOLVE_VIEWS)));
+        assert_eq!(views_at(STRANDS), Some(STRANDS_VIEWS));
+        assert!(["1c81", "", "9a33a94e28209a2f"].iter().all(|h| views_at(h).is_none()));
+    }
+
+    #[test]
+    fn the_widths_and_the_colours_stand_apart() {
+        let tables = Tables::new();
+        let shader = |at| Some(View::Shader(at, None));
+        tables.note([shader(0x10), shader(0x20), None]);
+        tables.note([None, None, shader(0x30)]);
+        assert!([0x10, 0x20, 0x30].iter().all(|&t| tables.holds(t)));
+        tables.note([shader(0x40), shader(0x50), None]);
+        assert!([0x40, 0x50, 0x30].iter().all(|&t| tables.holds(t)) && !tables.holds(0x10));
+        tables.forget(0x30);
+        assert!(!tables.holds(0x30) && tables.holds(0x40));
     }
 }

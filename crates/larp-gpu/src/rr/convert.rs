@@ -20,6 +20,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use super::{Map, Normals, Roughness, Specular};
 use crate::barriers::{Texture, record_textures, srv_to_uav_around};
 use crate::host::HostList;
+use crate::rrraw::guides::kept_finish;
 
 pub(super) const NOV: f32 = 0.5;
 pub(super) const UNWRITTEN: f32 = 0.5;
@@ -83,7 +84,8 @@ cbuffer Constants : register(b0) {
     float3 up;
     float scale_y;
     float3 back;
-    // bit 0: a hit distance snapshot is bound; 1: mask output; 2: depth; 3: depth inverted; 10: shared hit reads
+    // bit 0: a hit distance snapshot is bound; 1: mask output; 2: depth; 3: depth inverted; 10: shared hit reads;
+    // 11: the kept finish
     uint flags;
     uint hit_width;
     uint hit_height;
@@ -98,6 +100,9 @@ Texture2D<float4> specular_in : register(t3);
 Texture2D<float> hit_in : register(t4);
 Texture2D<float4> color_in : register(t5);
 Texture2D<float> depth_in : register(t6);
+// The title's wet films and clear coats (`crate::rrraw::guides::kept_finish`): the normal in 24 bits, then the
+// mark and the roughness in 63 steps. No normal: no film.
+Texture2D<float4> finish_in : register(t7);
 RWTexture2D<float4> albedo_out : register(u0);
 RWTexture2D<float4> specular_out : register(u1);
 RWTexture2D<float4> normals_out : register(u2);
@@ -113,6 +118,18 @@ float3 oct24(float3 gba) {
     n.x -= n.x >= 0.0 ? t : -t;
     n.y -= n.y >= 0.0 ? t : -t;
     return n;
+}
+
+// The film of water or the lacquer over a pixel's material that the title's reflections come from this frame: its
+// normal, and its roughness in alpha. Zero where there is none.
+float4 finish_at(uint2 p) {
+    float4 texel = finish_in[p];
+    uint bits = (uint)round(saturate(texel.a) * 255.0);
+    float4 finish = 0.0;
+    [branch] if ((bits >> 6) == 1u && any(texel.rgb)) {
+        finish = float4(normalize(oct24(texel.rgb)), float(bits & 63u) / 63.0);
+    }
+    return finish;
 }
 
 float3 EnvBRDFApprox2(float3 SpecularColor, float alpha, float NoV) {
@@ -196,6 +213,15 @@ void main(uint3 id : SV_DispatchThreadID) {
 #endif
     // A texel with a broken normal or roughness is guided as a rough one.
     roughness = normal_ok && isfinite(rough_texel) ? roughness : 1.0;
+    // A wet film or a clear coat is what reflects, not the rough material below it, which is all that the G-buffer
+    // holds: the title's own rays leave from it.
+    [branch] if ((flags & 2048u) != 0u) {
+        float4 finish = finish_at(id.xy);
+        if (any(finish)) {
+            n = finish.xyz;
+            roughness = finish.w;
+        }
+    }
 #if SPECULAR == 2
     float3 x2 = saturate(specular) * saturate(specular);
     specular = x2 * (2.0 - x2);
@@ -266,8 +292,8 @@ void main_shared(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3
 
 /// The 32-bit root constants at `b0` (the `Constants` cbuffer).
 const CONSTANTS: u32 = 20;
-/// The table's shader resource views, `t0..t6`, from its start.
-const SRVS: u32 = 7;
+/// The table's shader resource views, `t0..t7`, from its start.
+const SRVS: u32 = 8;
 /// The table's unordered access views, `u0..u4`, after the SRVs.
 const UAVS: u32 = 5;
 
@@ -307,6 +333,9 @@ fn root_signature(device: &ID3D12Device) -> windows::core::Result<ID3D12RootSign
 
 /// Bit 10 of the shader's `flags`: a group's pixels share their reads of the hit distance ([`hit_shared`]).
 const FLAG_HIT_SHARED: u32 = 1 << 10;
+
+/// Bit 11 of the shader's `flags`: the kept finish is bound ([`crate::rrraw::guides::kept_finish`]).
+const FLAG_FINISH: u32 = 1 << 11;
 
 /// `LARP_RR_HIT_SHARED=1` (opt-in): the texels of the hit distance around an
 /// 8x8 group's pixels, 8x8 in all, are read once for the group, and their
@@ -404,6 +433,7 @@ fn made(device: &ID3D12Device, kinds: Kinds) -> Result<&'static Made, String> {
         let device = device.clone();
         MADE.get(move || {
             let res = Made::new(&device, kinds).map(|m| (kinds, m));
+            kept_finish::prepare();
             match &res {
                 Ok(_) => tracing::info!(?kinds, "Ray Reconstruction: G-buffer conversion pass ready"),
                 Err(why) => tracing::warn!("Ray Reconstruction: conversion pass failed: {why}"),
@@ -454,7 +484,7 @@ pub(super) fn view_format(input: &Input<'_>) -> DXGI_FORMAT {
     if super::typeless(own.0 as u32) { DXGI_FORMAT(input.view_format as i32) } else { own }
 }
 
-/// The views of one conversion: the seven inputs' and the five outputs'.
+/// The views of one conversion: the eight inputs' and the five outputs'.
 const VIEWS: u32 = SRVS + UAVS;
 /// The slots of views the ring starts with: a slot is taken each
 /// conversion and free again once the list that named it has run, so a
@@ -712,6 +742,7 @@ fn make_views(
     hit: Option<&HitInput<'_>>,
     color: Option<&ID3D12Resource>,
     depth: Option<&DepthInput<'_>>,
+    finish: Option<&ID3D12Resource>,
     outputs: &[Option<&ID3D12Resource>; 5],
 ) -> D3D12_GPU_DESCRIPTOR_HANDLE {
     let srv = |format: DXGI_FORMAT| D3D12_SHADER_RESOURCE_VIEW_DESC {
@@ -735,6 +766,7 @@ fn make_views(
         device.CreateShaderResourceView(color, Some(&srv(color_format)), at(5));
         let depth_format = depth.map_or(DXGI_FORMAT_R32_FLOAT, |d| d.format);
         device.CreateShaderResourceView(depth.map(|d| d.texture), Some(&srv(depth_format)), at(6));
+        device.CreateShaderResourceView(finish, Some(&srv(kept_finish::SURFACE)), at(7));
         for (i, (output, guide)) in outputs.iter().zip(GUIDES).enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: guide.format(),
@@ -795,6 +827,7 @@ pub(super) fn record(
     color: Option<&ID3D12Resource>,
     view: Option<super::View>,
     depth: Option<&DepthInput<'_>>,
+    finish: Option<&ID3D12Resource>,
 ) -> Result<Outputs, String> {
     let Some(host) = crate::host::host() else {
         return Err("host device unavailable".to_owned());
@@ -804,15 +837,21 @@ pub(super) fn record(
     // where no snapshot was taken, never last frame's or an unwritten one.
     let reactive = color.is_some();
     let outputs = targets(&host.device, render, [true, reactive])?;
+    // Shown only where its marks can be wiped behind the pass.
+    let finish = finish.and_then(|finish| Some((finish, kept_finish::wipe(finish, render).ok()?)));
     let present = [Some(&outputs.albedo), Some(&outputs.specular), Some(&outputs.normals), outputs.hit.as_ref(), outputs.reactive.as_ref()];
     let (heap, slot) =
         views_slot(list, &host.device).map_err(|e| format!("failed creating RR guide descriptor heap: {e}"))?;
-    let table = make_views(&host.device, &heap, slot, inputs, hit, color, depth, &present);
+    let table = make_views(&host.device, &heap, slot, inputs, hit, color, depth, finish.as_ref().map(|(finish, _)| *finish), &present);
     let mut words = constants(render, view, hit.map(|h| h.size), reactive, depth.map(|d| (d.planes, d.inverted)));
     if made.hit_shared
         && hit.is_some_and(|h| half_each_way(render, h.size))
     {
         words[15] |= FLAG_HIT_SHARED;
+    }
+    if let Some((finish, _)) = &finish {
+        words[15] |= FLAG_FINISH;
+        list.keep(*finish);
     }
     for tex in present.iter().flatten() {
         list.keep(*tex);
@@ -840,6 +879,9 @@ pub(super) fn record(
         list.list.Dispatch(render[0].div_ceil(GROUP), render[1].div_ceil(GROUP), 1);
     }
     record_textures(&list.list, &to_srv);
+    if let Some((_, wipe)) = finish {
+        wipe.record(list);
+    }
     Ok(outputs)
 }
 
@@ -937,6 +979,78 @@ mod tests {
         let none = constants([1920, 1080], None, Some([0, 540]), false, None);
         assert_eq!(none[15], 0, "an empty snapshot is no snapshot");
         assert_eq!((none[16], none[17], none[18], none[19]), (0, 0, 0, 0));
+    }
+
+    /// What the pass makes of a rough ground with a film marked `mark` over it: the normals guide's and the hit
+    /// distance's pixels. Run on the card, beside a pixel without a film and one whose mark has no normal.
+    #[test]
+    fn the_card_shows_the_film_and_not_the_ground_below_it() {
+        use crate::rrraw::energy::tests::Fixture;
+        const READ: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+        let mut f = Fixture::new();
+        let map = Map::parse(super::super::BUILT_IN).unwrap();
+        let kinds = Kinds::of(&map);
+        assert!(kinds.oct24 && kinds.gloss && kinds.rough_channel == 0, "the title's own layout: {kinds:?}");
+        let made = Made::with(&f.device, kinds, false).unwrap();
+        let size = [4, 1];
+        // 24 bits: the middle of both axes is straight up, a quarter to the side leans along X.
+        let packed = |x: u32, y: u32| { let p = x | y << 12; [p as u8, (p >> 8) as u8, (p >> 16) as u8] };
+        let (up, leaning) = (packed(2048, 2048), packed(3000, 2048));
+        // The ground: a smoothness of 0.2 in red, then the normal.
+        let ground: Vec<u8> = (0..4).flat_map(|_| [51, up[0], up[1], up[2]]).collect();
+        let grey: Vec<u8> = vec![128; 16];
+        // A film taken, one of two views', none, and a mark without a normal.
+        let film = |mark: u8, n: [u8; 3]| [n[0], n[1], n[2], mark << 6 | 6];
+        let films: Vec<u8> = [film(1, leaning), film(2, leaning), [0; 4], film(1, [0; 3])].concat();
+        let rgba = DXGI_FORMAT_R8G8B8A8_UNORM;
+        let normals = f.texture(size, rgba, 4, &ground, READ, false);
+        let colour = f.texture(size, rgba, 4, &grey, READ, false);
+        let kept = f.texture(size, kept_finish::SURFACE, 4, &films, READ, true);
+        let input = |texture| Input { texture, view_format: rgba.0 as u32 };
+        let inputs = [input(&colour), input(&normals), input(&normals), input(&colour)];
+        let mut shown = Vec::new();
+        for finish in [Some(&kept), None] {
+            let outputs = [(FORMAT, 8), (FORMAT, 8), (FORMAT, 8), (HIT_FORMAT, 2)]
+                .map(|(format, bpp)| f.texture(size, format, bpp, &vec![0; 4 * bpp], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true));
+            let heap = view_heap(&f.device, VIEWS).unwrap();
+            let bound = [Some(&outputs[0]), Some(&outputs[1]), Some(&outputs[2]), Some(&outputs[3]), None];
+            let table = make_views(&f.device, &heap, 0, &inputs, None, None, None, finish, &bound);
+            let mut words = constants(size, None, None, false, None);
+            words[15] |= if finish.is_some() { FLAG_FINISH } else { 0 };
+            // SAFETY: the fixture's open list; everything named lives until it ran.
+            unsafe {
+                f.list.SetDescriptorHeaps(&[Some(heap.clone())]);
+                f.list.SetComputeRootSignature(&made.root);
+                f.list.SetPipelineState(&made.pso);
+                f.list.SetComputeRoot32BitConstants(0, CONSTANTS, words.as_ptr().cast(), 0);
+                f.list.SetComputeRootDescriptorTable(1, table);
+                f.list.Dispatch(1, 1, 1);
+            }
+            let read = f.read(&outputs[2], 8, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            shown.push((read, outputs, heap));
+        }
+        f.run();
+        // Halves, all of them between 0 and 2.
+        let half = |bits: u32| {
+            let size = f32::from_bits(((bits & 0x7fff) << 13) + if bits & 0x7c00 == 0 { 0 } else { 112 << 23 });
+            if bits & 0x8000 == 0 { size } else { -size }
+        };
+        let pixels = |at: usize| -> Vec<[f32; 4]> {
+            let words = shown[at].0.u32_words();
+            words.chunks(2).map(|w| [half(w[0] & 0xffff), half(w[0] >> 16), half(w[1] & 0xffff), half(w[1] >> 16)]).collect()
+        };
+        let (with, without) = (pixels(0), pixels(1));
+        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        for (at, pixel) in with.iter().enumerate() {
+            if at == 0 {
+                assert!(pixel[0] > 0.5 && near(pixel[3], 6.0 / 63.0), "the film's normal and roughness: {pixel:?}");
+                assert!(near(pixel[0].hypot(pixel[1]).hypot(pixel[2]), 1.0), "a unit normal: {pixel:?}");
+            } else {
+                assert!(near(pixel[2], 1.0) && near(pixel[3], 0.8), "the ground at {at}: {pixel:?}");
+                assert_eq!(pixel, &without[at], "nothing else moves");
+            }
+        }
+        assert!(near(without[0][2], 1.0) && near(without[0][3], 0.8), "without the film: {:?}", without[0]);
     }
 
     /// No embedded root signature (Wine's compiler drops it);
@@ -1091,7 +1205,7 @@ mod tests {
         let heap = view_heap(device, VIEWS)?;
         let present = outs.each_ref().map(Some);
         let table =
-            make_views(device, &heap, 0, &inputs, Some(&hit), Some(&made[0]), Some(&depth), &present);
+            make_views(device, &heap, 0, &inputs, Some(&hit), Some(&made[0]), Some(&depth), None, &present);
         let mut words = constants(size, None, Some(hit_size), true, Some((planes, inverted)));
         words[15] |= if shared && half_each_way(size, hit_size) { FLAG_HIT_SHARED } else { 0 };
         let kinds = Kinds::of(&Map::parse(super::super::BUILT_IN).unwrap());
@@ -1185,18 +1299,18 @@ mod tests {
     }
 
     #[test]
-    fn ring_holds_twelve_views_a_slot() {
-        assert_eq!(VIEWS, 12);
-        assert_eq!(ring_descriptors(RING_SLOTS), 12 * RING_SLOTS as u32);
-        assert_eq!(ring_descriptors(2 * RING_SLOTS), 24 * RING_SLOTS as u32);
+    fn ring_holds_thirteen_views_a_slot() {
+        assert_eq!(VIEWS, 13);
+        assert_eq!(ring_descriptors(RING_SLOTS), 13 * RING_SLOTS as u32);
+        assert_eq!(ring_descriptors(2 * RING_SLOTS), 26 * RING_SLOTS as u32);
     }
 
     #[test]
     fn a_slot_starts_a_whole_slot_of_views_after_the_one_before() {
         let step = 32;
         assert_eq!(slot_offset(0, step), 0);
-        assert_eq!(slot_offset(1, step), 12 * 32);
-        assert_eq!(slot_offset(RING_SLOTS - 1, step), (RING_SLOTS - 1) * 12 * 32);
+        assert_eq!(slot_offset(1, step), 13 * 32);
+        assert_eq!(slot_offset(RING_SLOTS - 1, step), (RING_SLOTS - 1) * 13 * 32);
     }
 
     #[test]
@@ -1268,8 +1382,8 @@ mod tests {
         // isolated test needs two recorded dispatches on the same list.
         let _ = made(&host.device, kinds);
         MADE.made.wait().as_ref().expect("background RR conversion pipeline");
-        let first = record(&list, size, kinds, &inputs, None, None, None, None).unwrap();
-        let second = record(&list, size, kinds, &inputs, None, Some(&textures[0]), None, None).unwrap();
+        let first = record(&list, size, kinds, &inputs, None, None, None, None, None).unwrap();
+        let second = record(&list, size, kinds, &inputs, None, Some(&textures[0]), None, None, None).unwrap();
         assert!(first.hit.is_some(), "the hit distance is made and written every frame");
         assert!(first.reactive.is_none());
         assert!(second.reactive.is_some(), "a colour input makes the reactive mask");

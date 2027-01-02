@@ -1,5 +1,67 @@
 # Changelog
 
+## 2.0.0 - The big one
+
+> **Before you update:** nobody has played this version yet, and nothing in it has been measured on a real card. Nearly every change below has its own switch under **Settings → New in 2.0**, so you can turn off just the one that looks wrong. If 2.0 is worse for you, open **Other versions** in the launcher and go back to 0.9.10.
+
+**Cards without RTX: light with a direction**
+
+- **Cars reflect their surroundings.** Paint, glass and chrome pick up the street, sky and buildings around you, even what's off screen. Until now they got one flat light from nowhere.
+- **Rooms and streets get light from the right side.** Fireball remembers the light around you as you look around.
+- **Less light through walls** in reflections.
+- **Cars at night** should turn into dark shapes between street lamps less often. You may not notice this one.
+- **The phone's screen** should no longer go dark.
+- **No wasted ray tracing.** The game no longer does ray tracing work your card never got anything from.
+- **New Low-end preset** on Home, made for cards like the GTX 16 series and for cards with 6 GB.
+
+**Reflections, every card**
+
+- **Less grain** on roads, floors and worn surfaces, most of all when you upscale.
+- **Cleaner edges** in windows, wet roads and water.
+
+**RTX and other ray tracing cards**
+
+- **Cleaner car paint and wet surfaces** with Ray Reconstruction on.
+- **Fewer stray specks:** traced reflections stop picking up old colours from earlier frames.
+- **Steadier light in shops**, with less flicker around the shelves.
+- Turning DLSS frame generation off now frees its memory more safely.
+
+**Characters**
+
+- **People show up complete.** Clothes, tattoos and skin details get ready first, so fewer people appear with parts missing.
+- **Smoother skin** next to clothes, with fewer hard steps in the light.
+- **Steadier hair** that no longer borrows the thickness of someone else's.
+
+**Stability**
+
+- **40 known crash spots in the game itself are now caught**, plus separate fixes for crashes when you teleport, when objects or vehicles break apart and after some deadly hits.
+- **Longer sessions:** more room for textures, so the game doesn't run out and stop.
+- **Fewer blinking objects** near you, and no old light left over after you change graphics settings.
+
+**Speed**
+
+- **Shorter shaders:** several lighting and sun shadow programs do less work, mostly on NVIDIA cards. We haven't measured the gain.
+- The ray tracing work that low-end cards now skip should help them too. That isn't measured either, and the new reflections cost something in return.
+
+**Also fixed**
+
+- Flat rectangular lamps are lit correctly. 0.9.10 got some of them wrong.
+
+**The launcher**
+
+- **New in 2.0** page in Settings: every change in plain words, each with a switch.
+- **Home** shows the biggest changes for your card.
+- Three experiments are there too, off by default: far street lamps, far sun shadows and packed geometry data.
+
+**Known problems**
+
+- The picture in low-end mode changes a lot. Tell us if you see wrong colours, light in the wrong place or a lower frame rate than 0.9.10. **Cars reflect their surroundings** and **Less light through walls** are the first two to try without.
+- Dark car cabins without RTX stay as they were.
+- The black flicker with frame generation and the red flashes on walls should be better since 0.9.7, but nobody has confirmed either yet.
+- If something goes wrong, use **Save report** in the launcher and send us the file.
+
+**Your shader cache:** keep it. Fireball prepares the game's shaders again once after this update, so the first start takes longer than usual.
+
 ## 0.9.10 - RTX reflections, faster shaders, less trailing under cars
 
 > **Before you update:** nobody has played this version yet. If 0.9.10 is worse for you, open **Other versions** in the launcher and go back to 0.9.9.

@@ -348,6 +348,26 @@ fn every_preparation_mode_translates_for_low_end_mode_as_play_does() {
 }
 
 #[test]
+fn preparation_and_play_get_the_same_changes_of_2_0_and_only_the_changed_ones() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut config = fixture(root);
+    let set = |config: &Config, kind| {
+        let child = action(config, root, kind, false);
+        ["LARP_SKIN_TILES", "LARP_STREET_LAMPS", "LARP_NO_RAYS"].map(|name| {
+            child.get_envs().find(|(key, _)| *key == name).and_then(|(_, v)| v).map(ToOwned::to_owned)
+        })
+    };
+    for kind in [Kind::Play, Kind::Shaders] {
+        assert_eq!(set(&config, kind), [None, None, None]);
+    }
+    config.features = [("skinTiles".to_owned(), false), ("streetLamps".to_owned(), true)].into();
+    for kind in [Kind::Play, Kind::Shaders] {
+        assert_eq!(set(&config, kind), [Some("0".into()), Some("1".into()), None]);
+    }
+}
+
+#[test]
 fn preparation_can_omit_a_relative_profile_but_play_requires_absolute_data() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

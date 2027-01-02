@@ -46,6 +46,7 @@ mod cost;
 mod early_cost;
 mod drawn;
 mod early;
+pub(super) mod people;
 mod prebind;
 
 /// Startup preload priority tiers for graphics pipelines kept resident in RAM.
@@ -780,7 +781,10 @@ impl Pending {
     /// decoration bake draws its characters' skin once, while it loads.
     fn lasting(&self) -> bool {
         self.computes()
-            || self.shaders.iter().any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
+            || self
+                .shaders
+                .iter()
+                .any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()) || s.decorates())
     }
 
     /// Graphics state of this pipeline, following `base` for quad-mask
@@ -1110,6 +1114,8 @@ fn wait_until_ready(p: &Arc<Pending>, frame: u64) {
         let skip_quad = p.base.is_some() && !p.lasting() && !quad_variant_waits();
         if !skip_quad && (!p.is_async_geometry() || wait_all_graphics()) {
             wait_for(p, frame);
+        } else {
+            people::wait_briefly(p, frame);
         }
     } else {
         wait(p, frame);
@@ -3009,12 +3015,17 @@ impl Queue {
         }
         p.queue_state.store(priority, Ordering::Relaxed);
         if priority == REQUESTED {
-            self.requested.push_back(p.clone());
+            if p.draws_person() {
+                self.requested.push_front(p.clone());
+            } else {
+                self.requested.push_back(p.clone());
+            }
         } else if p.computes() {
             self.compute_queued.push_back(p.clone());
         } else {
             match p.preload_tier() {
                 TIER_DRAWN if drawn::enabled() && p.holds_draws() => self.push_holding(p, prior_stalls().contains(p.key())),
+                TIER_DRAWN if p.draws_person() => self.preload_drawn.push_front(p.clone()),
                 TIER_DRAWN => self.preload_drawn.push_back(p.clone()),
                 TIER_NO_DEPTH_SHADOW => self.preload_shadows.push_back(p.clone()),
                 TIER_NO_DEPTH_OTHER | TIER_PREDICTED => self.preload_other.push_back(p.clone()),
@@ -3188,6 +3199,10 @@ fn start(p: &Arc<Pending>, priority: u8) {
         return;
     }
     let reads = early::will_read(p);
+    if priority == REQUESTED || p.preload_tier() == TIER_DRAWN {
+        // Its programs' names are read here, not under the lock ([`Queue::push`]).
+        p.draws_person();
+    }
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(new) = queue.push(p, priority) {
         if new {
@@ -4866,7 +4881,7 @@ mod tests {
             cull: false,
             container: Vec::new(),
             lighting: Default::default(),
-            builder_spilled: OnceLock::new(),
+            builder_spilled: OnceLock::new(), named: OnceLock::new(),
             compile_started: Default::default(),
             translated: OnceLock::new(),
             unreplaced: OnceLock::new(),

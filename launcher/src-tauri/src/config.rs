@@ -288,6 +288,9 @@ pub struct Config {
     pub language: String,
     #[serde(rename = "rememberWindowState")]
     pub remember_window_state: bool,
+    /// The changes of 2.0 switched away from their default, by id (`features.rs`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub features: BTreeMap<String, bool>,
 }
 
 impl Default for Config {
@@ -302,6 +305,7 @@ impl Default for Config {
             theme: Theme::default(),
             language: default_language(),
             remember_window_state: true,
+            features: BTreeMap::new(),
         }
     }
 }

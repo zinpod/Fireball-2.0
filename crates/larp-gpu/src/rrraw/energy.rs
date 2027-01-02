@@ -667,6 +667,8 @@ pub(super) enum ReadView<'a> {
     Texture(Option<&'a ID3D12Resource>, D3D12_SHADER_RESOURCE_VIEW_DESC),
     Raw(Option<BufferSlice<'a>>),
     Stamp(&'a ID3D12Resource),
+    /// What another shader has just written, still in unordered access: the shader has it as a `u`.
+    Unordered(&'a ID3D12Resource, DXGI_FORMAT),
 }
 
 impl<'a> ReadView<'a> {
@@ -698,7 +700,7 @@ impl<'a> ReadView<'a> {
         match self {
             Self::Texture(resource, _) => *resource,
             Self::Raw(slice) => slice.as_ref().map(|slice| slice.resource),
-            Self::Stamp(resource) => Some(resource),
+            Self::Stamp(resource) | Self::Unordered(resource, _) => Some(resource),
         }
     }
 
@@ -706,6 +708,9 @@ impl<'a> ReadView<'a> {
         match self {
             Self::Texture(resource, desc) => unsafe {
                 device.CreateShaderResourceView(*resource, Some(desc), at)
+            },
+            Self::Unordered(resource, format) => unsafe {
+                WriteView { resource: Some(resource), format: *format, elements: None }.write(device, at)
             },
             Self::Raw(_) | Self::Stamp(_) => {
                 let (first, count) = match self {
@@ -1310,7 +1315,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
 "#;
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
@@ -1321,7 +1326,7 @@ pub(super) mod tests {
     pub(in super::super) const READ: D3D12_RESOURCE_STATES =
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
-    pub(in super::super) struct Fixture {
+    pub(crate) struct Fixture {
         pub device: ID3D12Device,
         pub list: ID3D12GraphicsCommandList,
         queue: ID3D12CommandQueue,
@@ -1331,7 +1336,7 @@ pub(super) mod tests {
         uploads: Vec<ID3D12Resource>,
     }
 
-    pub(in super::super) struct Readback {
+    pub(crate) struct Readback {
         resource: ID3D12Resource,
         size: [u32; 2],
         bpp: usize,

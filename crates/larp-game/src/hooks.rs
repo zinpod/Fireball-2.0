@@ -1272,6 +1272,8 @@ pub struct Hooks {
     /// More recording threads than the build's five (`crate::subrender`).
     pub subrender: Option<&'static crate::subrender::Subrender>,
     pub viewports: Option<Viewports>,
+    /// The title's clock: the day of the week, the day, the month, the year, the hour, the minute (i32).
+    pub clock: Option<usize>,
     /// `xmem_alloc_wc_256_or_break(size) -> address`: a block of ray-tracing structure memory
     /// from the write-combined heap (it calls `xmem_alloc_bvh_q(size, 1)` and breaks on a null
     /// return). Its callers: the structure arena's block (`xmem_bvh_arena_create_q`), each top
@@ -1709,6 +1711,7 @@ const HOOKS: &[Hooks] = &[Hooks {
             snapshot_counter: 0xABC_E2A8,
         },
     }),
+    clock: Some(0xAB5_CDC0),
     viewports: Some(Viewports {
         // g_frame_viewports_q; g_frame_render_thread +0x58 and +0x5C, as
         // pass_postfx_chain_q picks between them.

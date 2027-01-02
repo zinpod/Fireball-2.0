@@ -490,6 +490,7 @@ pub(crate) fn release_guides() {
     reset_guides(None);
     TARGETS_LIVE.store(false, Relaxed);
     convert::release_targets();
+    crate::rrraw::guides::kept_finish::clear();
     crate::rrhit::release_kept();
 }
 
@@ -499,6 +500,7 @@ pub(crate) fn release_guides() {
 pub(crate) fn release_unused_targets() {
     if TARGETS_LIVE.load(Relaxed) && TARGETS_LIVE.swap(false, Relaxed) {
         convert::release_targets();
+        crate::rrraw::guides::kept_finish::clear();
     }
 }
 
@@ -765,6 +767,8 @@ fn gather_guides(
             .filter(|t| matches!(unsafe { t.GetDesc() }.Format.0, 16 | 34));
         let hit_input = hit_snap.as_ref().map(|h| convert::HitInput { texture: &h.texture, size: h.size });
         let depth_input = depth.input(render);
+        // Asked by every conversion: what is kept is kept for the size of the last that asked.
+        let finish = crate::rrraw::guides::kept_finish::take(render);
         // Set before recording: a failed record may already have made targets.
         TARGETS_LIVE.store(true, Relaxed);
         let made = match convert::record(
@@ -776,6 +780,7 @@ fn gather_guides(
             color,
             view,
             depth_input.as_ref(),
+            finish.as_ref(),
         ) {
             Ok(m) => m,
             Err(why) => return fallback(&why),

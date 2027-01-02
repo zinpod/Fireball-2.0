@@ -107,9 +107,14 @@ mod partial_wave_tests;
 #[cfg(test)]
 mod buffer_tests;
 pub(crate) mod by_hash;
-pub use by_hash::{classifier_uint, code_key, rules_for};
+pub use by_hash::{classifier_uint, code_key, rules_for, untraced_rays_on};
 pub use by_hash::{RR_RAW, RrRaw, rr_raw};
 pub mod sites;
+mod hpairs;
+pub use hpairs::{pairs_differ, signatures_link, translate_paired};
+/// The 16-bit pairs kept packed, translated both ways.
+#[cfg(test)]
+mod hpairs_tests;
 mod container;
 mod counted;
 mod f16native;

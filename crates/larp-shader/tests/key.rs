@@ -566,7 +566,9 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
     ("emit/by_hash.rs", "local_wave_body_on", "ON", EnvCache("LARP_LOCAL_WAVE_BODY")),
     ("emit/by_hash.rs", "rounded_point_samples_on", "ON", EnvCache("LARP_ROUNDED_POINT_SAMPLES")),
     ("emit/by_hash.rs", "submerged_volume_columns_on", "ON", EnvCache("LARP_SUBMERGED_VOLUME_COLUMNS")),
+    ("emit/by_hash.rs", "skin_tiles_on", "ON", EnvCache("LARP_SKIN_TILES")),
     ("emit/by_hash.rs", "sun_tile_pack", "ON", EnvCache("LARP_SUN_TILE_PACK")),
+    ("emit/by_hash.rs", "untraced_rays_on", "ON", EnvCache("LARP_UNTRACED_RAYS")),
     ("emit/by_hash.rs", "occluded_walks_of", "OLD", EnvCache("LARP_SOFT_RT_SUN_GI")),
     (
         "emit/by_hash.rs",
@@ -598,6 +600,7 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
     ),
     ("emit/f16native.rs", "tls", "ATTEMPTS", ThreadScope),
     ("emit/f16native.rs", "module", "TALLY", Diagnostics),
+    ("emit/hpairs.rs", "tls", "PACKING", ThreadScope),
     (
         "emit/interphigh.rs",
         "interp_high_half_setting",

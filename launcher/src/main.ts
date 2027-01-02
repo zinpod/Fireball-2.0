@@ -38,6 +38,7 @@ import {
   refreshSettingsViewPreservingFocus,
   setLaunchOptionValue,
   syncSliderInPlace,
+  toggleFeature,
 } from './pages/settings'
 import {
   drawRuntimeProgress,
@@ -255,6 +256,8 @@ function wireEvents(): void {
         if (state.changedOnly) drawSettingsTabContent()
         else syncSettingsCounts()
       })
+    } else if (target.dataset.feature && target instanceof HTMLInputElement) {
+      toggleFeature(target.dataset.feature, target.checked)
     } else if (target.dataset.kbRange && state.changedOnly) {
       drawSettingsTabContent()
     } else if (target.dataset.launcherLanguage) {

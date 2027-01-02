@@ -2202,6 +2202,15 @@ pub fn camera_source(blake3_hex: &str, base: usize) -> bool {
     true
 }
 
+/// Tells the stand-in for traced light where the title keeps its clock, if this build's is known. Call
+/// before the title runs.
+pub fn title_clock(blake3_hex: &str, base: usize) {
+    if let Some(at) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.clock) {
+        // SAFETY: in the title's image of this very build, mapped for the run.
+        unsafe { larp_hle::title_clock_at(base + at) };
+    }
+}
+
 /// The FidelityFX object's render size as it was.
 static FSR_RENDER_SIZE: AtomicUsize = AtomicUsize::new(0);
 

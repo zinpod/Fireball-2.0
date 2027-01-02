@@ -242,6 +242,12 @@ pub(crate) fn camera() -> Option<[[f32; 3]; 3]> {
     axes.iter().flatten().all(|v| v.is_finite()).then_some(axes)
 }
 
+/// The same with where it is in the world.
+pub(crate) fn eye() -> Option<([[f32; 3]; 3], [f32; 3])> {
+    let matrix = (*CAMERA.lock().unwrap_or_else(|e| e.into_inner()))?;
+    Some((camera()?, [matrix[3][0], matrix[3][1], matrix[3][2]]))
+}
+
 // AURA phase 2b: the grid for the shaders (`LARP_SOFT_RT_VOXELS`, `larp_shader::emit::SLOT_VOXELS`).
 // Each grid placed is written to the next of [`RING`] buffers in the upload heap and published;
 // the walks of the shadow programs march the published one. Its header's shift is the camera's
@@ -251,7 +257,11 @@ pub(crate) fn camera() -> Option<[[f32; 3]; 3]> {
 /// the shaders read.
 const RING: usize = 3;
 const VOXEL_HEADER: usize = larp_shader::emit::VOXEL_HEADER as usize;
-const VOXEL_BYTES: usize = VOXEL_HEADER + NX * NY * NZ / 8;
+const GRID_BYTES: usize = NX * NY * NZ / 8;
+/// The grid, then (for [`crate::surround`]) what stands still of it alone: what moves is up to a second
+/// behind itself. Dword 7 of the header says whether it is there.
+const VOXEL_BYTES: usize = VOXEL_HEADER + 2 * GRID_BYTES;
+pub(crate) const STILL_AT: usize = VOXEL_HEADER + GRID_BYTES;
 const _: () = assert!(
     NX == larp_shader::emit::VOXELS_X as usize
         && NY == larp_shader::emit::VOXELS_Y as usize
@@ -359,14 +369,20 @@ fn shift_to(eye: [f32; 3]) {
 }
 
 /// Writes `grid`, placed for a camera at `eye`, to the next buffer and publishes it.
-fn publish(grid: &[u64], eye: Option<[f32; 3]>) {
+fn publish(grid: &[u64], still: Option<&[u64]>, eye: Option<[f32; 3]>) {
     let Some(Some(r)) = RING_BUFS.get() else { return };
     let k = (PUBLISHED.load(std::sync::atomic::Ordering::Relaxed) + 1) % RING;
     let at = r.bufs[k].1 as *mut u8;
-    // SAFETY: the grid's bytes fit after the header of a mapped buffer of `VOXEL_BYTES`.
-    unsafe { std::ptr::copy_nonoverlapping(grid.as_ptr().cast::<u8>(), at.add(VOXEL_HEADER), NX * NY * NZ / 8) };
+    debug_assert!(grid.len() * 8 == GRID_BYTES && still.is_none_or(|s| s.len() * 8 == GRID_BYTES));
+    // SAFETY: both grids' bytes fit after the header of a mapped buffer of `VOXEL_BYTES`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(grid.as_ptr().cast::<u8>(), at.add(VOXEL_HEADER), GRID_BYTES);
+        if let Some(still) = still {
+            std::ptr::copy_nonoverlapping(still.as_ptr().cast::<u8>(), at.add(STILL_AT), GRID_BYTES);
+        }
+    }
     let [start, step, most] = march();
-    for (word, value) in [(0, 0), (1, 0), (2, 0), (3, 1), (4, start.to_bits()), (5, step.to_bits()), (6, most.to_bits())] {
+    for (word, value) in [(0, 0), (1, 0), (2, 0), (3, 1), (4, start.to_bits()), (5, step.to_bits()), (6, most.to_bits()), (7, u32::from(still.is_some()))] {
         header_word(r, k, word, value);
     }
     let eye = eye.unwrap_or([f32::NAN; 3]);
@@ -493,7 +509,8 @@ fn worker(rx: Receiver<Msg>) {
         // The instances' space is the camera's: the grid stands about its origin.
         let origin = [-((NX / 2) as i32), -((NY / 2) as i32), -((NZ / 2) as i32)];
         let mut at = [0.0; 3];
-        let placed = if let Some(now) = eye.filter(|_| layers_on()) {
+        let in_layers = eye.is_some() && layers_on();
+        let placed = if let Some(now) = eye.filter(|_| in_layers) {
             let (placed, made) = layers.top(&mut grid, origin, &instances, now, &bottoms);
             at = std::array::from_fn(|k| now[k] - made[k]);
             eye = Some(made);
@@ -514,7 +531,9 @@ fn worker(rx: Receiver<Msg>) {
         C[C_OCCUPIED].store(occupied, Relaxed);
         C[C_PLACED].store(placed, Relaxed);
         if voxels_on() {
-            publish(if see_through { solid } else { all }, eye);
+            // (Of what light passes through nothing: a window hides no light.)
+            let still = (in_layers && crate::surround::walls_on()).then(|| layers.still.split_at(WORDS).1);
+            publish(if see_through { solid } else { all }, still, eye);
         }
         if let Some(dir) = &dump
             && dumped < DUMP_MOST

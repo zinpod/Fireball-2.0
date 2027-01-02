@@ -261,6 +261,9 @@ pub(super) fn build(
             .env("LARP_AMBIENT_CHROMA_SCRUB", "1")
             .env("LARP_AMBIENT_SKY", "1.0");
     }
+    // "New in 2.0": only what the player changed. Some of these are part of what a translation is
+    // kept under, so preparation gets them too.
+    child.envs(crate::features::environment(&config.features));
     if kind == Kind::Shaders {
         // Match the screen effects selected during play without requiring a writable profile.
         if paths.data_dir.is_absolute() {

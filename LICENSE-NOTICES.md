@@ -108,6 +108,19 @@ All of the sources below are GPL-3.0 or GPL-3.0-or-later.
 - **Darner** by TrustNo1 (GPL-3.0-or-later, #1346), by way of **Tequila**: the light-probe program asks its eight cells in a loop (`crates/larp-shader/src/emit/by_hash/code.rs`). Added to Fireball on 2026-12-30.
 - **Darner** by TrustNo1 (GPL-3.0-or-later, #1229), by way of **Tequila**: Ray Reconstruction with at least 32 jitter positions and without automatic exposure (`crates/larp-gpu/src/dlss.rs`). Changed for Fireball on 2026-12-30.
 
+## Fireball 2.0.0
+
+- **Mandy** by OreoFR and contributors (https://github.com/MandyFR/mandy, GPL-3.0-or-later). Changed for Fireball on 2027-01-02:
+  - fixes and guards in the game's own code (`d1508463`, `ac613d16`, `1cd526e4`, `bf35d23e0`, `3d41caeff`): `crates/larp-core/src/title_code.rs`, `crates/larp-game/src/places.rs`, `apps/larp/src/title_fixes/`, `crates/larp-loader/src/title_faults.rs`;
+  - shader translation (`e9e64e51`, `8ef8bb06`, `649b2a69`, `e22a08f7b`, `f6f93ccd0`, `3b20bede0`): the skin tiles and untraced rays in `crates/larp-shader/src/emit/by_hash*`, `crates/larp-shader/src/emit/hpairs.rs`, the noise in `shaders/replace/f0c91b4d2578f5bf.compute.hlsl` and a condition in `34992f2b65a789a5.compute.hlsl`. The untraced rays are there from **EngineHook** 3.2.0 (GPL-3.0-or-later);
+  - drawing (`4df3c32f`, `30a0615a`, `e4cfb02d5`): decoration programs by name (`crates/larp-gpu/src/pipeline/make/people.rs`), hair widths (`hairtables.rs`), the late release of DLSS frame generation (`dlssfg.rs`);
+  - light without ray tracing (`1c1422e0d`): the light measured for a phone's screen, the hour and the vehicle bit (`crates/larp-gpu/src/surround.rs`, `surround.hlsl`);
+  - shorter shaders (`ca33e0c0a`): `shaders/replace/48e74d16cbfa45e3`, `1702071f810bed34`, `be6ce5d849d51127`, `922e1d0ee1e19a85`, `8cb27ccf2d50c606` and the lamps in `tiled_lighting.hlsli`.
+- **Tequila** (https://github.com/recompdev/tequila, `156812b6`, GPL-3.0-or-later): `shaders/replace/65de113e23fa4fdd`, `804b342cb4b9d1e9`, `tiled_sun_shadow.hlsli` and the binding files of `be6ce5d849d51127`, `922e1d0ee1e19a85` and `8cb27ccf2d50c606`. Changed for Fireball on 2027-01-02.
+- **Coroq** 1.6.3 (`2a8ee180`, `rad:z4UZCHMaBaq3yLXwHoG1q5DXVQL5U`), Copyright (C) 2026 the Coroq contributors, GPL-3.0-or-later: the steps the view moves by each frame (`apps/larp/src/title_fixes/jitter_steps.rs`). Changed for Fireball on 2027-01-02.
+- **Victory Bogdy** (`b7ba3a7`, GPL-3.0-or-later): the memory of the light around the camera and what reflections take from it (`crates/larp-gpu/src/surround.rs`, `surround.hlsl`). Changed for Fireball on 2027-01-02.
+- **Suspect** 3.3.1 (`17ab41e`, GPL-3.0-or-later), after **Fidelity** 1.7.2 by 808squigg (`cb89e71`) and build 19 by Kelvaroq: wet films and clear coats for Ray Reconstruction (`crates/larp-gpu/src/rrraw/guides/kept_finish.rs`). Changed for Fireball on 2027-01-02.
+
 ## Mesh records (RX 5000 and other cards without mesh shaders)
 
 Fireball 0.9.1 runs the game's mesh programs as a compute pass and a draw ("mesh records") on cards without mesh shaders. The design and the first implementation are from **gabztoo**'s **LumeGX-RDNA1** (GPL-3.0-or-later), https://github.com/gabztoo/LumeGX-RDNA1 (from `6a6555b`), adapted to Fireball's layer in `larp-shader` (`emit/mesh_records.rs`) and `larp-gpu` (`meshrecords.rs`).

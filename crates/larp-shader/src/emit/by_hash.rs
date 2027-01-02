@@ -147,6 +147,25 @@ fn water_tap_rules(
         .filter(move |r| r.len == len && r.fnv == fnv && enabled())
 }
 
+/// The tile of the skin's mask found by the picture's size, in the five programs that scatter the
+/// light under skin. `LARP_SKIN_TILES=0` leaves the title's code.
+const SKIN_TILES: &[Code] = include!("by_hash/skin_tiles.rs");
+
+fn skin_tiles_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| super::lower::env_switch_on("LARP_SKIN_TILES"))
+}
+
+fn skin_tile_rules(
+    len: usize,
+    fnv: u64,
+    enabled: impl Fn() -> bool,
+) -> impl Iterator<Item = &'static Code> {
+    SKIN_TILES
+        .iter()
+        .filter(move |r| r.len == len && r.fnv == fnv && enabled())
+}
+
 const S_NOP: u32 = 0xBF80_0000;
 
 /// The rules for a program's GFX10 code as stored, on this host, in the table's
@@ -158,6 +177,7 @@ pub(super) fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
 fn code_rules_for(len: usize, fnv: u64) -> impl Iterator<Item = &'static Code> {
     code_rules_with(len, fnv, sun_tile_pack)
         .chain(water_tap_rules(len, fnv, water_taps_enabled))
+        .chain(skin_tile_rules(len, fnv, skin_tiles_on))
         .chain(lowend_rules(len, fnv, crate::soft_rt_miss()))
 }
 
@@ -734,6 +754,38 @@ const VOXEL_WALKS: &[u64] = &[
     0x32ed_072b_9f84_5048, // CS_LaserLightShadowRaytracing
 ];
 
+/// Programs behind the traced reflections (the upscales of the opaque, the water's and the glass',
+/// and the temporal resolves of the last two) that take the colour of a ray nobody traced this
+/// frame. They read a texel's ray and then, at the same texel, its colour. A ray of all ones is
+/// none, and bit 29 ([`NOT_TRACED`]) marks one the ray budget left out: nobody wrote its colour,
+/// which is an earlier frame's or what else lay in that memory. Everywhere else these programs ask
+/// for the bit; at the one compare named here (its byte in the code) each asks for all ones alone.
+/// There such a ray counts as none, and the program goes on as it does without a ray.
+/// `LARP_UNTRACED_RAYS=0` leaves the title's compare.
+const UNTRACED_RAYS: &[(u64, usize)] = &[
+    (0x5bd8_c98d_531f_1ffb, 0x1170),
+    (0xc2e7_9432_ea3a_a5fe, 0x34cc),
+    (0xb1ef_93ea_4cf2_4e66, 0x1328),
+    (0xc6e2_5bcb_f786_246b, 0x369c),
+    (0xefa0_8e9c_39dd_660b, 0x1394),
+    (0xa1e3_9804_6e06_4c21, 0x0398),
+    (0x70b2_05a9_bd63_b9f0, 0x1254),
+    (0xcdaa_46da_629c_a631, 0x0268),
+    (0x441c_0b39_40dd_fa2d, 0x03cc),
+    (0x1069_ceb5_74bc_92ca, 0x03d4),
+    (0x3499_2f2b_65a7_89a5, 0x0350),
+];
+
+/// The mark of a ray that was not traced this frame (all ones, no ray at all, has it too).
+pub(super) const NOT_TRACED: u32 = 1 << 29;
+
+/// Whether [`UNTRACED_RAYS`] is in force. Replacements written by hand of a listed program have
+/// the same test, and step aside where it is off.
+pub fn untraced_rays_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| super::lower::env_switch_on("LARP_UNTRACED_RAYS"))
+}
+
 /// The lowering details switched on for one program. The default switches nothing on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Lowering {
@@ -767,6 +819,8 @@ pub(super) struct Lowering {
     pub occluded_walks: bool,
     /// [`VOXEL_WALKS`] (AURA, low-end mode only).
     pub voxel_walks: bool,
+    /// [`UNTRACED_RAYS`]: the byte of the compare.
+    pub untraced_ray: Option<usize>,
 }
 
 /// The lowering details of the program in `c`.
@@ -795,6 +849,7 @@ fn lowering_of(h: u64) -> Lowering {
         uint_buffer: classifier_flags(h, classifier_uint()),
         occluded_walks: occluded_walks_of(h),
         voxel_walks: crate::soft_rt_miss() && crate::soft_rt_voxels() && VOXEL_WALKS.contains(&h),
+        untraced_ray: UNTRACED_RAYS.iter().find(|e| e.0 == h && untraced_rays_on()).map(|e| e.1),
     }
 }
 
@@ -855,6 +910,7 @@ thread_local! {
             uint_buffer: None,
             occluded_walks: false,
             voxel_walks: false,
+            untraced_ray: None,
         }) };
 }
 
@@ -1053,7 +1109,7 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
             alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
             bounded_scalar_reads, cube_array_sample, local_wave_body, rounded_points,
             submerged_volume_columns, uint_buffer,
-            occluded_walks, voxel_walks,
+            occluded_walks, voxel_walks, untraced_ray,
         } = l;
         f.u64(4);
         for on in [alike, halves, batch, counted, chosen_samplers] {
@@ -1099,6 +1155,10 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         }
         if voxel_walks {
             f.u64(18);
+        }
+        if let Some(offset) = untraced_ray {
+            f.u64(19);
+            f.usize(offset);
         }
         any = true;
     }

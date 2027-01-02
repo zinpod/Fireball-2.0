@@ -7,13 +7,13 @@ import { ShaderStats } from '../src/shaderStats.ts'
 import { launcherScript, statements } from './launcher-source.mjs'
 
 // Exercise the actual page logic, mocking only the host, storage and queues.
-const names = ['getFieldDimState', 'runAction', 'upscalingPresetLabel', 'applyGraphicsPreset', 'applyBestPreset', 'applyPreset', 'presetOverrides', 'upscalingPreset', 'graphicsPresets',
+const names = ['getFieldDimState', 'runAction', 'upscalingPresetLabel', 'applyGraphicsPreset', 'applyBestPreset', 'applyPreset', 'presetOverrides', 'upscalingPreset', 'graphicsPresets', 'lowEndFits', 'trackExtra', 'lowEndActive', 'lowEndCard',
   'showFirstRun', 'requiredSetupFailure', 'firstRunReady', 'firstRunPlayHint', 'firstRunSubtitle',
   'matchesPreset', 'graphicsSnapshot', 'settingValue', 'formatChoiceLabel', 'beginPreparation', 'finishPreparation',
   'setPlayWhenDone', 'playWhenDone', 'preparationInputs', 'preparationPaths', 'shadersReady', 'isPlaying',
   'playHeading', 'statusText', 'updateTopbarLiveChip', 'updateActionbar', 'updateShaderDrawer', 'runtimeNote', 'dlssFgStackState',
   'requestPlayAfterFocus', 'renderFactsBarInner']
-const variables = ['TITLE_CASE', 'profiles', 'snapshotKey', 'snapshot', 'activeInputs', 'preparedInputs', 'launchAfter', 'focusAfterStart']
+const variables = ['TITLE_CASE', 'profiles', 'lowEndProfile', 'extraKey', 'snapshotKey', 'snapshot', 'activeInputs', 'preparedInputs', 'launchAfter', 'focusAfterStart']
 const parts = statements.filter(node =>
   (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) ||
   (ts.isVariableStatement(node) && variables.includes(node.declarationList.declarations[0].name.getText())))
@@ -27,7 +27,7 @@ function fixture(nvidia = true) {
     advancedEngineFields, graphicsTabFields, hdrSliderFields, postfxFields, upscalingTabFields, worldFields, elements, writes,
     ready: true, hardwarePending: false, values: { frame_rate: '40' }, pendingSettingWrites: {},
     config: { launch: { console: 'series-s', resolution: '1920x1080' }, paths: { cacheDir: 'cache' } },
-    shaderStats: new ShaderStats(), telemetry: { startedAt: 1000 }, Date: { now: () => 11000 },
+    definitions: new Map(), shaderStats: new ShaderStats(), telemetry: { startedAt: 1000 }, Date: { now: () => 11000 },
     setupChecks: [], selectedRuntimes: () => ({ pending: [], recommended: [] }),
     isNvidiaGpu: () => nvidia, hasDlss: () => nvidia, compactGpuName: () => 'GPU', refreshSettingsViewPreservingFocus() {},
     el: id => elements[id], icons: { play: 'play', stop: 'stop' }, esc: String, tx: String,
@@ -71,6 +71,38 @@ test('presets use one batch, preserve resolution and cap, and describe actual GP
       if (!nvidia) assert.doesNotMatch(selected.description, /Reflex|DLAA|MFG/)
     }
   }
+})
+
+test('the Low-end preset is for small cards and cards without ray tracing, and takes its extras back', () => {
+  const store = new Map()
+  const s = fixture(false)
+  s.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) }
+  const offered = () => s.graphicsPresets()[0].id === 'low-end'
+  for (const [gpu, gb, expected] of [
+    ['NVIDIA GeForce GTX 1660 SUPER', 6, true], ['NVIDIA GeForce RTX 2060', 6, true], ['AMD Radeon RX 5700 XT', 8, true],
+    ['NVIDIA GeForce RTX 3060', 12, false], ['AMD Radeon RX 6600', 8, false],
+  ]) {
+    s.hardware = { gpu, vramBytes: gb * 2 ** 30 }
+    assert.equal(offered(), expected, gpu)
+  }
+  s.hardware = { gpu: 'NVIDIA GeForce GTX 1660 SUPER', vramBytes: 6 * 2 ** 30 }
+  s.applyGraphicsPreset('low-end')
+  assert.equal(s.graphicsPresets().find(s.matchesPreset).id, 'low-end')
+  const batch = s.writes.at(-1)
+  assert.equal(batch.upscaler, 'fsr')
+  assert.equal(batch.frame_generation, 'off')
+  assert.equal(batch.texture_detail, '1 level down')
+  assert.equal(batch.vehicle_hd_count, '1')
+  assert.equal(batch.local_shadow_quality, 'low')
+  // The player's own choice since then stays, the other extra goes back.
+  s.values.vehicle_hd_count = '3'
+  s.applyGraphicsPreset('balanced')
+  assert.equal(s.values.vehicle_hd_count, '3')
+  assert.equal(s.values.local_shadow_quality, undefined)
+  // Without the preset before it, another preset leaves both alone.
+  s.values.local_shadow_quality = 'low'
+  s.applyGraphicsPreset('quality')
+  assert.equal(s.values.local_shadow_quality, 'low')
 })
 
 test('individual changes clear the preset and the Settings shortcut remains limited to upscaling', () => {

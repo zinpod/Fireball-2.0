@@ -2651,15 +2651,16 @@ pub(crate) fn present(
     let arrival = Instant::now();
     crate::framewarp::finish_direct(host);
     *held(&SL_WARPED) = None;
+    let target = wanted();
+    let next = selected(target);
+    let_streamline_go(next);
     if crate::xefg::presents() {
         return false;
     }
-    let target = wanted();
-    let next = selected(target);
     // Resolve the old owner before starting another. Both inactive sides
     // keep draining even on the selected generator's zero-count route.
     if next != Some(Generator::Dlss) && running() == Some(Generator::Dlss) {
-        streamline_off(next);
+        streamline_off();
     }
     if next != Some(Generator::Fsr) {
         let mut fsr = held(&PRESENTING);
@@ -3053,15 +3054,59 @@ fn dlss_status(asked: u32, most: u32, recent: Option<u64>) -> String {
     said
 }
 
-/// A paused frame keeps DLSS-G selected. Switching generators or disabling
-/// generation ends its ownership, even if the last frame was paused.
-fn retain_when_off(next: Option<Generator>) -> bool {
-    next == Some(Generator::Dlss)
+/// DLSS-G's own textures once it is off and another generator, or none, is selected.
+///
+/// They are not freed by the call that turns it off, under work the card may not have finished,
+/// but [`Leaving::RESTS`] presents later and once what was sent by then has finished. Nothing
+/// waits, and if DLSS is selected again before that it keeps them.
+///
+/// Adapted from Mandy (https://github.com/MandyFR/mandy), commit e4cfb02d5, GPL-3.0-or-later,
+/// by OreoFR.
+#[derive(Default)]
+struct Leaving {
+    /// Presents since it went off, and the last submission sent at the first of them.
+    rests: u32,
+    behind: u64,
 }
 
-/// Leave DLSS-G and ask Streamline to release its resources.
-fn streamline_off(next: Option<Generator>) {
-    crate::streamline::dlssg(None, 1, retain_when_off(next));
+impl Leaving {
+    const RESTS: u32 = 8;
+
+    /// A present it is off at, with the last submission `sent` and the last `finished`: whether
+    /// its textures can go now.
+    fn rested(&mut self, sent: u64, finished: u64) -> bool {
+        if self.rests == 0 {
+            self.behind = sent;
+        }
+        self.rests = self.rests.saturating_add(1);
+        self.rests >= Leaving::RESTS && finished >= self.behind
+    }
+}
+
+static LEAVING: Mutex<Option<Leaving>> = Mutex::new(None);
+
+/// `LARP_FG_LATE_RELEASE=0`: freed by the call that turns it off.
+fn late_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LARP_FG_LATE_RELEASE").is_ok_and(|v| v.trim() == "0"))
+}
+
+/// At each present: frees what DLSS-G holds since it was left, when its time has come.
+fn let_streamline_go(next: Option<Generator>) {
+    let mut leaving = held(&LEAVING);
+    if next == Some(Generator::Dlss) {
+        *leaving = None;
+    } else if leaving.as_mut().is_some_and(|l| l.rested(crate::host::started(), crate::host::finished())) {
+        *leaving = None;
+        crate::streamline::dlssg(None, 1, false);
+    }
+}
+
+/// Leave DLSS-G; its resources are freed some presents later ([`Leaving`]).
+fn streamline_off() {
+    let late = late_release();
+    crate::streamline::dlssg(None, 1, late);
+    *held(&LEAVING) = late.then(Leaving::default);
     forget_streamline();
     SL_EACH.store(0, Relaxed);
     GENERATED_EACH.store(0, Relaxed);
@@ -3167,7 +3212,7 @@ fn streamline_frame(
         if SL_WAS_ON.swap(false, Relaxed) {
             tracing::info!(reason, "DLSS frame generation: paused for frame");
         }
-        crate::streamline::dlssg(None, count, retain_when_off(Some(Generator::Dlss)));
+        crate::streamline::dlssg(None, count, true);
         false
     };
     let failed = |earlier: &mut Option<SlHistory>, reason| {
@@ -3923,11 +3968,18 @@ mod tests {
     }
 
     #[test]
-    fn only_pausing_dlss_keeps_streamline_resources() {
-        use super::{Generator, retain_when_off};
-        assert!(retain_when_off(Some(Generator::Dlss)));
-        assert!(!retain_when_off(Some(Generator::Fsr)));
-        assert!(!retain_when_off(None));
+    fn what_dlss_holds_goes_some_presents_later_and_behind_the_card() {
+        use super::Leaving;
+        let rest = |leaving: &mut Leaving, n: u32, sent, finished| (0..n).map(|_| leaving.rested(sent, finished)).last().unwrap();
+        // The card is done at once: the presents are waited for.
+        let mut leaving = Leaving::default();
+        assert!(!rest(&mut leaving, Leaving::RESTS - 1, 7, 7));
+        assert!(leaving.rested(8, 8));
+        // The card is behind: what was sent by the first present is waited for, and no more.
+        let mut leaving = Leaving::default();
+        assert!(!leaving.rested(20, 15));
+        assert!(!rest(&mut leaving, Leaving::RESTS * 4, 30, 19));
+        assert!(leaving.rested(31, 20));
     }
 
     use super::{Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_presents};
